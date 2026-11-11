@@ -409,3 +409,4 @@ button:disabled { cursor: not-allowed; }
 .soc-image-preview img { display: block; width: 100%; max-height: 65vh; object-fit: contain; margin: 1rem 0; }
 .soc-image-preview button { flex-shrink: 0; min-height: 44px; }
 .soc-preview-caption { color: var(--subtle); line-height: 1.5; }
+.soc-local-search p { overflow-wrap: anywhere; }

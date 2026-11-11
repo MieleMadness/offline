@@ -56,6 +56,7 @@ export interface ImportedArchive {
   social: SocialArchive;
   textIndex?: import("./text-index").TextIndex;
   imageIndex?: import("./image-index").ImageIndex;
+  indexCheckpoint?: import("./index-checkpoints").IndexCheckpoint;
 }
 
 function validDate(seconds: number | null): Date | null {

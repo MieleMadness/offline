@@ -15,6 +15,7 @@ import Files from "./components/Files";
 import { createProfile, profileOwnedValue, safeActiveId, safeLoadProfiles, saveProfiles, setProfileOwnedValue, type FamilyProfile } from "./profiles";
 import ProfilePicker from "./components/ProfilePicker";
 import ImportSummary from "./components/ImportSummary";
+import { applyCheckpoint, type CheckpointUpdate } from "./index-checkpoints";
 import LocalSearch from "./components/LocalSearch";
 import VaultForm from "./components/VaultForm";
 import { deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
@@ -71,6 +72,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [ready, setReady] = useState(false);
   const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive } | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
+  const previewGeneration = useRef(0);
   const [enrolling, setEnrolling] = useState(false);
   const pending = useRef(false);
   const locked = !!snapshot && !unlocked;
@@ -94,6 +96,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     return () => { current = false; };
   }, [activeProfileId]);
 
+  const saveState = useRef({ archive, snapshot, unlocked });
+  saveState.current = { archive, snapshot, unlocked };
+
+  function invalidatePreview() {
+    previewGeneration.current++;
+    setPreviewRevision(previewGeneration.current);
+  }
+
   function begin() {
     if (pending.current) return false;
     pending.current = true;
@@ -103,6 +113,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   }
   function finish() { pending.current = false; setBusy(false); }
   function lock() {
+    invalidatePreview();
+    saveState.current.unlocked = null;
+    saveState.current.archive = null;
     setUnlocked(null);
     setQuery("");
     setView("feed");
@@ -185,7 +198,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       } else {
         onSessionArchive(imported);
       }
-      setPreviewRevision(value => value + 1);
+      invalidatePreview();
       setView("feed");
       setQuery("");
     } catch (cause) {
@@ -196,17 +209,34 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     }
   }
 
-  async function saveIndexes(update: Pick<Partial<ImportedArchive>, "textIndex" | "imageIndex">) {
-    if (!archive || !begin()) throw new Error("Wait for the current workspace operation to finish.");
+  async function saveIndexes(
+    update: Pick<Partial<ImportedArchive>, "textIndex" | "imageIndex">, checkpoint?: CheckpointUpdate,
+  ) {
+    if (previewRevision !== previewGeneration.current || !saveState.current.archive || !begin()) {
+      throw new Error("The workspace changed or is busy. Resume indexing in the current workspace.");
+    }
+    const current = saveState.current;
     try {
-      const nextArchive = { ...archive, ...update };
-      if (snapshot && unlocked) {
-        const next = { ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt),
-          credential: snapshot.credential };
-        await saveSnapshot(activeProfileId, next, snapshot.revision);
+      let nextArchive: ImportedArchive = { ...current.archive!, ...update };
+      if (update.textIndex) nextArchive = applyCheckpoint(nextArchive, { text: null });
+      if (update.imageIndex) nextArchive = applyCheckpoint(nextArchive, { images: null });
+      if (checkpoint) nextArchive = applyCheckpoint(nextArchive, checkpoint);
+      if (current.snapshot && current.unlocked) {
+        const next = { ...await seal(activeProfileId, nextArchive, current.unlocked.key, current.snapshot.salt),
+          credential: current.snapshot.credential };
+        if (previewRevision !== previewGeneration.current) throw new Error("The workspace was locked or replaced.");
+        await saveSnapshot(activeProfileId, next, current.snapshot.revision);
+        if (previewRevision !== previewGeneration.current) {
+          saveState.current = { archive: null, snapshot: next, unlocked: null };
+          setSnapshot(next);
+          return;
+        }
+        const nextUnlocked = { key: current.unlocked.key, archive: nextArchive };
+        saveState.current = { archive: nextArchive, snapshot: next, unlocked: nextUnlocked };
         setSnapshot(next);
-        setUnlocked({ key: unlocked.key, archive: nextArchive });
+        setUnlocked(nextUnlocked);
       } else {
+        saveState.current = { ...current, archive: nextArchive };
         onSessionArchive(nextArchive);
       }
     } finally { finish(); }
@@ -225,7 +255,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <span><strong>offline<span>.</span></strong><small>YOUR DIGITAL HISTORY</small></span>
       </div>
       <ProfilePicker profiles={profiles} activeId={activeProfileId} disabled={busy}
-        onChoose={id => { if (!pending.current) onChoose(id); }} onCreate={name => { if (!pending.current) onCreate(name); }}/>
+        onChoose={id => { if (!pending.current) { invalidatePreview(); onChoose(id); } }} onCreate={name => { if (!pending.current) { invalidatePreview(); onCreate(name); } }}/>
       <div className="soc-side-label">YOUR LIBRARY</div>
       <nav className="soc-nav" aria-label="Archive sections">
         {navigation.map(({ id, name, icon: Icon }) => <button key={id}
@@ -244,7 +274,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <div className="soc-private"><LockKeyhole size={17} aria-hidden="true"/>
           <span><strong>Local archive preview</strong><small>{snapshot ? "Saved preview is encrypted." : "Session preview · no passphrase."}</small></span>
         </div>
-        <span className="soc-version">Offline v0.8.1 · Development preview</span>
+        <span className="soc-version">Offline v0.9.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -264,7 +294,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </label>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
-          {archive && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {archive && <button type="button" className="soc-vault-action" disabled={enrolling || (busy && !snapshot)}
             onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? "Lock preview" : "Save encrypted copy"}</button>}
           <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
@@ -301,7 +331,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </div>
           <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. Actual media previews and more export variants are planned.</p>
         </div></div> : <>
-          <LocalSearch key={previewRevision} archive={archive} onSaveIndex={textIndex => saveIndexes({ textIndex })} onSaveImages={imageIndex => saveIndexes({ imageIndex })}/>
+          <LocalSearch key={previewRevision} archive={archive} onSaveIndex={textIndex => saveIndexes({ textIndex })} onSaveImages={imageIndex => saveIndexes({ imageIndex })}
+            onCheckpoint={checkpoint => saveIndexes({}, checkpoint)} persistent={!!snapshot}/>
           <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>
           {view === "feed" && <Feed archive={archive} query={query}/>}
           {view === "messages" && <Messages archive={archive} query={query}/>}

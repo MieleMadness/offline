@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.9.1 — Encrypted indexing checkpoints
+
+- Recover partial text/image indexes after unlock and restart, with source/model/progress validation.
+- Save the first completed batch/image, autosave about once a minute, and flush completed progress on Stop. Keep session-only checkpoints in memory.
+- Merge writes using the latest workspace revision, clone mutable checkpoint buffers, and invalidate late writers on lock or archive replacement.
+- Native four-run acceptance passed interrupted text and image recovery, Stop flushing, cached search and lock behavior.
+- The initial 0.9.0 test caught acceptance of an image checkpoint with mismatched vector counts. The 0.9.1 fix rejects it and keeps all version labels synchronized.
+
+
 ## v0.8.1 — Source-verified image previews
 
 - Open indexed image search results in a keyboard-accessible modal using their original ZIP. Verify the source hash and member identity before displaying original pixels.

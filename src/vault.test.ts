@@ -3,6 +3,7 @@ import { deriveKey, seal, unseal } from "./vault";
 import type { ImportedArchive } from "./social-model";
 
 const archive: ImportedArchive = {
+  indexCheckpoint: { text: { version: 1, fingerprint: "partial", modelRevision: "local-model", dimensions: 2, vectors: ["f38="] } },
   imageIndex: { version: 1, sourceHash: "synthetic", sourceName: "shapes.zip", visionRevision: "vision-model",
     records: [{ id: "0", source: "photos/red.png", text: "red square" }], skipped: 0,
     index: { version: 1, fingerprint: "synthetic", modelRevision: "local-model", dimensions: 2, vectors: ["f38="] } },

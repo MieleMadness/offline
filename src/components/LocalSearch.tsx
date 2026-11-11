@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import ImagePreview from "./ImagePreview";
 import type { TextChunk } from "../text-index";
+import { validImageCheckpoint, type CheckpointUpdate, type ImageCheckpoint } from "../index-checkpoints";
 import type { ImageIndex } from "../image-index";
 import type { ImportedArchive } from "../social-model";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
@@ -12,9 +13,10 @@ interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
 interface ImageSource { hash: string; name: string; excluded: number; entries: { index: number; path: string }[] }
-interface ImageWork { hash: string; revision: string; vision: string; position: number; records: import("../text-index").TextChunk[]; vectors: string[]; dimensions: number; skipped: number }
+type ImageWork = ImageCheckpoint;
 
-export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
+export default function LocalSearch({ archive, onSaveIndex, onSaveImages, onCheckpoint, persistent }: {
+  persistent: boolean; onCheckpoint: (checkpoint: CheckpointUpdate) => Promise<void>;
   archive: ImportedArchive; onSaveIndex: (index: TextIndex) => Promise<void>; onSaveImages: (index: ImageIndex) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
@@ -25,15 +27,20 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
-  const chunks = useMemo(() => textChunks(archive), [archive]);
-  const [completed, setCompleted] = useState(Array.isArray(archive.textIndex?.vectors) ? archive.textIndex.vectors.length : 0);
+  const chunks = useMemo(() => textChunks(archive), [archive.social]);
+  const restoredText = archive.indexCheckpoint?.text ?? archive.textIndex;
+  const [completed, setCompleted] = useState(Array.isArray(restoredText?.vectors) ? restoredText.vectors.length : 0);
   const [imageProgress, setImageProgress] = useState("");
-  const imageWork = useRef<ImageWork | null>(null);
+  const imageWork = useRef<ImageWork | null>(archive.indexCheckpoint?.images ?? null);
   const savedImages = useRef(archive.imageIndex);
+  const textSavedAt = useRef(0);
+  const imageSavedAt = useRef(0);
+  const textSavedCount = useRef(archive.indexCheckpoint?.text?.vectors.length ?? 0);
+  const imageSavedCount = useRef(archive.indexCheckpoint?.images?.position ?? 0);
   const alive = useRef(true);
   const pending = useRef(false);
   const cancelled = useRef(false);
-  const cache = useRef<TextIndex | undefined>(archive.textIndex);
+  const cache = useRef<TextIndex | undefined>(restoredText);
 
   useEffect(() => {
     alive.current = true;
@@ -88,8 +95,12 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
       if (!validIndex(cache.current, hash, revision, chunks.length, true)) {
         cache.current = { version: 1, modelRevision: revision, fingerprint: hash, dimensions: 0, vectors: [] };
         setCompleted(0);
+        textSavedAt.current = 0;
+        textSavedCount.current = 0;
       }
-      const index = cache.current!;
+      const index = { ...cache.current!, vectors: [...cache.current!.vectors] };
+      cache.current = index;
+      setCompleted(index.vectors.length);
       for (let offset = index.vectors.length; offset < chunks.length; offset += 16) {
         if (stopped()) return;
         const batch = await invoke<EmbeddingBatch>("ai_embed_texts", {
@@ -102,16 +113,36 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
         const packed = batch.vectors.map(packVector);
         index.dimensions = batch.vectors[0]!.length;
         index.vectors.push(...packed);
+        if (!textSavedAt.current || performance.now() - textSavedAt.current >= 60_000) {
+          await onCheckpoint({ text: index });
+          textSavedAt.current = performance.now();
+          textSavedCount.current = index.vectors.length;
+        }
+        if (stopped()) return;
         setCompleted(index.vectors.length);
       }
       if (!stopped()) {
         setBusy("Saving text index…");
         await onSaveIndex(index);
+        textSavedCount.current = index.vectors.length;
+        textSavedAt.current = performance.now();
       }
     } catch (cause) {
       if (alive.current) setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Indexing failed. Build again to resume completed batches.");
-    } finally { finish(); }
+    } finally {
+      if (alive.current && cancelled.current && cache.current && cache.current.vectors.length > textSavedCount.current) {
+        setBusy("Saving checkpoint…");
+        try {
+          await onCheckpoint({ text: cache.current });
+          textSavedAt.current = performance.now();
+          textSavedCount.current = cache.current.vectors.length;
+        } catch {
+          if (alive.current) setError("The latest checkpoint could not be saved. The previous saved checkpoint is retained.");
+        }
+      }
+      finish();
+    }
   }
 
   async function buildImages() {
@@ -125,14 +156,16 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
       const revision = await invoke<string>("ai_text_model_revision");
       const vision = await invoke<string>("ai_image_model_revision");
       if (stopped()) return;
-      if (!imageWork.current || imageWork.current.hash !== source.hash ||
-          imageWork.current.revision !== revision || imageWork.current.vision !== vision) {
-        imageWork.current = { hash: source.hash, revision, vision, position: 0, records: [],
+      if (!validImageCheckpoint(imageWork.current, source, revision, vision)) {
+        imageWork.current = { version: 1, hash: source.hash, revision, vision, position: 0, total: source.entries.length, sourceName: source.name, records: [],
           vectors: [], dimensions: 0, skipped: source.excluded };
+        imageSavedAt.current = 0;
+        imageSavedCount.current = 0;
       }
-      const work = imageWork.current;
+      const work = { ...imageWork.current!, records: [...imageWork.current!.records], vectors: [...imageWork.current!.vectors] };
+      imageWork.current = work;
       setBusy("Indexing images…");
-      for (; work.position < source.entries.length; work.position++) {
+      for (; work.position < source.entries.length;) {
         if (stopped()) return;
         const entry = source.entries[work.position]!;
         const result = await invoke<{ caption: string | null; modelRevision: string }>("ai_caption_member", {
@@ -140,6 +173,8 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
         });
         if (stopped()) return;
         if (result.modelRevision !== vision) throw new Error("The image model changed. Build the index again.");
+        await invoke("ai_verify_image_source", { path, hash: source.hash });
+        if (stopped()) return;
         if (result.caption) {
           const batch = await invoke<EmbeddingBatch>("ai_embed_texts", { texts: [result.caption], query: false });
           if (stopped()) return;
@@ -150,7 +185,14 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
           work.dimensions = batch.vectors[0]!.length;
           work.records.push({ id: String(entry.index), source: entry.path, text: result.caption });
         } else { work.skipped++; }
-        setImageProgress((work.position + 1) + " of " + source.entries.length + " candidate images processed · " + work.skipped + " skipped");
+        work.position++;
+        if (!imageSavedAt.current || performance.now() - imageSavedAt.current >= 60_000) {
+          await onCheckpoint({ images: work });
+          imageSavedAt.current = performance.now();
+          imageSavedCount.current = work.position;
+        }
+        if (stopped()) return;
+        setImageProgress(work.position + " of " + source.entries.length + " candidate images processed · " + work.skipped + " skipped");
       }
       if (stopped()) return;
       setBusy("Verifying and saving image index…");
@@ -161,11 +203,25 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
         index: { version: 1, fingerprint: await fingerprint(work.records), modelRevision: revision,
           dimensions: work.dimensions, vectors: work.vectors } };
       await onSaveImages(imageIndex);
+      imageSavedCount.current = work.position;
+      imageSavedAt.current = performance.now();
       if (alive.current) { savedImages.current = imageIndex; attachedImagePath.current = path; }
     } catch (cause) {
       if (alive.current) setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Image indexing failed. Resume to retry.");
-    } finally { finish(); }
+    } finally {
+      if (alive.current && cancelled.current && imageWork.current && imageWork.current.position > imageSavedCount.current) {
+        setBusy("Saving checkpoint…");
+        try {
+          await onCheckpoint({ images: imageWork.current });
+          imageSavedAt.current = performance.now();
+          imageSavedCount.current = imageWork.current.position;
+        } catch {
+          if (alive.current) setError("The latest checkpoint could not be saved. The previous saved checkpoint is retained.");
+        }
+      }
+      finish();
+    }
   }
 
   async function search(images: boolean) {
@@ -233,6 +289,9 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
       }}>Stop indexing</button>}
     </div>
     <p role="status">{completed} of {chunks.length} text sections indexed.</p>
+    <p>{persistent ? "Encrypted checkpoints autosave about once a minute and when you stop indexing." :
+      "Save this workspace with a PIN or passphrase to keep indexing checkpoints after restart."}</p>
+    {archive.indexCheckpoint && <p role="status">{persistent ? "Checkpoint saved" : "Session checkpoint"} · {archive.indexCheckpoint.text?.vectors.length ?? 0} text sections · {archive.indexCheckpoint.images?.position ?? 0} images{archive.indexCheckpoint.images && " from " + archive.indexCheckpoint.images.sourceName}</p>}
     <div className="soc-search-actions">
       <button type="button" disabled={disabled || !status?.textReady || !status?.imagesReady} onClick={buildImages}>Build or resume image index</button>
       {busy === "Indexing images…" && <button type="button" onClick={() => {

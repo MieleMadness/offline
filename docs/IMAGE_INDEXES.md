@@ -2,7 +2,7 @@
 
 v0.7.0 replaces the eight-image search sample in the app with a saved index of supported images from a ZIP selected for the workspace.
 
-Choose Build or resume image index. The app scans the ZIP, describes each supported image with the local Moondream model, and embeds its description with EmbeddingGemma. Progress reports processed candidates and skipped members. Stop image indexing finishes the current native call and schedules no further images. Resume uses completed images while the workspace stays open.
+Choose Build or resume image index. The app scans the ZIP, describes each supported image with the local Moondream model, and embeds its description with EmbeddingGemma. Progress reports processed candidates and skipped members. Stop image indexing finishes the current native call and schedules no further images. Resume uses completed images. Protected workspaces can also recover from their last saved checkpoint after restart.
 
 Search images ranks the saved descriptions and vectors. It does not require selecting or reopening the source ZIP for each query. Results show original archive member paths. Generated descriptions can be wrong. Ranking is semantic similarity to captions, rather than a guarantee of visual identity.
 
@@ -16,7 +16,7 @@ The source ZIP is hashed before processing and verified again before saving. Cha
 
 Completed captions, source metadata and compressed vectors are stored in the workspace archive. A saved workspace encrypts them with the same key and authenticated owner binding as posts and messages. Session-only workspaces keep their image indexes in memory. Older saved archives remain readable.
 
-Locking or switching removes decrypted search state from the interface. A native model call already in progress may finish in the trusted local Ollama service. Interrupted partial indexes survive only during the current unlocked session. Image search previews are implemented in v0.8.1. Large-library performance, durable partial checkpoints, direct image embeddings, additional formats and inline timeline media remain future work.
+Locking or switching removes decrypted search state from the interface. A native model call already in progress may finish in the trusted local Ollama service. Interrupted partial indexes in protected workspaces recover from the last saved checkpoint; session-only checkpoints remain in memory. Image search previews are implemented in v0.8.1. Large-library performance, direct image embeddings, additional formats and inline timeline media remain future work.
 
 ## Verification
 

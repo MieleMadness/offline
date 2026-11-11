@@ -153,3 +153,10 @@ Next, exercise backup/recovery and storage failures before extending durable sto
 - Implemented source-verified JPEG/PNG previews from indexed image results.
 - Verified wrong-source rejection, modal keyboard behavior, focus restoration and existing encrypted-index compatibility on Windows.
 - Next add durable partial-index checkpoints, inline timeline media and text-result navigation.
+
+## v0.9.1 — Encrypted recovery checkpoints
+
+- Implemented checkpoint recovery for protected text/image indexes across lock/restart.
+- Implemented first-result autosave, periodic saves, Stop flushing, immutable checkpoint copies and stale-writer guards.
+- Native four-run acceptance passed interrupted text/image recovery and retained completed search indexes.
+- Next benchmark large archives and storage failures, add export/backup controls, and improve text-result navigation.

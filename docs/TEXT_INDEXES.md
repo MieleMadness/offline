@@ -2,7 +2,7 @@
 
 v0.6.1 removes the 30-record AI text search sample. Build or resume text index processes every nonempty post, message and account record present in the imported preview. Existing importer file/record limits still apply. A workspace currently contains one imported archive.
 
-Long records are divided into overlapping 450-character sections. The model processes 16 sections per batch. Progress reports completed sections. Stop indexing finishes the current native call and schedules no further batches. Build again resumes completed batches while the workspace stays open. Locking, switching or closing discards unfinished work.
+Long records are divided into overlapping 450-character sections. The model processes 16 sections per batch. Progress reports completed sections. Stop indexing finishes the current native call and schedules no further batches. Build again resumes completed batches. Protected workspaces also recover their last saved checkpoint after unlock or restart; see [checkpoint behavior](INDEX_CHECKPOINTS.md).
 
 Completed indexes use compact 8-bit vectors and are bound to a hash of their source sections plus the installed model digest. Queries embed only the query and rank cached vectors. Results retain the best section per record and show up to ten records. Updating the model or importing changed data requires rebuilding.
 
@@ -14,7 +14,7 @@ The app writes no separate plaintext index or vector database. Model assets are 
 
 ## Current limits
 
-Image indexing is implemented in v0.7.0. Multipart library reconciliation, cancellation of an in-flight model call, partial-index recovery across app restarts and storage/performance benchmarks for very large imports remain open.
+Image indexing is implemented in v0.7.0. Multipart library reconciliation, cancellation of an in-flight model call, storage/performance benchmarks for very large imports remain open. Partial-index recovery is implemented in v0.9.1.
 
 All-imported-text coverage is separate from complete Facebook-export compatibility. The importer can skip unsupported files and cap records. Search can only index the text the importer supplied.
 
