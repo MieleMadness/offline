@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { ImageIndex } from "../image-index";
 import type { ImportedArchive } from "../social-model";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
 
@@ -8,8 +9,11 @@ interface Match { id: string; reason: string }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
-export default function LocalSearch({ archive, onSaveIndex }: {
-  archive: ImportedArchive; onSaveIndex: (index: TextIndex) => Promise<void>;
+interface ImageSource { hash: string; name: string; excluded: number; entries: { index: number; path: string }[] }
+interface ImageWork { hash: string; revision: string; vision: string; position: number; records: import("../text-index").TextChunk[]; vectors: string[]; dimensions: number; skipped: number }
+
+export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
+  archive: ImportedArchive; onSaveIndex: (index: TextIndex) => Promise<void>; onSaveImages: (index: ImageIndex) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
@@ -18,6 +22,9 @@ export default function LocalSearch({ archive, onSaveIndex }: {
   const [status, setStatus] = useState<SearchStatus | null>(null);
   const chunks = useMemo(() => textChunks(archive), [archive]);
   const [completed, setCompleted] = useState(Array.isArray(archive.textIndex?.vectors) ? archive.textIndex.vectors.length : 0);
+  const [imageProgress, setImageProgress] = useState("");
+  const imageWork = useRef<ImageWork | null>(null);
+  const savedImages = useRef(archive.imageIndex);
   const alive = useRef(true);
   const pending = useRef(false);
   const cancelled = useRef(false);
@@ -102,15 +109,78 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     } finally { finish(); }
   }
 
+  async function buildImages() {
+    if (!start("Selecting image ZIP…")) return;
+    setResults([]);
+    try {
+      const path = await open({ multiple: false, filters: [{ name: "Workspace images", extensions: ["zip"] }] });
+      if (typeof path !== "string" || stopped()) return;
+      setBusy("Scanning image ZIP…");
+      const source = await invoke<ImageSource>("ai_image_source", { path });
+      const revision = await invoke<string>("ai_text_model_revision");
+      const vision = await invoke<string>("ai_image_model_revision");
+      if (stopped()) return;
+      if (!imageWork.current || imageWork.current.hash !== source.hash ||
+          imageWork.current.revision !== revision || imageWork.current.vision !== vision) {
+        imageWork.current = { hash: source.hash, revision, vision, position: 0, records: [],
+          vectors: [], dimensions: 0, skipped: source.excluded };
+      }
+      const work = imageWork.current;
+      setBusy("Indexing images…");
+      for (; work.position < source.entries.length; work.position++) {
+        if (stopped()) return;
+        const entry = source.entries[work.position]!;
+        const result = await invoke<{ caption: string | null; modelRevision: string }>("ai_caption_member", {
+          path, index: entry.index, expectedPath: entry.path,
+        });
+        if (stopped()) return;
+        if (result.modelRevision !== vision) throw new Error("The image model changed. Build the index again.");
+        if (result.caption) {
+          const batch = await invoke<EmbeddingBatch>("ai_embed_texts", { texts: [result.caption], query: false });
+          if (stopped()) return;
+          if (batch.modelRevision !== revision || (work.dimensions && work.dimensions !== batch.vectors[0]!.length)) {
+            throw new Error("The text model changed. Build the image index again.");
+          }
+          work.vectors.push(packVector(batch.vectors[0]!));
+          work.dimensions = batch.vectors[0]!.length;
+          work.records.push({ id: String(entry.index), source: entry.path, text: result.caption });
+        } else { work.skipped++; }
+        setImageProgress((work.position + 1) + " of " + source.entries.length + " candidate images processed · " + work.skipped + " skipped");
+      }
+      if (stopped()) return;
+      setBusy("Verifying and saving image index…");
+      await invoke("ai_verify_image_source", { path, hash: source.hash });
+      if (stopped()) return;
+      const imageIndex: ImageIndex = { version: 1, sourceHash: source.hash, sourceName: source.name,
+        visionRevision: vision, records: work.records, skipped: work.skipped,
+        index: { version: 1, fingerprint: await fingerprint(work.records), modelRevision: revision,
+          dimensions: work.dimensions, vectors: work.vectors } };
+      await onSaveImages(imageIndex);
+      if (alive.current) savedImages.current = imageIndex;
+    } catch (cause) {
+      if (alive.current) setError(cause instanceof Error ? cause.message :
+        typeof cause === "string" ? cause : "Image indexing failed. Resume to retry.");
+    } finally { finish(); }
+  }
+
   async function search(images: boolean) {
     if (!query.trim() || !start("Searching on this computer…")) return;
     setResults([]);
     try {
       let matches: Match[];
       if (images) {
-        const path = await open({ multiple: false, filters: [{ name: "Workspace archive", extensions: ["zip"] }] });
-        if (typeof path !== "string" || stopped()) return;
-        matches = await invoke("ai_image_search", { query, path });
+        const imageIndex = savedImages.current;
+        if (!imageIndex || imageIndex.version !== 1 || !Array.isArray(imageIndex.records) || !imageIndex.records.length) throw new Error("Build this workspace’s image index first.");
+        const revision = await invoke<string>("ai_text_model_revision");
+        const vision = await invoke<string>("ai_image_model_revision");
+        const hash = await fingerprint(imageIndex.records);
+        if (vision !== imageIndex.visionRevision || !validIndex(imageIndex.index, hash, revision, imageIndex.records.length)) {
+          throw new Error("The image search models changed. Rebuild the image index.");
+        }
+        const batch = await invoke<EmbeddingBatch>("ai_embed_texts", { texts: [query], query: true });
+        if (stopped()) return;
+        if (batch.modelRevision !== revision) throw new Error("The text model changed. Rebuild the image index.");
+        matches = await searchIndex(imageIndex.index, imageIndex.records, batch.vectors[0]!, stopped);
       } else {
         const revision = await invoke<string>("ai_text_model_revision");
         const hash = await fingerprint(chunks);
@@ -140,7 +210,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     <summary>Local AI search</summary>
     <p>Index all imported posts, messages and account records in this workspace, then search by meaning.
       Saved workspaces keep their index encrypted with the archive. Session indexes stay in memory.
-      Image search currently examines up to eight JPEG/PNG images (4 MiB and 25 megapixels each) from a ZIP you select.
+      Build an image index from a selected ZIP to search all supported JPEG/PNG images (4 MiB and 25 megapixels each).
       Results may include unrelated items. AI-generated image descriptions can be inaccurate.</p>
     {(!status?.textReady || !status?.imagesReady) && <div className="soc-search-setup">
       <p>Install Ollama first. Download each search model once. Archive contents stay on this computer.</p>
@@ -157,14 +227,22 @@ export default function LocalSearch({ archive, onSaveIndex }: {
       }}>Stop indexing</button>}
     </div>
     <p role="status">{completed} of {chunks.length} text sections indexed.</p>
+    <div className="soc-search-actions">
+      <button type="button" disabled={disabled || !status?.textReady || !status?.imagesReady} onClick={buildImages}>Build or resume image index</button>
+      {busy === "Indexing images…" && <button type="button" onClick={() => {
+        cancelled.current = true; setBusy("Stopping after the current image…");
+      }}>Stop image indexing</button>}
+    </div>
+    <p>{savedImages.current ? savedImages.current.records.length + " indexed images from " + savedImages.current.sourceName : "No saved image index."}</p>
+    {imageProgress && <p role="status">{imageProgress}</p>}
     <label>Describe what to find
       <input value={query} maxLength={250} disabled={disabled} onChange={e => setQuery(e.target.value)}/>
     </label>
     <div className="soc-search-actions">
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || completed !== chunks.length}
         onClick={() => search(false)}>Search text</button>
-      <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !status?.imagesReady}
-        onClick={() => search(true)}>Search images in ZIP</button>
+      <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !status?.imagesReady || !savedImages.current?.records.length}
+        onClick={() => search(true)}>Search images</button>
     </div>
     {busy && <p role="status">{busy}</p>}
     {error && <p role="status">{error}</p>}

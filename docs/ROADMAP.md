@@ -140,3 +140,10 @@ Next, exercise backup/recovery and storage failures before extending durable sto
 - Completed indexes are saved inside encrypted workspace snapshots. Session indexes stay in memory.
 - Implemented progress and stop/resume within the unlocked session.
 - Next extend image indexing and source previews, then benchmark large imports and add recovery for interrupted indexing.
+
+## v0.7.0 — Local image indexing
+
+- Implemented indexed captions/vectors for supported images throughout a selected ZIP. Search reuses the saved index across unlock/restart.
+- Implemented source verification, skipped-member reporting and stop/resume during the unlocked session.
+- Local Windows verification uses nine generated images and unsafe/damaged member cases.
+- Next add result media previews, durable partial checkpoints and large-library performance checks.

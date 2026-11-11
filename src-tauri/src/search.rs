@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::{fs::File, io::Read, time::Duration};
 
 const TEXT_MODEL: &str = "embeddinggemma:latest";
-const IMAGE_MODEL: &str = "moondream:latest";
+pub(super) const IMAGE_MODEL: &str = "moondream:latest";
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -24,7 +24,7 @@ pub struct SearchStatus {
     images_ready: bool,
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(super) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -205,17 +205,7 @@ fn image_members(path: &str) -> Result<Vec<(String, String)>, String> {
         }
         let mut entry = zip.by_index(i).map_err(|_| "Unreadable ZIP entry.")?;
         let name = entry.name().to_owned();
-        let lower = name.to_ascii_lowercase();
-        if !lower.ends_with(".jpg") && !lower.ends_with(".jpeg") && !lower.ends_with(".png") {
-            continue;
-        }
-        if entry.enclosed_name().is_none()
-            || name.len() > 4096
-            || name.contains('\\')
-            || name.contains(':')
-            || name.chars().any(char::is_control)
-            || entry.size() > 4 * 1024 * 1024
-        {
+        if !image_name_allowed(&name, entry.enclosed_name().is_some(), entry.size()) {
             continue;
         }
         let mut bytes = Vec::new();
@@ -224,24 +214,9 @@ fn image_members(path: &str) -> Result<Vec<(String, String)>, String> {
             .take(4 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "Image read failed.")?;
-        if bytes.len() > 4 * 1024 * 1024 {
-            continue;
+        if let Some(image) = encode_image(&bytes)? {
+            images.push((name, image));
         }
-        if !(bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(b"\xff\xd8\xff")) {
-            continue;
-        }
-        let dimensions =
-            imagesize::blob_size(&bytes).map_err(|_| "Image header is damaged or unsupported.")?;
-        if dimensions.width == 0
-            || dimensions.height == 0
-            || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
-        {
-            continue;
-        }
-        images.push((
-            name,
-            base64::engine::general_purpose::STANDARD.encode(bytes),
-        ));
     }
     Ok(images)
 }
@@ -262,15 +237,7 @@ pub async fn ai_image_search(query: String, path: String) -> Result<Vec<Match>, 
         .map_err(|_| "Image scan interrupted.")??;
     let mut captions = Vec::new();
     for (name, image) in images {
-        let response = client.post("http://127.0.0.1:11434/api/generate")
-            .json(&json!({"model":IMAGE_MODEL,"prompt":"Describe the image briefly.",
-                "images":[image],"stream":false,"options":{"temperature":0,"num_predict":128},"keep_alive":0}))
-            .send().await.map_err(|_| "Local image search interrupted.")?;
-        let value = read_response(response).await?;
-        let caption = value["response"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .ok_or("The image model returned an empty description.")?;
+        let caption = caption_image(&client, image).await?;
         captions.push(Candidate {
             id: name,
             text: caption.chars().take(450).collect(),
@@ -302,8 +269,12 @@ mod tests {
                 })
                 .collect();
             assert!(ai_text_search("weather".into(), candidates).await.is_err());
-            assert!(ai_embed_texts(vec!["synthetic".into(); 17], false).await.is_err());
-            assert!(ai_embed_texts(vec!["one".into(), "two".into()], true).await.is_err());
+            assert!(ai_embed_texts(vec!["synthetic".into(); 17], false)
+                .await
+                .is_err());
+            assert!(ai_embed_texts(vec!["one".into(), "two".into()], true)
+                .await
+                .is_err());
             assert!(ai_embed_texts(vec!["x".repeat(2001)], false).await.is_err());
         });
     }
@@ -390,6 +361,49 @@ mod tests {
     }
 }
 
+pub(super) fn image_name_allowed(name: &str, enclosed: bool, size: u64) -> bool {
+    let lower = name.to_ascii_lowercase();
+    (lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".png"))
+        && enclosed
+        && name.len() <= 4096
+        && !name.contains('\\')
+        && !name.contains(':')
+        && !name.chars().any(char::is_control)
+        && size <= 4 * 1024 * 1024
+}
+
+pub(super) fn encode_image(bytes: &[u8]) -> Result<Option<String>, String> {
+    if bytes.len() > 4 * 1024 * 1024
+        || !(bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.starts_with(b"\xff\xd8\xff"))
+    {
+        return Ok(None);
+    }
+    let size =
+        imagesize::blob_size(bytes).map_err(|_| "Image header is damaged or unsupported.")?;
+    if size.width == 0 || size.height == 0 || size.width.saturating_mul(size.height) > 25_000_000 {
+        return Ok(None);
+    }
+    Ok(Some(
+        base64::engine::general_purpose::STANDARD.encode(bytes),
+    ))
+}
+
+pub(super) async fn caption_image(
+    client: &reqwest::Client,
+    image: String,
+) -> Result<String, String> {
+    let response = client.post("http://127.0.0.1:11434/api/generate")
+        .json(&json!({"model":IMAGE_MODEL,"prompt":"Describe the image briefly.",
+            "images":[image],"stream":false,"options":{"temperature":0,"num_predict":128},"keep_alive":0}))
+        .send().await.map_err(|_| "Local image search interrupted.")?;
+    let value = read_response(response).await?;
+    value["response"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| text.chars().take(450).collect())
+        .ok_or("The image model returned an empty description.".into())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddingBatch {
@@ -397,8 +411,7 @@ pub struct EmbeddingBatch {
     vectors: Vec<Vec<f64>>,
 }
 
-#[tauri::command]
-pub async fn ai_text_model_revision() -> Result<String, String> {
+pub(super) async fn model_revision(model: &str) -> Result<String, String> {
     let response = client()?
         .get("http://127.0.0.1:11434/api/tags")
         .send()
@@ -407,10 +420,10 @@ pub async fn ai_text_model_revision() -> Result<String, String> {
     let value = read_response(response).await?;
     value["models"]
         .as_array()
-        .and_then(|models| models.iter().find(|m| m["name"] == TEXT_MODEL))
+        .and_then(|models| models.iter().find(|m| m["name"] == model))
         .and_then(|m| m["digest"].as_str())
         .map(str::to_owned)
-        .ok_or("Download the text search model first.".into())
+        .ok_or("Download the required search model first.".into())
 }
 
 #[tauri::command]
@@ -443,4 +456,9 @@ pub async fn ai_embed_texts(texts: Vec<String>, query: bool) -> Result<Embedding
         model_revision: revision,
         vectors,
     })
+}
+
+#[tauri::command]
+pub async fn ai_text_model_revision() -> Result<String, String> {
+    model_revision(TEXT_MODEL).await
 }

@@ -14,7 +14,7 @@ The app writes no separate plaintext index or vector database. Model assets are 
 
 ## Current limits
 
-Image search continues to examine up to eight supported images from a selected ZIP. Image indexing, multipart library reconciliation, cancellation of an in-flight model call, partial-index recovery across app restarts and storage/performance benchmarks for very large imports remain open.
+Image indexing is implemented in v0.7.0. Multipart library reconciliation, cancellation of an in-flight model call, partial-index recovery across app restarts and storage/performance benchmarks for very large imports remain open.
 
 All-imported-text coverage is separate from complete Facebook-export compatibility. The importer can skip unsupported files and cap records. Search can only index the text the importer supplied.
 

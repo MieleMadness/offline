@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.7.0 — Local workspace image indexes
+
+- Index supported JPEG/PNG members throughout a selected ZIP, with progress, skipped counts and stop/resume within the unlocked session.
+- Cache local image descriptions and compressed vectors inside the workspace. Protected workspaces encrypt the index with their existing archive snapshot.
+- Search cached images after unlock or restart without selecting the ZIP again. Verify the source ZIP before committing an index.
+- Local native acceptance passed nine-image retrieval beyond the old sample, malformed/unsafe skips, interruption/resume and encrypted restart.
+
+
 ## v0.6.1 — Workspace text indexes
 
 - Index every imported text record in resumable batches with progress. Long Unicode records are split into overlapping sections.

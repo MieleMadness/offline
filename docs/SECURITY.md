@@ -1,6 +1,6 @@
 # Offline security boundaries — development
 
-## Current version v0.6.1
+## Current version v0.7.0
 Offline is an offline-first Windows app that opens user-owned ZIP exports read-only. It never requests Facebook credentials or intentionally sends archive contents to any server. **Do not put private exports in Git, GitHub Actions, automated logs or screenshots.**
 
 ### Input parsing
@@ -38,3 +38,7 @@ Local AI requests send selected content to the installed Ollama service on loopb
 ## v0.6.1 text indexes
 
 Completed text indexes are included in the workspace archive before encryption. They use the same owner-bound authenticated encryption and atomic revision check as archive records. No separate plaintext search index is persisted. See [text index lifecycle](TEXT_INDEXES.md).
+
+## v0.7.0 image indexes
+
+Completed captions, archive source metadata and vectors are stored inside the workspace snapshot and encrypted for protected profiles. Raw images are read into bounded temporary buffers for local inference. See [source and persistence checks](IMAGE_INDEXES.md).

@@ -15,17 +15,17 @@ The app checks model availability when opening the workspace. Use Check models i
 
 ## Search preview
 
-Describe what to find, then choose Search text or Search images in ZIP. Choose Build or resume text index to process all imported text in batches, then search its cached vectors. Long records are split into overlapping sections. See [index persistence and limits](TEXT_INDEXES.md). Image search asks you to select a ZIP for the workspace. It examines up to eight JPEG/PNG images, each at most 4 MiB and 25 megapixels, generates local descriptions and ranks them by semantic similarity.
+Describe what to find, then choose Search text or Search images in ZIP. Choose Build or resume text index to process all imported text in batches, then search its cached vectors. Long records are split into overlapping sections. See [index persistence and limits](TEXT_INDEXES.md). Choose Build or resume image index to process supported JPEG/PNG images throughout a selected ZIP. Search images then ranks cached descriptions. See [image index persistence and limits](IMAGE_INDEXES.md).
 
-Results retain source paths. Similarity values rank the sample and do not measure probability. Even unrelated records can appear in the ranked results. Generated image descriptions can contain mistakes. Text search covers the records supplied by the importer. Image results remain limited to the eight-image sample.
+Results retain source paths. Similarity values rank the sample and do not measure probability. Even unrelated records can appear in the ranked results. Generated image descriptions can contain mistakes. Text search covers the records supplied by the importer. Image results cover supported members of the selected image ZIP.
 
-Direct image embeddings, image-library indexing, OCR, result previews and cancellation of in-flight model calls remain follow-ups.
+Direct image embeddings, OCR, result previews and cancellation of in-flight model calls remain follow-ups.
 
 ## Privacy and limits
 
 The native client uses a fixed loopback address, disables proxies and redirects, and uses two named locally installed models. Download buttons call Ollama's model download endpoint without any archive content or search query. Search uses the local embed/generate endpoints. Ollama's configuration, process memory and diagnostic settings are part of the trusted local environment.
 
-Search results stay in the active workspace component. Locking, switching or replacing the archive removes them from the interface. An already submitted inference request may finish in the local model process. Completed text embeddings are kept in the workspace index and encrypted with saved archives. Session-only embeddings and image buffers remain in memory. ZIP members are read without extracting files.
+Search results stay in the active workspace component. Locking, switching or replacing the archive removes them from the interface. An already submitted inference request may finish in the local model process. Completed text embeddings are kept in the workspace index and encrypted with saved archives. Completed image captions and vectors are likewise encrypted with saved workspaces. Session-only embeddings and temporary image buffers remain in memory. ZIP members are read without extracting files.
 
 A PIN has less entropy than a long passphrase. Someone who copies a snapshot can attempt offline guesses. Original ZIPs retain their Windows file permissions. No password recovery is provided.
 

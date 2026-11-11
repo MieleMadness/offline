@@ -3,6 +3,9 @@ import { deriveKey, seal, unseal } from "./vault";
 import type { ImportedArchive } from "./social-model";
 
 const archive: ImportedArchive = {
+  imageIndex: { version: 1, sourceHash: "synthetic", sourceName: "shapes.zip", visionRevision: "vision-model",
+    records: [{ id: "0", source: "photos/red.png", text: "red square" }], skipped: 0,
+    index: { version: 1, fingerprint: "synthetic", modelRevision: "local-model", dimensions: 2, vectors: ["f38="] } },
   textIndex: { version: 1, fingerprint: "synthetic", modelRevision: "local-model", dimensions: 2, vectors: ["f38="] },
   report: { archiveName: "synthetic-only.zip", formatHint: "HTML", totalFiles: 1, totalUncompressedBytes: 50,
     displayedFiles: 0, entries: [], sections: [] },
