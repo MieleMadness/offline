@@ -19,7 +19,7 @@ Describe what to find, then choose Search text or Search images in ZIP. Choose B
 
 Results retain source paths. Similarity values rank the sample and do not measure probability. Even unrelated records can appear in the ranked results. Generated image descriptions can contain mistakes. Text search covers the records supplied by the importer. Image results cover supported members of the selected image ZIP.
 
-Direct image embeddings, OCR, result previews and cancellation of in-flight model calls remain follow-ups.
+Image search results support [source-verified previews](IMAGE_PREVIEWS.md). Direct image embeddings, OCR, text-result navigation and cancellation of in-flight model calls remain follow-ups.
 
 ## Privacy and limits
 

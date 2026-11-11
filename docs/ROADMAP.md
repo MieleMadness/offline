@@ -147,3 +147,9 @@ Next, exercise backup/recovery and storage failures before extending durable sto
 - Implemented source verification, skipped-member reporting and stop/resume during the unlocked session.
 - Local Windows verification uses nine generated images and unsafe/damaged member cases.
 - Next add result media previews, durable partial checkpoints and large-library performance checks.
+
+## v0.8.1 — Image search previews
+
+- Implemented source-verified JPEG/PNG previews from indexed image results.
+- Verified wrong-source rejection, modal keyboard behavior, focus restoration and existing encrypted-index compatibility on Windows.
+- Next add durable partial-index checkpoints, inline timeline media and text-result navigation.

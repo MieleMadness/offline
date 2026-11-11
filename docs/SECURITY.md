@@ -1,6 +1,6 @@
 # Offline security boundaries — development
 
-## Current version v0.7.0
+## Current version v0.8.1
 Offline is an offline-first Windows app that opens user-owned ZIP exports read-only. It never requests Facebook credentials or intentionally sends archive contents to any server. **Do not put private exports in Git, GitHub Actions, automated logs or screenshots.**
 
 ### Input parsing
@@ -42,3 +42,7 @@ Completed text indexes are included in the workspace archive before encryption. 
 ## v0.7.0 image indexes
 
 Completed captions, archive source metadata and vectors are stored inside the workspace snapshot and encrypted for protected profiles. Raw images are read into bounded temporary buffers for local inference. See [source and persistence checks](IMAGE_INDEXES.md).
+
+## v0.8.1 preview reads
+
+Image previews verify the ZIP source hash before and after the bounded member read. Member index, safe path, MIME signature and dimensions are checked before returning an image data URL. Raw preview bytes and the absolute source path stay in memory. See [preview scope and verification](IMAGE_PREVIEWS.md).

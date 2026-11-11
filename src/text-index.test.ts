@@ -47,6 +47,7 @@ describe("workspace text indexing", () => {
     const results = await searchIndex(index, chunks, [1, 0], () => false);
     expect(results).toHaveLength(2);
     expect(results[0]!.reason).toContain("later rainy");
+    expect(results[0]!.recordId).toBe("one");
     expect(await searchIndex(index, chunks, [1, 0], () => true)).toEqual([]);
     expect(() => packVector([0, 0])).toThrow();
     expect(() => packVector([NaN, 1])).toThrow();

@@ -84,7 +84,7 @@ pub async fn ai_verify_image_source(path: String, hash: String) -> Result<(), St
         .await
         .map_err(|_| "Source verification interrupted.")??;
     if actual != hash {
-        return Err("The image ZIP changed. Select it again and rebuild the index.".into());
+        return Err("Choose the original image ZIP. If the archive changed, rebuild its image index.".into());
     }
     Ok(())
 }
@@ -108,36 +108,12 @@ pub async fn ai_caption_member(
     expected_path: String,
 ) -> Result<ImageCaption, String> {
     let revision = model_revision(IMAGE_MODEL).await?;
-    let image = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
-        let file = File::open(path).map_err(|_| "Could not reopen the image ZIP.")?;
-        let mut zip = zip::ZipArchive::new(file).map_err(|_| "Invalid image ZIP.")?;
-        let mut entry = zip.by_index(index).map_err(|_| "The image ZIP changed.")?;
-        if entry.name() != expected_path {
-            return Err("The image ZIP changed. Rebuild the index.".into());
-        }
-        if !super::search::image_name_allowed(
-            entry.name(),
-            entry.enclosed_name().is_some(),
-            entry.size(),
-        ) {
-            return Ok(None);
-        }
-        let mut bytes = Vec::new();
-        if entry
-            .by_ref()
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
-            return Ok(None);
-        }
-        // Unsupported/damaged members are reported in the skipped count.
-        Ok(super::search::encode_image(&bytes).ok().flatten())
-    })
-    .await
-    .map_err(|_| "Image read interrupted.")??;
+    let image =
+        tauri::async_runtime::spawn_blocking(move || load_image(&path, index, &expected_path))
+            .await
+            .map_err(|_| "Image read interrupted.")??;
     let caption = match image {
-        Some(image) => Some(caption_image(&client()?, image).await?),
+        Some(image) => Some(caption_image(&client()?, image.encoded).await?),
         None => None,
     };
     if model_revision(IMAGE_MODEL).await? != revision {
@@ -149,13 +125,84 @@ pub async fn ai_caption_member(
     })
 }
 
+struct LoadedImage {
+    encoded: String,
+    mime: &'static str,
+}
+
+fn load_image(
+    path: &str,
+    index: usize,
+    expected_path: &str,
+) -> Result<Option<LoadedImage>, String> {
+    let file = File::open(path).map_err(|_| "Could not reopen the image ZIP.")?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| "Invalid image ZIP.")?;
+    let mut entry = zip.by_index(index).map_err(|_| "The image ZIP changed.")?;
+    if entry.name() != expected_path {
+        return Err("The image ZIP changed. Rebuild the index.".into());
+    }
+    if !super::search::image_name_allowed(
+        entry.name(),
+        entry.enclosed_name().is_some(),
+        entry.size(),
+    ) {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    if entry
+        .by_ref()
+        .take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    // Validation applies to indexing and previews.
+    Ok(super::search::encode_image(&bytes)
+        .ok()
+        .flatten()
+        .map(|encoded| LoadedImage {
+            encoded,
+            mime: if bytes.starts_with(b"\x89PNG") {
+                "image/png"
+            } else {
+                "image/jpeg"
+            },
+        }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImagePreview {
+    data_url: String,
+}
+
+#[tauri::command]
+pub async fn ai_preview_image(
+    path: String,
+    hash: String,
+    index: usize,
+    expected_path: String,
+) -> Result<ImagePreview, String> {
+    ai_verify_image_source(path.clone(), hash.clone()).await?;
+    let read_path = path.clone();
+    let image =
+        tauri::async_runtime::spawn_blocking(move || load_image(&read_path, index, &expected_path))
+            .await
+            .map_err(|_| "Image preview interrupted.")??
+            .ok_or("This image is damaged, unsupported or exceeds the preview limits.")?;
+    ai_verify_image_source(path, hash).await?;
+    Ok(ImagePreview {
+        data_url: format!("data:{};base64,{}", image.mime, image.encoded),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
 
-    #[test]
-    fn inventories_beyond_eight_and_binds_to_exact_source_bytes() {
+    fn fixture_zip() -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
             "offline-image-source-{}-{}.zip",
             std::process::id(),
@@ -181,6 +228,64 @@ mod tests {
                 .unwrap();
             zip.finish().unwrap();
         }
+        path
+    }
+
+    #[test]
+    fn previews_only_the_verified_source_and_expected_safe_member() {
+        use base64::Engine;
+        let path = fixture_zip();
+        let hash = hash_source(path.to_str().unwrap()).unwrap();
+        tauri::async_runtime::block_on(async {
+            let preview = ai_preview_image(
+                path.to_str().unwrap().into(),
+                hash.clone(),
+                0,
+                "photos/shape-0.png".into(),
+            )
+            .await
+            .unwrap();
+            let encoded = preview
+                .data_url
+                .strip_prefix("data:image/png;base64,")
+                .unwrap();
+            assert_eq!(
+                base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .unwrap(),
+                include_bytes!("../tests/fixtures/red-square.png")
+            );
+            assert!(ai_preview_image(
+                path.to_str().unwrap().into(),
+                "0".repeat(64),
+                0,
+                "photos/shape-0.png".into()
+            )
+            .await
+            .is_err());
+            assert!(ai_preview_image(
+                path.to_str().unwrap().into(),
+                hash.clone(),
+                0,
+                "photos/shape-8.png".into()
+            )
+            .await
+            .is_err());
+            assert!(ai_preview_image(
+                path.to_str().unwrap().into(),
+                hash,
+                9,
+                "../private.png".into()
+            )
+            .await
+            .is_err());
+        });
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn inventories_beyond_eight_and_binds_to_exact_source_bytes() {
+        let path = fixture_zip();
         let source =
             tauri::async_runtime::block_on(ai_image_source(path.to_str().unwrap().into())).unwrap();
         assert_eq!(source.entries.len(), 9);

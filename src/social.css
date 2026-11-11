@@ -401,3 +401,11 @@ button:disabled { cursor: not-allowed; }
 .soc-vault-action { color: var(--ink); min-height: 44px; }
 .soc-topbar { flex-basis: auto; min-height: 76px; padding-top: .6rem; padding-bottom: .6rem; flex-wrap: wrap; }
 .soc-top-controls { flex-wrap: wrap; justify-content: flex-end; }
+
+.soc-image-preview { width: min(1000px, 92vw); max-height: 90vh; padding: 1.25rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--panel); color: var(--ink); }
+.soc-image-preview::backdrop { background: rgba(0, 0, 0, .7); }
+.soc-image-preview header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.soc-image-preview h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.soc-image-preview img { display: block; width: 100%; max-height: 65vh; object-fit: contain; margin: 1rem 0; }
+.soc-image-preview button { flex-shrink: 0; min-height: 44px; }
+.soc-preview-caption { color: var(--subtle); line-height: 1.5; }

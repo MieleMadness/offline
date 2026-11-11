@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.7.0.** Includes encrypted workspace PINs and local text/image AI search. The v0.3.0 baseline passed frontend checks, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43038624307). No public installer.
+> **Development preview v0.8.1.** Includes encrypted workspace PINs and local text/image AI search. The v0.3.0 baseline passed frontend checks, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43038624307). No public installer.
 
 ## The experience
 
@@ -33,7 +33,7 @@ Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the 
 ```powershell
 git clone https://github.com/MieleMadness/offline.git
 cd offline
-git checkout feature/image-index-0.7.0
+git checkout feature/image-previews-0.8.0
 npm install
 npm run tauri dev
 ```
@@ -58,7 +58,7 @@ GitHub runs lightweight frontend checks on pull requests. The full Windows compi
 - HTML is parsed as inert text/DOM; exports with unrecognized HTML layouts may show empty/missing sections.
 - JSON and HTML file reading is bounded to protect memory; current limits are 1,000 candidate files, 4 MiB per text file, and 48 MiB text data per archive, with additional post/message/record caps.
 - UTF-8 HTML is supported; HTML using other encodings may be skipped with a warning.
-- Media referenced by a post is not yet decoded or displayed.
+- Timeline cards show media reference counts. Indexed image search results support [verified-source previews](docs/IMAGE_PREVIEWS.md).
 - Some export timestamps are ambiguous; timezone-less HTML dates are approximate, and unsupported dates remain undated.
 - Some encrypted Messenger history may not appear in a standard Facebook export.
 - Each profile can keep one encrypted snapshot. Backup/restore, passphrase changes, scheduled locking, multipart reconciliation and indexed search remain open.
@@ -78,4 +78,4 @@ The application's open-source license is still to be selected. Bundled third-par
 
 ## Workspace PIN and local AI search
 
-v0.7.0 includes a PIN option for encrypted workspaces and a bounded local AI search preview using EmbeddingGemma and Moondream. Download the models once from the search panel. See [setup, scope and verification](docs/LOCAL_AI_SEARCH.md). Synthetic text and image searches passed through the native Windows app. All imported text and supported images from a selected ZIP can now be indexed and saved inside encrypted workspaces. See [text index behavior](docs/TEXT_INDEXES.md) and [image index limits](docs/IMAGE_INDEXES.md).
+v0.8.1 includes a PIN option for encrypted workspaces and a bounded local AI search preview using EmbeddingGemma and Moondream. Download the models once from the search panel. See [setup, scope and verification](docs/LOCAL_AI_SEARCH.md). Synthetic text and image searches passed through the native Windows app. All imported text and supported images from a selected ZIP can now be indexed and saved inside encrypted workspaces. See [text index behavior](docs/TEXT_INDEXES.md) and [image index limits](docs/IMAGE_INDEXES.md).

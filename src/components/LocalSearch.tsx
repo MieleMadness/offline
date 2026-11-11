@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import ImagePreview from "./ImagePreview";
+import type { TextChunk } from "../text-index";
 import type { ImageIndex } from "../image-index";
 import type { ImportedArchive } from "../social-model";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
 
-interface Match { id: string; reason: string }
+interface Match { id: string; reason: string; recordId?: string }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
@@ -17,6 +19,9 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
+  const [imageResults, setImageResults] = useState(false);
+  const [preview, setPreview] = useState<TextChunk | null>(null);
+  const attachedImagePath = useRef<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
@@ -156,7 +161,7 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
         index: { version: 1, fingerprint: await fingerprint(work.records), modelRevision: revision,
           dimensions: work.dimensions, vectors: work.vectors } };
       await onSaveImages(imageIndex);
-      if (alive.current) savedImages.current = imageIndex;
+      if (alive.current) { savedImages.current = imageIndex; attachedImagePath.current = path; }
     } catch (cause) {
       if (alive.current) setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Image indexing failed. Resume to retry.");
@@ -196,6 +201,7 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
         matches = await searchIndex(cache.current!, chunks, batch.vectors[0]!, stopped);
       }
       if (!stopped()) {
+        setImageResults(images);
         setResults(matches);
         if (!matches.length) setError("No readable text or supported images were found.");
       }
@@ -247,6 +253,15 @@ export default function LocalSearch({ archive, onSaveIndex, onSaveImages }: {
     {busy && <p role="status">{busy}</p>}
     {error && <p role="status">{error}</p>}
     <ol className="soc-search-results">{results.map((match, i) =>
-      <li key={i}><strong>{match.id}</strong><p>{match.reason}</p></li>)}</ol>
+      <li key={i}><strong>{match.id}</strong><p>{match.reason}</p>
+        {imageResults && match.recordId && <button type="button" onClick={() => {
+          const record = savedImages.current?.records.find(record => record.id === match.recordId);
+          if (record) setPreview(record);
+        }}>Open image</button>}
+      </li>)}</ol>
+    {preview && savedImages.current && <ImagePreview record={preview}
+      sourceHash={savedImages.current.sourceHash} sourceName={savedImages.current.sourceName}
+      attachedPath={attachedImagePath.current} onAttach={path => { attachedImagePath.current = path; }}
+      onClose={() => setPreview(null)}/>}
   </details>;
 }

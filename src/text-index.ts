@@ -97,6 +97,6 @@ export async function searchIndex(index: TextIndex, chunks: TextChunk[], query: 
     if (score > (best.get(chunk.id)?.score ?? -Infinity)) best.set(chunk.id, { chunk, score });
   }
   return [...best.values()].sort((a, b) => b.score - a.score).slice(0, 10).map(({ chunk, score }) => ({
-    id: chunk.source, reason: "Similarity " + score.toFixed(3) + " · " + chunk.text,
+    id: chunk.source, recordId: chunk.id, reason: "Similarity " + score.toFixed(3) + " · " + chunk.text,
   }));
 }

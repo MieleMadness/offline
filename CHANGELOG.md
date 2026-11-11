@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.1 — Source-verified image previews
+
+- Open indexed image search results in a keyboard-accessible modal using their original ZIP. Verify the source hash and member identity before displaying original pixels.
+- Reuse an attached archive during the unlocked session. Handle wrong or missing archives with a retry action.
+- Keep raw previews in memory. Escape and Close image restore focus, and locking removes the preview.
+- Read encrypted image indexes created by v0.7.0. Native acceptance verifies actual blue pixels, wrong-source rejection and focus behavior.
+- The first 0.8.0 build found missing dialog render wiring. The fix advances synchronized manifests and workflow labels to 0.8.1.
+
+
 ## v0.7.0 — Local workspace image indexes
 
 - Index supported JPEG/PNG members throughout a selected ZIP, with progress, skipped counts and stop/resume within the unlocked session.
