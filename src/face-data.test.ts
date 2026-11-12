@@ -45,6 +45,22 @@ const reference: FaceReference = {
   embedding: vector(1),
 };
 describe("local face candidates and encrypted user references", () => {
+  it("rejects a rename that exceeds the aggregate reference budget without modifying the original list", () => {
+    const references: FaceReference[] = [];
+    const encoder = new TextEncoder();
+    const budget = 2 * 1024 * 1024;
+    for (let index = 0; ; index++) {
+      const candidate = {...reference, id: `budget-example-${index}`, member: "p".repeat(4096)};
+      if (encoder.encode(JSON.stringify([...references, candidate])).byteLength > budget) break;
+      references.push(candidate);
+    }
+    expect(references.length).toBeGreaterThan(100);
+    expect(() => validateFaceReferences(references, reference.sourceSha256)).not.toThrow();
+    const before = JSON.stringify(references);
+    expect(() => renameSavedPerson(references, personKey(reference.name), "N".repeat(80))).toThrow(/safety budget/);
+    expect(JSON.stringify(references)).toBe(before);
+    expect(() => validateFaceReferences(references, reference.sourceSha256)).not.toThrow();
+  });
   it("normalizes only finite compatible vectors", () => {
     expect(faceSimilarity(vector(1), vector(0, 1))).toBeCloseTo(0);
     expect(() => normalizedFace([1])).toThrow();

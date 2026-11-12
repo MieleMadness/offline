@@ -2,6 +2,7 @@
 
 ## v0.26.0 — Rename a saved person
 
+- Follow-up regression: verify a valid near-limit reference list rejects a rename that exceeds the aggregate 2 MiB budget, preserving the original list. TypeScript and 104 frontend tests pass; runtime/version unchanged.
 - Add Rename person beside each saved name. Update all examples for that person together, including case-only spelling corrections, while preserving identifiers, vectors, source/crop/model data and other saved people.
 - Reject names already used by another saved person to prevent accidental combining. Individual Change name remains available to move selected examples deliberately.
 - Keep encrypted references and draft text intact when a write fails; support cancellation and keyboard focus recovery. Disable conflicting edits while either name editor is open.
