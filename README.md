@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES.md#repeat-native-model-setup-acceptance) for fresh downloads, damaged-cache repair and reuse after restart. The interactive first-run UI remains pending.
+
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
 > **Development preview v0.22.2.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.

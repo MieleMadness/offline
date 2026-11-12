@@ -1,0 +1,11 @@
+{
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Offline public-model setup acceptance",
+      "width": 1320,
+      "height": 820,
+      "visible": false
+    }]
+  }
+}

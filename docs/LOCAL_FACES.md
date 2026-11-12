@@ -38,6 +38,20 @@ Only bounded JPEG/PNG bytes reach the model: 4 MiB per image, at most 25 million
 - Windows Rust tests cover same-name/size source substitution, read locks that prevent modification/deletion, model checksum/size rejection and existing image-input gates.
 - Actual Windows WebView2 runs the compiled face engine under the packaged app's CSP, through real binary model IPC and token-bound image reads. A public-domain NASA test photograph yields a face and 128-dimensional vectors; repeated inference is consistent. Wrong-source rejection, cancellation, lock release and zero remote browser requests pass. This is a smoke test, not an accuracy benchmark.
 - An isolated browser exercises the actual FacePanel with real models and a test IPC adapter: consent, encrypted naming/backup, reference reopen, transient crop cleanup, forget and late-response suppression after workspace changes. Light/dark renders at 1320 and 900 pixels were inspected. The ordinary Windows file-picker flow and first-run native model-download UI were not completed end to end in this pass.
+- Native setup commands now also pass from an empty, isolated debug cache: both pinned models download and verify, same-size byte corruption is rejected by readiness and load, setup repairs the damaged model, no partial files remain, and a new native process reuses valid models without rewriting them. This verifies the actual downloader and cache, separately from the download-button UI. It is not an air-gapped installation test.
 - The public NASA image is documented by [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut) as public domain. It and all generated UI/ZIP test artifacts are kept outside tracked fixtures. No private Meta archive or personal family photo was used for face testing.
 
 Broad distribution still needs native interactive acceptance, robustness/performance testing and independent security review. The Windows executable is an unsigned development build.
+
+## Repeat native model-setup acceptance
+
+On Windows with Node 22, the frontend dependencies and Rust/Tauri prerequisites installed, run from the repository root:
+
+```powershell
+npx tauri build --debug --no-bundle --config scripts/native-face-qa.tauri.json
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-native-face-setup.ps1 -Executable src-tauri/target/debug/offline.exe
+```
+
+If using `CARGO_TARGET_DIR`, supply that directory's `debug/offline.exe` instead. `-NodeExe` accepts an explicit Node executable path. These commands intentionally download approximately 37 MiB of public weights and a small repair download. They never open an archive. The checker validates native binary model IPC and independently rehashes cached files against the committed manifest.
+
+The launcher creates a fresh WebView2 profile for each process and one unique temporary model cache, restores its process environment afterward, and terminates only its owned application processes. It retains those temporary directories for inspection and prints the model-cache path. The debug cache override is compiled out of release builds; use the freshly built debug executable. The hidden-window configuration is only for this acceptance test and must not be used for distributed previews. The test needs no UI automation dependency, and neither it nor model downloads run in ordinary unit tests or GitHub workflows.

@@ -6,6 +6,7 @@
 - [x] User-named references and forget inside owner-bound encrypted previews/backups; no durable crop cache or cross-workspace face index.
 - [x] New import fingerprints, Windows read-locked source tokens, native model integrity/input gates, synthetic tests and actual WebView2 inference smoke verification.
 - [x] Correct dark-mode labels and legal-asset assertions through patch increments.
+- [x] Repeat actual native setup from an empty isolated model cache, reject/repair corruption, verify binary IPC and reuse verified assets after native-process restart.
 - [ ] Complete first-run native download and ordinary Windows file-picker acceptance.
 - [ ] Add manual group corrections, multiple exemplars, quality calibration, safe larger-photo downsampling and encrypted full-library face indexing/search. Current-page grouping is not whole-archive recognition.
 

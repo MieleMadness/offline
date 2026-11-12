@@ -2,6 +2,7 @@
 
 ## v0.22.2 — Face-runtime notice acceptance patch
 
+- Follow-up acceptance: check in an opt-in Windows native setup harness. Verify fresh public-model downloads, same-size cache corruption rejection/repair, binary IPC, partial-file cleanup and cache reuse after native restart. Runtime and release version unchanged.
 - Clear unsaved name drafts on each scan so reordered groups cannot inherit another face's draft name. Validate restored workspace data before rendering it.
 - Update the offline legal-assets test to reflect the newly packaged CPU face runtime and opt-in face model downloads. Keep full license text out of failure diffs.
 - Synchronize package, Cargo, Tauri, UI and workflow labels after the stale assertion failed the local gate.
