@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.25.0 — Correct one example's name
+
+With fictional labels, change one of two saved examples to a new name: retain all vector/source/crop/model/identifier data and the untouched example. Move it to an existing name with different casing and preserve the destination spelling; the empty old name must disappear. Cancel must make no saved change and return focus. Simulate a rejected encrypted write: preserve the draft and all encrypted references. Save must survive encrypted backup/reopen and focus the destination review summary. Reject blank/control-character/overlong names, stale or wrong-person targets, cross-source lists and conflicting duplicate evidence. No ZIP read, new inference or plaintext store should be required. Scope remains one example, not whole-person renaming or full-library indexing.
+
 ## v0.24.0 — Individual example removal
 
 With fictional names and public/synthetic photos, save two examples for one person and another person's reference. Review the source paths; only already scanned matching photo/crop previews may appear. Expanding review must not fetch an archive image or execute inference. Remove one example and verify other examples and people remain, the count updates, the encrypted backup reopens with the removal retained, and keyboard focus returns to the review summary. Simulate a rejected storage write: both the visible and encrypted reference lists must remain unchanged. Remove the final example and verify the saved person disappears and focus returns to the main panel summary. Stale or wrong-person identifiers must reject. Confirm review thumbnails disappear after remount/lock/profile change and older-model references are labelled as excluded from matching. The separate Forget-all action remains available.

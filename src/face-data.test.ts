@@ -5,6 +5,7 @@ import {
   forgetPerson,
   personKey,
   removeFaceExample,
+  relabelFaceExample,
   savedPeople,
   faceSimilarity,
   groupFaces,
@@ -132,6 +133,35 @@ describe("local face candidates and encrypted user references", () => {
     expect(() => removeFaceExample([reference], personKey(reference.name), "missing")).toThrow(/no longer belongs/);
     expect(() => removeFaceExample([reference], "another person", reference.id)).toThrow(/no longer belongs/);
   });
+  it("corrects one example's name without changing vectors, provenance or other references", () => {
+    const second = { ...reference, id: "second", photoSha256: "c".repeat(64) };
+    const original = [reference, second];
+    const next = relabelFaceExample(original, personKey(reference.name), second.id, " Corrected person ");
+    expect(next[0]).toBe(reference);
+    expect(next[1]).toEqual({...second, name: "Corrected person"});
+    expect(next[1]!.embedding).toBe(second.embedding);
+    expect(original).toEqual([reference, second]);
+    expect(savedPeople(next).map(person => person.examples)).toEqual([1, 1]);
+  });
+  it("moves the last example into an existing name using its spelling", () => {
+    const other = {...reference, id: "other", name: "Another person", photoSha256: "c".repeat(64)};
+    const next = relabelFaceExample([reference, other], personKey(reference.name), reference.id, " ANOTHER PERSON ");
+    expect(savedPeople(next)).toEqual([{key: personKey(other.name), name: other.name, examples: 2}]);
+    expect(next[0]!.id).toBe(reference.id);
+    expect(next[0]!.sourceSha256).toBe(reference.sourceSha256);
+  });
+  it("rejects stale, wrong-person, malformed and cross-source corrections", () => {
+    for (const name of ["", "\u0000", "x".repeat(81)]) {
+      expect(() => relabelFaceExample([reference], personKey(reference.name), reference.id, name)).toThrow();
+    }
+    expect(() => relabelFaceExample([reference], "another person", reference.id, "Changed")).toThrow();
+    expect(() => relabelFaceExample([reference], personKey(reference.name), "missing", "Changed")).toThrow();
+    expect(() => relabelFaceExample([reference, {...reference, id: "foreign", sourceSha256: "c".repeat(64)}], personKey(reference.name), reference.id, "Changed")).toThrow();
+  });
+  it("rejects a conflicting legacy duplicate instead of silently merging evidence", () => {
+    const other = {...reference, id: "other", name: "Another person"};
+    expect(() => relabelFaceExample([reference, other], personKey(reference.name), reference.id, other.name)).toThrow(/already has/);
+  });
   it("rejects cross-workspace sources, invalid boxes and malformed saved vectors", () => {
     expect(() =>
       validateFaceReferences([reference], "a".repeat(64)),
@@ -206,12 +236,13 @@ describe("local face candidates and encrypted user references", () => {
     const restored = await unseal(owner, parseBackup(backup).snapshot, key);
     validateRecoveredArchive(restored);
     expect(restored.faceReferences).toEqual(archive.faceReferences);
-    const edited = {...restored, faceReferences: removeFaceExample(restored.faceReferences!, personKey(reference.name), "second-example")};
+    const edited = {...restored, faceReferences: relabelFaceExample(removeFaceExample(restored.faceReferences!, personKey(reference.name), "second-example"), personKey(reference.name), reference.id, "Corrected fictional person")};
     const editedSnapshot = await seal(owner, edited, key, salt, snapshot.epoch);
     const editedBackup = serializeBackup({id: owner, displayName: "Fictional", accent: PROFILE_COLORS[0], createdAt: 1}, editedSnapshot);
     const reopened = await unseal(owner, parseBackup(editedBackup).snapshot, key);
     validateRecoveredArchive(reopened);
-    expect(reopened.faceReferences).toEqual([reference]);
+    expect(reopened.faceReferences).toEqual([{...reference, name: "Corrected fictional person"}]);
+    expect(editedBackup).not.toContain("Corrected fictional person");
     expect(editedBackup).not.toContain(reference.name);
     expect(() => validateRecoveredArchive({...restored, faceReferences: [{...reference, sourceSha256: "c".repeat(64)}]})).toThrow();
     await expect(unseal("another-owner", snapshot, key)).rejects.toThrow();

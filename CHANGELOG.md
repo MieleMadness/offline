@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.25.0 — Correct individual face-example names
+
+- Add Change name in Review examples with an inline editor, Save name and Cancel. Correct one example without scanning again or changing its vector, source hash, crop, model revision or identifier.
+- Entering an existing workspace-local name moves the example to that person's references using the existing spelling. Other examples retain their names; moving the last example removes its previous person row.
+- Reject stale/wrong-person identifiers, invalid names, cross-source reference lists and conflicting legacy duplicates. Keep draft text and saved references intact when encrypted storage rejects a write.
+- Restore keyboard focus after save/cancel, and disable conflicting mutations while editing. Use existing encrypted preview/backup storage with no new model, ZIP read or data migration.
+
 ## v0.24.0 — Review and remove individual face examples
 
 - Add per-person Review examples with source archive paths and individual Remove example actions. Preserve the person's other examples and other saved people; removing the final example removes that person from the list.

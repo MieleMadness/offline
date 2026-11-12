@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.25.0 — Correct one example's name
+
+- [x] Inline name correction and cancellation, preserving the example's vector, identifier and source/model metadata without another ZIP read or model call.
+- [x] Move into an existing name using its spelling; preserve other examples' names and remove empty source-person rows.
+- [x] Validate names and scoped identifiers, reject conflicting legacy duplicates, preserve encrypted data/drafts on failed writes and restore focus after save/cancel.
+- [ ] Whole-person renaming, full-library encrypted people indexing/search, source-photo navigation, native interactive acceptance and accuracy calibration remain pending.
+
 ## v0.24.0 — Individual face-example review
 
 - [x] Review source paths and remove one selected example while preserving other references; remove the person when the last example is removed.

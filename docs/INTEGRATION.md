@@ -1,5 +1,11 @@
 # Offline — Integration and release readiness
 
+## v0.25.0 — Correct individual example labels
+
+Branch `feature/face-example-labels-0.25.0` builds on `48fd33d`. Change name edits one saved example in place or moves it to an existing workspace-local name, retaining the example's identifier, vector, source hash/path, crop and model revision. Other examples keep their labels. A new inline editor supports cancellation, explains existing-name moves, disables conflicting mutations and restores focus after save/cancel. Validation rejects stale/wrong-person targets, invalid names, cross-source lists and conflicting legacy duplicates. Edits use the existing encrypted snapshot/preview-backup format; no additional model, ZIP read, inference or migration is introduced.
+
+Verified locally: TypeScript, 99 frontend tests across 20 files, 53 Windows Rust tests (2 optional Ollama tests ignored), production frontend bundle and normal Windows release build. Environment-dependent generated-fixture acceptance was not activated; Python checks were not repeated. Real-model browser acceptance checks new-name splitting, rejected-write preservation of both draft and encrypted references, cancellation/focus, encrypted backup of the corrected label with unchanged evidence, moving the last example into an existing name using its spelling, and the prior removal/backup/cleanup flows. Light/dark name-editor renders at 1320/900 pixels were inspected. Public NASA imagery and a resized control-flow fixture were used; no private archive/photo was accessed. No new native picker/download-button interactive acceptance or recognition-accuracy benchmark is claimed. No GitHub push, PR change or workflow was triggered.
+
 ## v0.24.0 — Individual example removal
 
 Local branch `feature/face-example-removal-0.24.0` builds on `fec3c18`. Per-person Review examples exposes archive member paths, existing current-scan previews and individual removal. A scoped identifier check rejects stale or wrong-person targets. Removals use the existing encrypted save path, preserve other references, disappear only after a successful save, and restore focus to the review or main summary. No review-triggered ZIP reads, inference, persistent crop data, model change or storage migration is added. Forget-all remains separate.

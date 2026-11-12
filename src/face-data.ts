@@ -47,6 +47,24 @@ export function removeFaceExample(references: readonly FaceReference[], key: str
   }
   return references.filter(reference => reference.id !== id);
 }
+/** Move one example between workspace-local names without changing its evidence. */
+export function relabelFaceExample(references: readonly FaceReference[], key: string, id: string, name: string): FaceReference[] {
+  const selected = references.find(reference => reference.id === id && personKey(reference.name) === key);
+  if (!selected) throw new Error("This example no longer belongs to the selected person. Review the saved examples again.");
+  validateFaceReferences([...references], selected.sourceSha256);
+  const targetKey = personKey(name);
+  const target = references.find(reference => reference.id !== id && personKey(reference.name) === targetKey);
+  const updated = { ...selected, name: target?.name ?? name.trim() };
+  validateFaceReferences([updated], selected.sourceSha256);
+  if (references.some(reference => reference.id !== id && personKey(reference.name) === targetKey &&
+    reference.photoSha256 === selected.photoSha256 && reference.modelRevision === selected.modelRevision &&
+    reference.box.every((value, index) => value === selected.box[index]))) {
+    throw new Error("That person already has this face example. Remove the duplicate instead.");
+  }
+  const next = references.map(reference => reference.id === id ? updated : reference);
+  validateFaceReferences(next, selected.sourceSha256);
+  return next;
+}
 /** Preserve existing examples; the same photo/crop/model must not gain two labels. */
 export function addFaceExample(references: readonly FaceReference[], candidate: FaceReference): FaceReference[] {
   validateFaceReferences([...references], candidate.sourceSha256);
@@ -58,7 +76,7 @@ export function addFaceExample(references: readonly FaceReference[], candidate: 
     reference.box.every((value, index) => value === candidate.box[index]));
   if (same) {
     if (personKey(same.name) !== key)
-      throw new Error(`This face example is already saved as ${same.name}. Remove that example before assigning another name.`);
+      throw new Error(`This face example is already saved as ${same.name}. Use Change name in Review examples to correct it.`);
     return [...references];
   }
   const existing = references.find(reference => personKey(reference.name) === key);
