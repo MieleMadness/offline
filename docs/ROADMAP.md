@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.20.0 — Accurate preview coverage
+
+- [x] Avoid reading category files after their record cap. Keep existing-thread merging available at the conversation cap.
+- [x] Prioritize first Messenger pages across conversations, handle numeric part order in both formats, and exclude empty/unrecognized threads from counts and conversation slots.
+- [x] Explain skipped-file reasons individually, with fictional regressions and unchanged safety limits.
+- [ ] Add encrypted paginated storage and continuation within large files. Current previews still omit history after record, byte, and file-count limits; prioritizing first pages is not a complete import.
+
 ## v0.19.0 — Balanced bounded imports
 
 - [x] Alternate posts, messages and account-data text files so ZIP directory order cannot let one category consume the entire budget before the others receive a turn.

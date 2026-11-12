@@ -105,22 +105,23 @@ pub(super) fn ingest_html(
     let document_title = select("h1");
 
     if lower.contains("messages/") && basename.starts_with("message") {
+        if *message_total >= MAX_MESSAGES { return; }
         let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
         if !conversations.contains_key(folder) && conversations.len() >= MAX_CONVERSATIONS { return; }
         let thread_title = dom.select(&document_title).next().map(text)
             .filter(|x| !x.is_empty()).unwrap_or_else(|| {
                 folder.rsplit('/').next().unwrap_or("Conversation").to_owned()
             });
-        let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
-            id: folder.to_owned(), title: thread_title,
-            participants: Vec::new(), last_timestamp: None, messages: Vec::new(),
-        });
         for (index, block) in dom.select(&blocks).enumerate() {
             if *message_total >= MAX_MESSAGES { break; }
             let sender = first_text(block, &heading);
             let message = first_text(block, &body);
             let attachments = block.select(&media).count();
             if message.is_empty() && attachments == 0 { continue; }
+            let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
+                id: folder.to_owned(), title: thread_title.clone(),
+                participants: Vec::new(), last_timestamp: None, messages: Vec::new(),
+            });
             thread.messages.push(Message {
                 id: format!("{path}#{index}"),
                 sender: if sender.is_empty() { "Unknown sender".into() } else { sender },

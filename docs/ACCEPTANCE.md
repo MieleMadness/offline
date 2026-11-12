@@ -9,6 +9,15 @@ Start with the [reproducible fictional Facebook ZIP generator](SYNTHETIC_FIXTURE
 - Unsafe paths after exhausted budgets must still reject the entire archive before reading content.
 - Local compatibility checks may use explicitly authorized exports read-only, with aggregate counts only. Never use those exports as committed or CI fixtures. A restored feed does not establish full-history or multipart support.
 
+## v0.20.0 — Coverage and limit accounting
+
+- Empty JSON/HTML message pages must not consume conversation slots before a later readable thread.
+- At the conversation cap, a new thread is skipped while another part of an existing thread still merges. The total message cap remains enforced.
+- First pages from other threads are read before later numbered parts of a long thread; part 2 precedes part 10 in both formats.
+- After reaching a record cap, remaining category files are skipped without parsing their bodies. Other categories can still use the remaining shared budget.
+- Skip warnings distinguish category limits, 4 MiB file size, 1,000-file budget, 48 MiB text budget, and invalid JSON/encoding. Counts describe files, not a known number of omitted records.
+- Local sample checks report aggregate counts only. Re-import is required to refresh an existing saved preview; this milestone does not migrate or continue old imports automatically.
+
 ## Automated and interactive gates
 
 - [x] v0.8.0 TypeScript, frontend unit tests and production frontend bundle

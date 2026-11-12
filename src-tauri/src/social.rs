@@ -261,11 +261,29 @@ fn is_post_file(lower: &str) -> bool {
     lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update")
 }
 
+fn text_group(lower: &str) -> usize {
+    let basename = lower.rsplit('/').next().unwrap_or("");
+    if is_message_file(lower)
+        || (!lower.ends_with(".json") && lower.contains("messages/") && basename.starts_with("message")) {
+        1
+    } else if is_post_file(lower) { 0 } else { 2 }
+}
+
+fn message_part(lower: &str) -> u64 {
+    let basename = lower.rsplit('/').next().unwrap_or("");
+    let stem = basename.rsplit_once('.').map_or(basename, |(stem, _)| stem);
+    stem.strip_prefix("message_").or_else(|| stem.strip_prefix("messages_"))
+        .and_then(|part| part.parse().ok()).unwrap_or(1)
+}
+
 /// Validate the entire directory before reading content, then give posts,
 /// messages and account data alternating turns under the shared safety limits.
-/// Store indices only; preserve directory order within each category.
+/// Read first Messenger pages across conversations before later parts of a
+/// long thread. Equal part numbers retain directory order; no folder names
+/// are copied into an unbounded secondary catalog.
 fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<usize>, String> {
     let mut groups: [VecDeque<usize>; 3] = Default::default();
+    let mut message_pages = Vec::new();
     for index in 0..archive.len() {
         let file = archive.by_index(index)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
@@ -278,13 +296,12 @@ fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Ve
         if !(lower.ends_with(".json") || lower.ends_with(".html") || lower.ends_with(".htm")) {
             continue;
         }
-        let basename = lower.rsplit('/').next().unwrap_or("");
-        let group = if is_message_file(&lower)
-            || (!lower.ends_with(".json") && lower.contains("messages/") && basename.starts_with("message")) {
-            1
-        } else if is_post_file(&lower) { 0 } else { 2 };
-        groups[group].push_back(index);
+        let group = text_group(&lower);
+        if group == 1 { message_pages.push((message_part(&lower), index)); }
+        else { groups[group].push_back(index); }
     }
+    message_pages.sort_unstable(); // The directory index breaks equal-part ties.
+    groups[1].extend(message_pages.into_iter().map(|(_, index)| index));
     let mut order = Vec::with_capacity(groups.iter().map(VecDeque::len).sum());
     while groups.iter().any(|group| !group.is_empty()) {
         for group in &mut groups {
@@ -300,6 +317,7 @@ fn ingest_messages(
     conversations: &mut BTreeMap<String, Conversation>,
     message_total: &mut usize,
 ) {
+    if *message_total >= MAX_MESSAGES { return; }
     let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
     if !conversations.contains_key(folder) && conversations.len() >= MAX_CONVERSATIONS { return; }
     let participants: Vec<String> = value.get("participants")
@@ -312,23 +330,20 @@ fn ingest_messages(
     let title = explicit_title.or_else(|| {
         if participants.is_empty() { None } else { Some(participants.join(", ")) }
     }).unwrap_or(fallback);
-    let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
-        id: folder.to_owned(),
-        title,
-        participants: participants.clone(),
-        last_timestamp: None,
-        messages: Vec::new(),
-    });
-    // Use the first export part's identity; parts from the same folder merge into one thread.
-    if thread.participants.is_empty() && !participants.is_empty() {
-        thread.participants = participants;
-    }
     for (index, entry) in entries_under(value, &["messages"]).into_iter().enumerate() {
         if *message_total >= MAX_MESSAGES { break; }
         let sender = string_at(entry, &["sender_name", "sender"]).unwrap_or_else(|| "Unknown sender".into());
         let body = string_at(entry, &["content", "text"]).unwrap_or_default();
         let attachments = media_count(entry);
         if body.trim().is_empty() && attachments == 0 { continue; }
+        // Unrecognized or empty pages must not consume conversation slots.
+        let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
+            id: folder.to_owned(), title: title.clone(), participants: participants.clone(),
+            last_timestamp: None, messages: Vec::new(),
+        });
+        if thread.participants.is_empty() && !participants.is_empty() {
+            thread.participants = participants.clone();
+        }
         let timestamp = time_at(entry);
         thread.messages.push(Message {
             id: format!("{path}#{index}"),
@@ -459,6 +474,8 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
     let mut bytes_read = 0_u64;
     let mut message_total = 0_usize;
     let mut record_total = 0_usize;
+    let mut capped_files = [0_usize; 3];
+    let (mut oversized_files, mut file_budget_files, mut byte_budget_files, mut invalid_files) = (0, 0, 0, 0);
 
     for i in balanced_text_order(&mut archive)? {
         let mut file = archive.by_index(i)
@@ -472,9 +489,31 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         let is_json = lower.ends_with(".json");
         let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
         if !is_json && !is_html { continue; }
-        if attempts >= MAX_TEXT_FILES || file.size() > MAX_TEXT_FILE_BYTES
-            || bytes_read.saturating_add(file.size()) > MAX_TOTAL_TEXT_BYTES
-        {
+        let group = text_group(&lower);
+        let folder = path.rsplit_once('/').map_or(path.as_str(), |(parent, _)| parent);
+        let capped = match group {
+            0 => posts.len() >= MAX_POSTS,
+            1 => message_total >= MAX_MESSAGES ||
+                (conversations.len() >= MAX_CONVERSATIONS && !conversations.contains_key(folder)),
+            _ => record_total >= MAX_DATA_RECORDS,
+        };
+        if capped {
+            capped_files[group] += 1;
+            files_skipped += 1;
+            continue;
+        }
+        if file.size() > MAX_TEXT_FILE_BYTES {
+            oversized_files += 1;
+            files_skipped += 1;
+            continue;
+        }
+        if attempts >= MAX_TEXT_FILES {
+            file_budget_files += 1;
+            files_skipped += 1;
+            continue;
+        }
+        if bytes_read.saturating_add(file.size()) > MAX_TOTAL_TEXT_BYTES {
+            byte_budget_files += 1;
             files_skipped += 1;
             continue;
         }
@@ -484,6 +523,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         file.by_ref().take(MAX_TEXT_FILE_BYTES + 1).read_to_end(&mut bytes)
             .map_err(|_| "An HTML or JSON member could not be read safely.".to_owned())?;
         if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+            oversized_files += 1;
             files_skipped += 1;
             continue;
         }
@@ -492,6 +532,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
             let html_text = match std::str::from_utf8(&bytes) {
                 Ok(value) => value,
                 Err(_) => {
+                    invalid_files += 1;
                     files_skipped += 1;
                     if warnings.len() < 8 {
                         warnings.push(format!("Could not decode HTML as UTF-8: {}", friendly_file_name(&path)));
@@ -508,6 +549,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         let value: Value = match serde_json::from_slice(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
             Ok(v) => v,
             Err(_) => {
+                invalid_files += 1;
                 files_skipped += 1;
                 if warnings.len() < 8 {
                     warnings.push(format!("Could not parse JSON: {}", friendly_file_name(&path)));
@@ -551,7 +593,18 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         warnings.push(format!("Showing at most {MAX_DATA_RECORDS} data records."));
     }
     if files_skipped > 0 {
-        warnings.push(format!("{files_skipped} HTML/JSON files were skipped because they were unsupported, invalid, or exceeded import safety limits. Posts, messages and account data take alternating turns within the shared 1,000-file / 48 MiB text budget; this is a partial preview."));
+        warnings.push(format!("{files_skipped} HTML/JSON files were not included. This is a partial preview; your original ZIP is unchanged."));
+        for (count, reason) in [
+            (capped_files[0], "the post preview limit was reached"),
+            (capped_files[1], "a message or conversation preview limit was reached"),
+            (capped_files[2], "the account-data preview limit was reached"),
+            (oversized_files, "they exceeded the 4 MiB per-file limit"),
+            (file_budget_files, "the shared 1,000-file read budget was reached"),
+            (byte_budget_files, "they would exceed the shared 48 MiB text budget"),
+            (invalid_files, "their JSON or text encoding could not be decoded"),
+        ] {
+            if count > 0 { warnings.push(format!("{count} files were skipped because {reason}.")); }
+        }
     }
     let format_hint = match (json_files_read > 0, html_files_read > 0) {
         (true, true) => "Mixed JSON and HTML",
@@ -612,6 +665,100 @@ mod tests {
         assert_eq!(result.conversations[0].messages.len(), MAX_TEXT_FILES - 2);
         assert_eq!(result.files_read, MAX_TEXT_FILES);
         assert_eq!(result.files_skipped, 2);
+        assert!(result.warnings.iter().any(|warning| warning.contains("2 files were skipped because the shared 1,000-file")));
+    }
+
+    #[test]
+    fn empty_message_pages_do_not_block_later_real_conversations_in_either_format() {
+        for (extension, empty, message) in [
+            ("json", r#"{"messages":[]}"#,
+                r#"{"messages":[{"sender_name":"Fictional","content":"A real fixture message"}]}"#),
+            ("html", "<html><h1>Empty fictional page</h1></html>",
+                r#"<div class="_a6-g"><div class="_a6-h">Fictional</div><div class="_a6-p">A real fixture message</div></div>"#),
+        ] {
+            let mut files: Vec<(String, String)> = (0..MAX_CONVERSATIONS).map(|i|
+                (format!("messages/inbox/empty_{i}/message_1.{extension}"), empty.into())).collect();
+            files.push((format!("messages/inbox/valid/message_1.{extension}"), message.into()));
+            let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+            let result = scan(fixture(&refs)).unwrap();
+            assert_eq!(result.conversations.len(), 1, "{extension}");
+            assert_eq!(result.conversations[0].messages.len(), 1);
+            assert_eq!(result.conversations[0].id, "messages/inbox/valid");
+            assert_eq!(result.files_skipped, 0);
+        }
+    }
+
+    #[test]
+    fn conversation_cap_skips_new_threads_but_still_merges_existing_parts() {
+        let body = r#"{"messages":[{"content":"Fictional message"}]}"#;
+        let mut files: Vec<(String, String)> = (0..=MAX_CONVERSATIONS).map(|i|
+            (format!("messages/inbox/thread_{i}/message_1.json"), body.into())).collect();
+        files.push(("messages/inbox/thread_0/message_2.json".into(), body.into()));
+        let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+        let result = scan(fixture(&refs)).unwrap();
+        assert_eq!(result.conversations.len(), MAX_CONVERSATIONS);
+        assert_eq!(result.conversations.iter().find(|thread| thread.id.ends_with("/thread_0")).unwrap().messages.len(), 2);
+        assert_eq!(result.files_skipped, 1);
+        assert!(result.warnings.iter().any(|warning| warning.contains("1 files were skipped because a message or conversation")));
+    }
+
+    #[test]
+    fn later_parts_of_one_thread_do_not_hide_another_threads_first_page() {
+        let body = serde_json::json!({"messages": vec![serde_json::json!({"content":"Fictional message"}); 2_000]}).to_string();
+        let mut files: Vec<(String, String)> = (1..=6).map(|part|
+            (format!("messages/inbox/long_thread/message_{part}.json"), body.clone())).collect();
+        files.push(("messages/inbox/other_thread/message_1.json".into(),
+            r#"{"messages":[{"content":"Another fictional conversation"}]}"#.into()));
+        let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+        let result = scan(fixture(&refs)).unwrap();
+        assert_eq!(result.conversations.len(), 2);
+        assert_eq!(result.conversations.iter().map(|thread| thread.messages.len()).sum::<usize>(), MAX_MESSAGES);
+        assert_eq!(result.conversations.iter().find(|thread| thread.id.ends_with("/other_thread")).unwrap().messages.len(), 1);
+    }
+
+    #[test]
+    fn message_pages_are_scheduled_numerically_for_html_and_json() {
+        for extension in ["html", "json"] {
+            let names: Vec<_> = [10, 2, 1].iter().map(|part|
+                format!("messages/inbox/fictional/message_{part}.{extension}")).collect();
+            let refs: Vec<_> = names.iter().map(|name| (name.as_str(), "")).collect();
+            let mut zip = fixture(&refs);
+            assert_eq!(balanced_text_order(&mut zip).unwrap(), vec![2, 1, 0]);
+        }
+        assert_eq!(message_part("messages/inbox/fictional/messages_2.json"), 2);
+        assert_eq!(message_part("messages/inbox/fictional/message.html"), 1);
+    }
+
+    #[test]
+    fn capped_post_files_are_not_decoded_and_other_categories_still_import() {
+        let posts = serde_json::json!({"posts_v2": vec![serde_json::json!({"data":[{"post":"Fictional post"}]}); MAX_POSTS]}).to_string();
+        let result = scan(fixture(&[
+            ("posts/part_1.json", &posts),
+            ("posts/part_2.json", "not JSON; must never be decoded after the post cap"),
+            ("messages/inbox/valid/message_1.json", r#"{"messages":[{"content":"Fictional message"}]}"#),
+            ("personal_information/profile.json", r#"[{"title":"Fictional account","value":"Fixture"}]"#),
+        ])).unwrap();
+        assert_eq!(result.posts.len(), MAX_POSTS);
+        assert_eq!(result.conversations[0].messages.len(), 1);
+        assert_eq!(result.data_categories[0].records.len(), 1);
+        assert_eq!(result.files_read, 3);
+        assert_eq!(result.files_skipped, 1);
+        assert!(result.warnings.iter().any(|warning| warning.contains("the post preview limit was reached")));
+        assert!(!result.warnings.iter().any(|warning| warning.contains("Could not parse JSON")));
+    }
+
+    #[test]
+    fn skipped_file_reasons_distinguish_oversized_and_invalid_json() {
+        let oversized = " ".repeat(MAX_TEXT_FILE_BYTES as usize + 1);
+        let result = scan(fixture(&[
+            ("posts/huge.json", &oversized),
+            ("posts/broken.json", "not JSON"),
+            ("posts/valid.json", r#"[{"data":[{"post":"Fictional post"}]}]"#),
+        ])).unwrap();
+        assert_eq!(result.posts.len(), 1);
+        assert_eq!(result.files_skipped, 2);
+        assert!(result.warnings.iter().any(|warning| warning.contains("exceeded the 4 MiB per-file limit")));
+        assert!(result.warnings.iter().any(|warning| warning.contains("JSON or text encoding could not be decoded")));
     }
 
     #[test]
@@ -631,6 +778,7 @@ mod tests {
         // Eleven 4 MiB message pages plus the two small other categories.
         assert_eq!(result.files_read, 13);
         assert_eq!(result.files_skipped, 1);
+        assert!(result.warnings.iter().any(|warning| warning.contains("would exceed the shared 48 MiB text budget")));
     }
 
     #[test]

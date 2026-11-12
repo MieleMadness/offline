@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.20.0 — Honest import limits and Messenger coverage (development)
+
+- Stop decompressing category files once their post, account-data or message preview cap is reached. At the conversation cap, continue reading additional parts of already imported threads while skipping new threads.
+- Prioritize first Messenger pages across conversations before later numbered parts of a long thread. Sort part numbers numerically for HTML and JSON, with directory order breaking ties. Posts and account-data files retain their existing within-category order.
+- Create a conversation only when its first readable message or attachment is imported. Empty/unrecognized pages no longer consume conversation slots or inflate counts after the message cap.
+- Explain skipped files separately by record caps, per-file size, shared file count, shared text bytes, and invalid JSON/encoding. All existing safety limits and full-directory validation remain enforced.
+- Add fictional regressions covering both formats, continued merging at the conversation cap, message-page ordering, and accurate skip reasons. Full-history continuation and multipart ZIP support remain planned.
+
 ## v0.19.0 — Balanced bounded archive imports (development)
 
 - Validate the complete ZIP directory, then alternate post, Messenger and account-data files before applying the shared 1,000-file / 48 MiB text budget. A large message section can no longer consume that budget before later post files receive a turn.
