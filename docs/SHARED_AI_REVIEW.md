@@ -1,5 +1,9 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## Shared contract foundation
+
+`crates/local-ai-contract` now contains a dependency-free portable Rust contract for model-bundle/tokenizer/preprocessing/dimension identity and finite vector validation/normalization. Three standalone Windows Rust tests pass offline. This crate is not yet imported by either app and does not activate shared inference or alter the v0.26.1 executable. See its README for adoption, provenance and verification limits. Open Photo remains unchanged. Next comes adapter adoption and a common public-fixture inference test; no actual cross-app model output equivalence is claimed.
+
 Scope: Offline `8ce4ca6` and the local Open Photo repository at `f4fc04e`. Neither repository had uncommitted changes at the start. No private archives/photos or user application databases were opened. Open Photo was inspected read-only; no remote GitHub heads were fetched.
 
 ## Findings and correction

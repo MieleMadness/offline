@@ -1,0 +1,127 @@
+//! Portable inference boundary. No paths, network, model loading or persistence.
+//! Not yet wired into either application's runtime.
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddingSpace {
+    bundle_sha256: String,
+    tokenizer_sha256: String,
+    preprocessing_revision: String,
+    dimensions: usize,
+}
+
+fn hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl EmbeddingSpace {
+    /// Bundle digest must identify the reviewed text/vision model pair together.
+    /// Preprocessing revision covers prompts, tokenization and image transforms.
+    pub fn new(
+        bundle: &str,
+        tokenizer: &str,
+        preprocessing: &str,
+        dimensions: usize,
+    ) -> Result<Self, &'static str> {
+        if !hash(bundle)
+            || !hash(tokenizer)
+            || preprocessing.is_empty()
+            || preprocessing.len() > 100
+            || !preprocessing
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+            || !(1..=4096).contains(&dimensions)
+        {
+            return Err("Invalid embedding-space identity");
+        }
+        Ok(Self {
+            bundle_sha256: bundle.into(),
+            tokenizer_sha256: tokenizer.into(),
+            preprocessing_revision: preprocessing.into(),
+            dimensions,
+        })
+    }
+
+    pub fn compatible_with(&self, other: &Self) -> bool {
+        self == other
+    }
+
+    /// Normalize using an f64 accumulator to avoid overflow on finite f32 inputs.
+    pub fn normalize(&self, vector: &[f32]) -> Result<Vec<f32>, &'static str> {
+        if vector.len() != self.dimensions || vector.iter().any(|v| !v.is_finite()) {
+            return Err("Incompatible embedding vector");
+        }
+        let norm = vector
+            .iter()
+            .map(|v| f64::from(*v).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        if norm == 0.0 || !norm.is_finite() {
+            return Err("Empty or invalid embedding vector");
+        }
+        Ok(vector
+            .iter()
+            .map(|v| (f64::from(*v) / norm) as f32)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn space(
+        bundle: char,
+        tokenizer: char,
+        preprocessing: &str,
+        dimensions: usize,
+    ) -> EmbeddingSpace {
+        EmbeddingSpace::new(
+            &bundle.to_string().repeat(64),
+            &tokenizer.to_string().repeat(64),
+            preprocessing,
+            dimensions,
+        )
+        .unwrap()
+    }
+    #[test]
+    fn same_dimensions_do_not_authorize_cross_model_or_preprocessing_reuse() {
+        let original = space('a', 'b', "clip-v1", 512);
+        assert!(original.compatible_with(&original.clone()));
+        for changed in [
+            space('c', 'b', "clip-v1", 512),
+            space('a', 'c', "clip-v1", 512),
+            space('a', 'b', "clip-v2", 512),
+            space('a', 'b', "clip-v1", 768),
+        ] {
+            assert!(!original.compatible_with(&changed));
+        }
+    }
+    #[test]
+    fn rejects_unpinned_or_malformed_identities() {
+        assert!(EmbeddingSpace::new("main", &"a".repeat(64), "clip-v1", 512).is_err());
+        assert!(EmbeddingSpace::new(&"a".repeat(64), &"b".repeat(64), "", 512).is_err());
+        for n in [0, 4097] {
+            assert!(EmbeddingSpace::new(&"a".repeat(64), &"b".repeat(64), "v1", n).is_err());
+        }
+    }
+    #[test]
+    fn validates_and_normalizes_finite_vectors_without_input_mutation() {
+        let model = space('a', 'b', "fixture-v1", 2);
+        let input = [3.0, 4.0];
+        assert_eq!(model.normalize(&input).unwrap(), vec![0.6, 0.8]);
+        assert_eq!(input, [3.0, 4.0]);
+        for bad in [
+            vec![0.0, 0.0],
+            vec![f32::NAN, 1.0],
+            vec![f32::INFINITY, 1.0],
+            vec![1.0],
+        ] {
+            assert!(model.normalize(&bad).is_err());
+        }
+        let large = model.normalize(&[f32::MAX, f32::MAX]).unwrap();
+        assert!(large.iter().all(|v| v.is_finite()));
+        assert!((large.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-6);
+    }
+}
