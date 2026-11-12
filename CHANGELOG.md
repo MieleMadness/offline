@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.23.2 — Release TypeScript gate correction
+
+- Remove an unused React import in the new saved-person rendering test. Vitest passed, but the release TypeScript gate rejected the unused symbol. Synchronize release labels after that failed gate.
+
+## v0.23.1 — Example helper copy correction
+
+- Correct the old replacement helper text found during visual acceptance: saving an existing name now adds an example and preserves earlier ones. Synchronize release labels.
+
+## v0.23.0 — Multiple encrypted examples per person
+
+- Preserve multiple face examples under the same workspace-local name. Keep existing spelling, deduplicate identical photo/crop/model examples, and reject assigning an already saved example to another name.
+- Rank possible matches by the best example for each person; compare ambiguity between people so one person's examples do not suppress their own match. Thresholds remain unchanged and matching is still approximate.
+- Show one saved-person row with an example count. Forget removes all of that person's examples from this workspace; independent backups remain unchanged.
+- Retain the existing encrypted reference array and preview backup format; legacy single-reference previews remain readable. No plaintext face index or additional model download is introduced.
+
 ## v0.22.2 — Face-runtime notice acceptance patch
 
 - Follow-up acceptance: check in an opt-in Windows native setup harness. Verify fresh public-model downloads, same-size cache corruption rejection/repair, binary IPC, partial-file cleanup and cache reuse after native restart. Runtime and release version unchanged.

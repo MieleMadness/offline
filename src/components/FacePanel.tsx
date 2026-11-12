@@ -6,7 +6,10 @@ import { decodeLocalPhoto } from "../embedded-photo-search";
 import type { FaceEngine } from "../face-engine";
 import {
   FACE_MODEL_REVISION,
+  addFaceExample,
+  forgetPerson,
   groupFaces,
+  savedPeople,
   suggestPerson,
   type FaceGroup,
   type FaceReference,
@@ -198,13 +201,9 @@ export default function FacePanel({
     setBusy("Saving an encrypted face reference…");
     setError("");
     try {
-      const face = group.faces[0]!,
-        existing = references.find(
-          (reference) =>
-            reference.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
-        );
+      const face = group.faces[0]!;
       const reference: FaceReference = {
-        id: existing?.id ?? crypto.randomUUID(),
+        id: crypto.randomUUID(),
         name,
         sourceSha256,
         photoSha256: face.photoSha256,
@@ -213,12 +212,14 @@ export default function FacePanel({
         embedding: face.embedding,
         modelRevision: FACE_MODEL_REVISION,
       };
-      await onSave([
-        ...references.filter((item) => item.id !== reference.id),
-        reference,
-      ]);
+      const next = addFaceExample(references, reference);
+      if (next.length === references.length) {
+        setNotice("This face example is already saved. Use a different photo to add another example.");
+        return;
+      }
+      await onSave(next);
       if (alive.current)
-        setNotice(`Saved ${name}'s reference in this encrypted workspace.`);
+        setNotice(`Saved a face example for ${next[next.length - 1]!.name} in this encrypted workspace.`);
     } catch (cause) {
       if (alive.current)
         setError(cause instanceof Error ? cause.message : String(cause));
@@ -227,15 +228,15 @@ export default function FacePanel({
       if (alive.current) setBusy("");
     }
   }
-  async function forget(id: string) {
+  async function forget(key: string) {
     if (pending.current) return;
     pending.current = true;
     setBusy("Removing the saved face reference…");
     setError("");
     try {
-      await onSave(references.filter((reference) => reference.id !== id));
+      await onSave(forgetPerson(references, key));
       if (alive.current)
-        setNotice("Saved reference removed from this workspace.");
+        setNotice("All saved examples for this person were removed from this workspace. Existing backups are unchanged.");
     } catch (cause) {
       if (alive.current) setError(String(cause));
     } finally {
@@ -257,6 +258,7 @@ export default function FacePanel({
         workspace and its preview backups. Other face results disappear when you
         leave this page, lock, or switch profiles.
       </p>
+      <p>Use the same name to add examples from different photos. Choose distinct names for different people. Forget removes all examples for that person from this workspace.</p>
       {!ready && (
         <button type="button" onClick={setup} disabled={blocked}>
           Set up local faces · 37 MiB download
@@ -319,16 +321,16 @@ export default function FacePanel({
       {notice && <p role="status">{notice}</p>}
       {references.length > 0 && (
         <div className="soc-face-saved">
-          <strong>Saved references</strong>
+          <strong>Saved people</strong>
           <ul>
-            {references.map((reference) => (
-              <li key={reference.id}>
-                <span>{reference.name}</span>
+            {savedPeople(references).map((person) => (
+              <li key={person.key}>
+                <span>{person.name} · {person.examples} example{person.examples === 1 ? "" : "s"}</span>
                 <button
                   type="button"
                   disabled={blocked}
-                  onClick={() => forget(reference.id)}
-                  aria-label={`Forget ${reference.name}'s saved face reference`}
+                  onClick={() => forget(person.key)}
+                  aria-label={`Forget all saved face examples for ${person.name}`}
                 >
                   Forget
                 </button>
@@ -384,8 +386,8 @@ export default function FacePanel({
                 Remember this person
               </button>
               <span className="soc-soft-caption">
-                Saves the first face as a reference. A repeated name replaces
-                its previous reference.
+                Saves the first face as an example. An existing name adds an
+                example without replacing earlier ones.
               </span>
             </section>
           );

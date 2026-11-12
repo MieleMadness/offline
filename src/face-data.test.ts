@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   FACE_MODEL_REVISION,
+  addFaceExample,
+  forgetPerson,
+  personKey,
+  savedPeople,
   faceSimilarity,
   groupFaces,
   normalizedFace,
@@ -76,6 +80,43 @@ describe("local face candidates and encrypted user references", () => {
     ).not.toThrow();
     expect(suggestPerson(face("new-photo"), [older])).toBeNull();
   });
+  it("compares ambiguity between people instead of examples of the same person", () => {
+    const another = { ...reference, id: "second-example", name: "  FICTIONAL PERSON  ", photoSha256: "c".repeat(64) };
+    expect(suggestPerson(face("a"), [reference, another])?.id).toBe(reference.id);
+    expect(suggestPerson(face("a"), [reference, another,
+      { ...reference, id: "other-person", name: "Different person" }])).toBeNull();
+  });
+  it("uses a different example to match another pose without lowering the threshold", () => {
+    const profile = { ...reference, id: "profile-example", photoSha256: "c".repeat(64), embedding: vector(0, 1) };
+    expect(suggestPerson(face("a", vector(0, 1)), [reference])).toBeNull();
+    expect(suggestPerson(face("a", vector(0, 1)), [reference, profile])?.id).toBe(profile.id);
+  });
+  it("adds examples without replacing prior vectors and preserves the person's spelling", () => {
+    const candidate = { ...reference, id: "second-example", name: " FICTIONAL PERSON ", photoSha256: "c".repeat(64) };
+    const original = [reference];
+    const next = addFaceExample(original, candidate);
+    expect(original).toEqual([reference]);
+    expect(next).toHaveLength(2);
+    expect(next[0]).toBe(reference);
+    expect(next[1]!.name).toBe(reference.name);
+    expect(savedPeople(next)).toEqual([{ key: personKey(reference.name), name: reference.name, examples: 2 }]);
+    expect(personKey(" Cafe\u0301 ")).toBe(personKey("CAFÉ"));
+  });
+  it("deduplicates the same photo and crop but keeps different faces in a photo", () => {
+    expect(addFaceExample([reference], { ...reference, id: "duplicate", member: "copy.png" })).toEqual([reference]);
+    expect(addFaceExample([reference], { ...reference, id: "different-crop", box: [0.5, 0, 0.2, 0.2] })).toHaveLength(2);
+    expect(() => addFaceExample([reference], { ...reference, id: "conflict", name: "Another person" })).toThrow(/already saved/);
+  });
+  it("rejects wrong-source examples and duplicate identifiers before saving", () => {
+    expect(() => addFaceExample([reference], { ...reference, id: "foreign", sourceSha256: "c".repeat(64) })).toThrow();
+    expect(() => addFaceExample([reference], { ...reference, photoSha256: "c".repeat(64) })).toThrow();
+  });
+  it("forgets every example for one person while preserving other people", () => {
+    const references = [reference, { ...reference, id: "second", name: "FICTIONAL PERSON" },
+      { ...reference, id: "other", name: "Another person" }];
+    expect(forgetPerson(references, personKey(reference.name))).toEqual([references[2]]);
+    expect(references).toHaveLength(3);
+  });
   it("rejects cross-workspace sources, invalid boxes and malformed saved vectors", () => {
     expect(() =>
       validateFaceReferences([reference], "a".repeat(64)),
@@ -111,7 +152,7 @@ describe("local face candidates and encrypted user references", () => {
   it("keeps user names and embeddings inside owner-bound ciphertext and portable backups", async () => {
     const archive: ImportedArchive = {
       sourceSha256: "a".repeat(64),
-      faceReferences: [reference],
+      faceReferences: [reference, { ...reference, id: "second-example", photoSha256: "c".repeat(64), embedding: vector(0, 1) }],
       report: {
         archiveName: "fictional.zip",
         formatHint: "JSON",
@@ -149,7 +190,7 @@ describe("local face candidates and encrypted user references", () => {
     expect(backup).not.toContain(reference.name);
     const restored = await unseal(owner, parseBackup(backup).snapshot, key);
     validateRecoveredArchive(restored);
-    expect(restored.faceReferences).toEqual([reference]);
+    expect(restored.faceReferences).toEqual(archive.faceReferences);
     expect(() => validateRecoveredArchive({...restored, faceReferences: [{...reference, sourceSha256: "c".repeat(64)}]})).toThrow();
     await expect(unseal("another-owner", snapshot, key)).rejects.toThrow();
   });

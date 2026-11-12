@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.23.2 — Multiple examples per saved person
+
+- [x] Add examples without replacing earlier references, deduplicate identical photo/crop/model, and reject contradictory labels for the same example.
+- [x] Compare ambiguity between people, preserving the current threshold and model-revision isolation.
+- [x] Group saved people with example counts; forget all of one person's examples within the encrypted workspace and preserve existing preview-backup structure.
+- [ ] Full-library face indexing, calibration and individual-example correction remain separate work. This feature retains current-page scanning and does not remove import caps.
+
 ## v0.22.2 — Local people candidates
 
 - [x] Pinned public YuNet/SFace model setup, packaged CPU runtime, local detection/alignment/embeddings, conservative current-page grouping and explicit opt-in.
@@ -8,7 +15,7 @@
 - [x] Correct dark-mode labels and legal-asset assertions through patch increments.
 - [x] Repeat actual native setup from an empty isolated model cache, reject/repair corruption, verify binary IPC and reuse verified assets after native-process restart.
 - [ ] Complete first-run native download and ordinary Windows file-picker acceptance.
-- [ ] Add manual group corrections, multiple exemplars, quality calibration, safe larger-photo downsampling and encrypted full-library face indexing/search. Current-page grouping is not whole-archive recognition.
+- [ ] Add manual group corrections, quality calibration, safe larger-photo downsampling and encrypted full-library face indexing/search. Current-page grouping is not whole-archive recognition.
 
 See [local face grouping](LOCAL_FACES.md). Incremental history integration remains a separate unfinished phase below.
 

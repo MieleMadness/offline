@@ -1,4 +1,4 @@
-# Local face grouping — v0.22.2 development preview
+# Local face grouping — v0.23.2 development preview
 
 ## Available now
 
@@ -6,7 +6,11 @@ In **Photographs → People in these photos**, an unlocked encrypted workspace c
 
 The app detects and aligns faces, calculates 128-dimensional embeddings, and suggests conservative groups of similar faces. It never obtains a person's name from an external service. Users supply names and explicitly save a reference. A possible match is a suggestion, not verified identity. Matching quality across lighting, age, pose, relatives and twins has not been benchmarked.
 
-**Remember this person** saves the group's first face as a reference. Names are case-insensitive for replacement: saving an existing name replaces its prior reference. **Forget** removes that reference from the current workspace. Existing backup copies are not changed. Reference names, vectors, photo hashes and crop metadata remain inside the same owner-bound encrypted snapshot and preview backup as the other social records. PIN/passphrase changes preserve them. No face crop is persisted.
+**Remember this person** saves the group's first face as an example. Use the same name to add examples from different photos; earlier examples remain intact. Names compare after trimming, Unicode NFC normalization and lowercasing via JavaScript `toLowerCase`. The first saved spelling is retained. Choose distinct names for different people: the app treats a repeated name as the same workspace-local identity. Identical photo bytes/crop/model are not saved twice, even if found under a duplicate archive path. An example already saved with another name must be forgotten before relabelling it.
+
+Each saved-person row shows its total example count. **Forget** removes all examples for that name from the current workspace. Existing backup copies are not changed. Reference names, vectors, photo hashes and crop metadata remain inside the same owner-bound encrypted snapshot and preview backup as the other social records. PIN/passphrase changes preserve them. No face crop is persisted. Legacy single-example previews remain readable; there is no new schema or backup-format migration. Older releases do not implement multiple-example matching and should not be used to edit these references.
+
+Possible matches use the most similar current-model example for each person. The similarity threshold (0.65) and ambiguity margin (0.05) are unchanged; ambiguity compares distinct names, not examples of one name. More examples are not proof of identity, and incorrect labels can still produce incorrect suggestions. All saved names remain scoped to their encrypted workspace. The existing 2 MiB aggregate reference-data safety budget still applies.
 
 Other detected face vectors, groups and cropped previews stay in memory. They disappear on page change, leaving Photographs, locking or switching workspaces. Scans require a separate opt-in checkbox and button press. A running model call can finish after cancellation; subsequent image reads and stale results are discarded. No camera access or automatic background scan is used.
 
@@ -28,12 +32,13 @@ Only bounded JPEG/PNG bytes reach the model: 4 MiB per image, at most 25 million
 
 - This scans the **current gallery page**, normally 24 photos. It does not index or search people throughout an entire archive, and it does not remove the existing social-import caps.
 - References are small manually chosen templates inside the encrypted preview, subject to a 2 MiB reference-data budget. This is not a durable index of every detected face. Prior-model references remain recoverable but are never compared across different model revisions.
-- Manual group merging/splitting, multiple exemplars per person, face-specific photo navigation, full-library encrypted indexing and accuracy calibration remain planned. Larger image support needs safe downsampling rather than removing decoder limits.
+- Manual group merging/splitting, removing individual examples, face-specific photo navigation, full-library encrypted indexing and accuracy calibration remain planned. Larger image support needs safe downsampling rather than removing decoder limits.
 - Newly exported previews include named references. The separate paginated history store is still outside portable backups, as documented in the incremental-history plan.
 - Original ZIP files remain outside the encrypted vault. Saved workspace encryption does not encrypt those original files or provide separate Windows-user permissions.
 
 ## Verified locally
 
+- The v0.23.2 follow-up passes 93 frontend tests and 53 Windows Rust tests (2 optional Ollama tests ignored), plus the normal Windows release build. New tests cover distinct-person ambiguity with multiple examples, alternate-example matching, name grouping, deduplication, contradictory labels, source/identifier rejection, forget scope, grouped rendering and encrypted multi-example backup round-trip. An isolated browser runs the real FacePanel and real public models against the public NASA image and a resized copy: two examples become one saved person, repeated saves do not duplicate, matches are still suggested, both examples reopen from encrypted backup, and Forget removes both. The resized image is a control-flow smoke fixture, not pose/lighting or recognition-accuracy evidence.
 - Synthetic unit coverage includes normalization, conservative/ambiguous grouping, same-photo separation, prior-model isolation, invalid references, alignment, encrypted backup round-trip and wrong-owner rejection.
 - Windows Rust tests cover same-name/size source substitution, read locks that prevent modification/deletion, model checksum/size rejection and existing image-input gates.
 - Actual Windows WebView2 runs the compiled face engine under the packaged app's CSP, through real binary model IPC and token-bound image reads. A public-domain NASA test photograph yields a face and 128-dimensional vectors; repeated inference is consistent. Wrong-source rejection, cancellation, lock release and zero remote browser requests pass. This is a smoke test, not an accuracy benchmark.

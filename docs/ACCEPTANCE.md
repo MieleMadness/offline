@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.23.2 — Multiple examples per person
+
+Use only fictional labels and public/synthetic photos. Add examples from two different photos using the same name with different casing; preserve the first spelling and both vectors inside the encrypted backup. Show one saved person with two examples and retain both after reopening. Repeating the same photo/crop/model must not grow the list, and assigning that example to a different name must reject without modifying saved data. Different crops remain distinct. Compare match ambiguity between people, not between examples of one person; preserve model-revision isolation and the original similarity thresholds. Forget must remove all examples for that person while preserving other people. Verify older single-example previews still load, the existing 2 MiB reference budget still applies, and no plaintext example/crop cache appears. Current-page scanning remains the scope; full-library indexing and identification accuracy are not established.
+
 ## v0.22.2 — Opt-in local face candidates
 
 Follow [local-face verification](LOCAL_FACES.md). Require an unlocked encrypted workspace and explicit scan consent; reject older previews without source fingerprints. Test exact source binding against same-directory/different-content ZIPs, Windows write/delete locks, corrupt model/cache rejection, bounded JPEG/PNG reads, cancellation and late results on page/profile changes. Verify name references remain encrypted, reopen correctly, survive PIN changes and round-trip in preview backups, and can be forgotten. Inspect light/dark controls at native desktop/narrow widths. Native ordinary file-picker and fresh download UI acceptance, larger archives and accuracy calibration remain pending; a public-portrait inference smoke test does not establish identification accuracy.

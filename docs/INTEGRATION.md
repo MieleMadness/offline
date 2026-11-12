@@ -1,5 +1,13 @@
 # Offline — Integration and release readiness
 
+## v0.23.2 — Multiple encrypted face examples
+
+Local branch `feature/face-examples-0.23.0` builds on `f725ba8`. Names now group multiple examples within one encrypted workspace; adding another example preserves the earlier vectors. Deduplication compares photo hash, crop and model, with contradictory names rejected. Suggestions rank each person's best current-model example before comparing ambiguity. Saved people show counts, and Forget removes all examples for that person. The encrypted reference-array and backup formats are unchanged; single-reference previews remain readable. No new model or plaintext store is introduced.
+
+Final local checks pass: 93 frontend tests across 20 files, TypeScript/production bundle, 53 Windows Rust tests (2 optional Ollama tests ignored), and normal Windows release executable. Generated-fixture environment-dependent Rust cases were not activated. Actual browser component acceptance with public models verifies duplicate prevention, two examples under one saved person, possible-match suggestions, encrypted backup/reopen, removing both with Forget, rescan name clearing and stale workspace response rejection. Light/dark renders at 1320/900 pixels were inspected. Public NASA imagery and its resized variant were used; no private archive or family image was analyzed. Python checks were not repeated; the local Python command remains an unavailable WindowsApps alias.
+
+Visual acceptance found a stale replacement helper (v0.23.1); the release compiler then rejected an unused React import in the new test (v0.23.2). Versions are synchronized. This remains current-page face grouping, not a full-library people index or an accuracy benchmark. Native file-picker/download-button interactive acceptance, per-example correction, safe larger-photo handling, encrypted full-library indexing and history-import integration remain pending. Previous native inference/setup verification is unchanged; those native interactive flows are not represented as newly verified. No GitHub push, PR update or workflow was triggered.
+
 **Status:** Active development, Windows test executables only. Passing CI does not replace interactive Windows acceptance or independent security review.
 
 ## The primary development chain

@@ -25,6 +25,41 @@ export interface FaceGroup {
   id: string;
   faces: FoundFace[];
 }
+/** Names are user-defined identities within one encrypted workspace. */
+export function personKey(name: string): string {
+  return name.trim().normalize("NFC").toLowerCase();
+}
+export function savedPeople(references: readonly FaceReference[]) {
+  const people = new Map<string, { key: string; name: string; examples: number }>();
+  for (const reference of references) {
+    const key = personKey(reference.name), person = people.get(key);
+    if (person) person.examples++;
+    else people.set(key, { key, name: reference.name, examples: 1 });
+  }
+  return [...people.values()];
+}
+export function forgetPerson(references: readonly FaceReference[], key: string): FaceReference[] {
+  return references.filter(reference => personKey(reference.name) !== key);
+}
+/** Preserve existing examples; the same photo/crop/model must not gain two labels. */
+export function addFaceExample(references: readonly FaceReference[], candidate: FaceReference): FaceReference[] {
+  validateFaceReferences([...references], candidate.sourceSha256);
+  validateFaceReferences([candidate], candidate.sourceSha256);
+  const key = personKey(candidate.name);
+  const same = references.find(reference =>
+    reference.photoSha256 === candidate.photoSha256 &&
+    reference.modelRevision === candidate.modelRevision &&
+    reference.box.every((value, index) => value === candidate.box[index]));
+  if (same) {
+    if (personKey(same.name) !== key)
+      throw new Error(`This face example is already saved as ${same.name}. Forget that person's references before assigning another name.`);
+    return [...references];
+  }
+  const existing = references.find(reference => personKey(reference.name) === key);
+  const next = [...references, { ...candidate, name: existing?.name ?? candidate.name.trim() }];
+  validateFaceReferences(next, candidate.sourceSha256);
+  return next;
+}
 export function normalizedFace(vector: readonly number[]): number[] {
   if (
     vector.length !== FACE_DIMENSIONS ||
@@ -82,13 +117,21 @@ export function suggestPerson(
   face: FoundFace,
   references: readonly FaceReference[],
 ): FaceReference | null {
-  const ranked = references
+  const examples = references
     .filter((reference) => reference.modelRevision === FACE_MODEL_REVISION)
     .map((reference) => ({
       reference,
       score: faceSimilarity(face.embedding, reference.embedding),
     }))
     .sort((a, b) => b.score - a.score);
+  // The ambiguity margin compares people, not two examples of the same person.
+  const seen = new Set<string>();
+  const ranked = examples.filter(({ reference }) => {
+    const key = personKey(reference.name);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return ranked[0] &&
     ranked[0].score >= 0.65 &&
     ranked[0].score - (ranked[1]?.score ?? -1) >= 0.05
