@@ -1,0 +1,24 @@
+# Open Photo / Offline AI review — November 12, 2026
+
+Scope: Offline `8ce4ca6` and the local Open Photo repository at `f4fc04e`. Neither repository had uncommitted changes at the start. No private archives/photos or user application databases were opened. Open Photo was inspected read-only; no remote GitHub heads were fetched.
+
+## Findings and correction
+
+Offline's newest change raises `rust-version` to 1.92 and records compiler versions in the on-demand Windows workflow. There is no native `ort` dependency or activated shared AI backend in Offline yet. Its existing model/search behavior is unchanged by that tooling commit. The documentation distinguishes newer-compiler verification from exact-minimum verification; no additional defect was found in those edits.
+
+The embedded bundle validator assumed every runtime entry was an object with a string name. Null or malformed entries could throw rather than return false. It also accepted duplicate filenames, including case variants that are ambiguous on Windows. v0.26.1 validates entry shape before accessing fields and rejects case-insensitive duplicates. Regression coverage includes malformed entries, duplicates and a mismatched model identity. Detection already caught parser exceptions and disabled the optional bundle, so this fix is validation hardening, not evidence of remote code execution or archive disclosure.
+
+## Integration boundaries
+
+- Open Photo's current semantic backend uses native ONNX Runtime `2.0.0-rc.15` with DirectML policy and OpenCLIP text vectors of dimension 512. Offline's optional MediaPipe EmbeddingGemma adapter requires 768 dimensions, its own prompts and a backend/model-specific revision. Equal dimensions alone would not establish compatibility. Do not reuse existing vectors across these models.
+- Open Photo's embedding database stores local paths and vectors in SQLite. Offline's protected family workspaces require owner/generation-bound encryption, credential rotation and deletion/backup handling. Reuse inference implementation where appropriate; do not adopt this plaintext persistence path for protected archives.
+- Open Photo accepts source-photo paths. Offline reads untrusted ZIP members with bounded decoders and verified source sessions. A shared inference layer should receive validated bounded pixels/bytes, not bypass archive checks or pass arbitrary member paths to filesystem APIs.
+- Keep global public model/runtime assets distinct from private per-family vectors and names. Backend cache identity must include model digest, tokenizer/preprocessing and revision; switches must invalidate incompatible indexes.
+
+Before activating a shared backend: pin model/runtime/tokenizer provenance and licensing; establish one explicit inference contract; verify preprocessing and cross-modal similarity with public/synthetic fixtures; test CPU fallback and actual Windows inference; retain encrypted index boundaries and source/input gates. The face-index page/key codecs remain unintegrated, with transactional storage and complete backup/restore still pending.
+
+This review does not establish exact Rust 1.92 compatibility, production security or full Open Photo interoperability. Existing native test evidence is documented in `RUST_TOOLCHAIN.md`; no native source logic changed in this patch.
+
+## Patch verification
+
+v0.26.1 passes all 110 frontend tests across 21 files, TypeScript, production bundling and the normal local Windows release build with installed Rust 1.99.1. Native unit tests were not repeated for the frontend validator patch; the preceding tooling checkpoint records 53 passing native tests and 2 optional ignored tests. No real shared-backend inference, model download, exact-minimum compiler test, private fixture or native interactive acceptance was performed. No GitHub workflow was triggered. The face-index foundations remain unintegrated.

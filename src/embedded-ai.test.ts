@@ -9,6 +9,14 @@ const synthetic: EmbeddedBundle = {
 };
 
 describe("packaged-only embedded AI source integrity", () => {
+  it("rejects malformed or ambiguous runtime entries without throwing", () => {
+    for (const wasmFiles of [[null], [42], [{name: 42}], [{name: null}],
+      [synthetic.wasmFiles[0], synthetic.wasmFiles[0]],
+      [synthetic.wasmFiles[0], {...synthetic.wasmFiles[0], name: synthetic.wasmFiles[0]!.name.toUpperCase()}]]) {
+      expect(validEmbeddedBundle({...synthetic, wasmFiles})).toBe(false);
+    }
+    expect(validEmbeddedBundle({...synthetic, modelId: "openclip"})).toBe(false);
+  });
   it("accepts only expected pinned local manifest shape", () => {
     expect(validEmbeddedBundle(synthetic)).toBe(true);
     expect(embeddedModelRevision(synthetic)).toBe("mediapipe:1.2.2:"+"e".repeat(64));

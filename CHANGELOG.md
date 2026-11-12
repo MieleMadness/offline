@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.26.1 — AI runtime manifest validation
+
+- Reject null/non-object runtime-file entries without throwing, and reject duplicate runtime filenames case-insensitively. Preserve the separate model identity boundary when preparing Open Photo integration.
+- Review confirms the preceding Rust 1.92 minimum change prepares native ORT compatibility only; no shared native backend is activated. See `docs/SHARED_AI_REVIEW.md`.
+
 ## Unreleased development tooling
 
 - Raise the declared Rust minimum to 1.92 in preparation for the shared native photo-AI runtime, document local requirements and record compiler/Cargo versions in Windows CI. The v0.26.0 app version and current AI backend remain unchanged; this does not activate or migrate AI models/indexes.
