@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## Full-library face index — unintegrated foundation
+
+- [x] Separate bounded AES-GCM page codec with owner/generation/source/model/page authentication and fictional integrity/input tests.
+- [ ] Dedicated transactional storage/checkpoints, key rotation/cleanup, full backup/restore, resumable native scanner and page-backed search.
+
+See [foundation and integration gates](FACE_INDEX_FOUNDATION.md). This module is not connected to the app; the v0.26.0 executable is unchanged and full-library indexing remains unavailable.
+
 ## v0.26.0 — Rename a saved person
 
 - [x] Rename all examples for one saved person, including case-only corrections, while retaining evidence and other people's references.
