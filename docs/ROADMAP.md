@@ -1,5 +1,16 @@
 # Offline — Product Roadmap
 
+## v0.21.1 — Incremental encrypted storage
+
+- [x] Independently encrypt bounded pages and checkpoint metadata. Commit both atomically, reject stale writers, and support cancellation/resume.
+- [x] Authenticate owner/generation/run/page context, preserve pages on PIN rotation and index saves, and clean up only the replaced/deleted owner generation.
+- [x] Retain legacy snapshot/backup decryption, add format-2 generation-aware preview backups, and verify actual IndexedDB migration/reload using fictional data.
+- [ ] Implement cryptographically source-bound native JSON/HTML pages and within-file continuation.
+- [ ] Implement complete encrypted paginated backup/restore before exposing full-history imports.
+- [ ] Connect page-backed browsing/search and session cancellation, then verify native Windows interruptions and large archives. Current preview caps remain.
+
+See [incremental history architecture](INCREMENTAL_HISTORY.md) for storage compatibility and integration gates.
+
 ## v0.20.0 — Accurate preview coverage
 
 - [x] Avoid reading category files after their record cap. Keep existing-thread merging available at the conversation cap.

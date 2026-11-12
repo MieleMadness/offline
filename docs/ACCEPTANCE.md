@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.21.1 — Encrypted page storage
+
+Follow [incremental history verification](INCREMENTAL_HISTORY.md). Test legacy snapshot/backup decryption and new generation-aware backups, atomic checkpoint resume, source/cursor mismatch, competing writers, cancellation, quota rollback, page relabelling, owner deletion, and PIN rotation preserving encrypted page bytes. Full-history import and full-history backup/restore are not enabled. Opening local storage upgrades its schema; older executables cannot reopen that database.
+
 Start with the [reproducible fictional Facebook ZIP generator](SYNTHETIC_FIXTURES.md). Use synthetic archives for development and public CI. Never commit real Facebook exports, photos, private chats, passwords, PINs or .offlinevault backups.
 
 ## v0.19.0 — Import budget fairness

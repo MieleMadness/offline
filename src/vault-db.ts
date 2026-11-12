@@ -1,0 +1,42 @@
+// Keep the existing database name and snapshot store for legacy compatibility.
+export const VAULT_DATABASE = "offline.profile-vaults.v1";
+export const SNAPSHOTS = "snapshots";
+export const HISTORY_HEADS = "history-heads";
+export const HISTORY_PAGES = "history-pages";
+export const VAULT_STORES = [SNAPSHOTS, HISTORY_HEADS, HISTORY_PAGES];
+
+export function openVaultDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    let blocked = false;
+    const request = indexedDB.open(VAULT_DATABASE, 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(SNAPSHOTS)) db.createObjectStore(SNAPSHOTS);
+      if (!db.objectStoreNames.contains(HISTORY_HEADS)) db.createObjectStore(HISTORY_HEADS);
+      if (!db.objectStoreNames.contains(HISTORY_PAGES)) {
+        db.createObjectStore(HISTORY_PAGES).createIndex("owner", "owner");
+      }
+    };
+    request.onsuccess = () => {
+      if (blocked) { request.result.close(); return; }
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error("Close other Offline windows before upgrading local storage."));
+    };
+  });
+}
+
+/** Queue cleanup in the same transaction as replacement/deletion of a snapshot. */
+export function deleteOwnerHistory(tx: IDBTransaction, owner: string): void {
+  tx.objectStore(HISTORY_HEADS).delete(owner);
+  const store = tx.objectStore(HISTORY_PAGES);
+  const request = store.index("owner").openKeyCursor(IDBKeyRange.only(owner));
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (cursor) { store.delete(cursor.primaryKey); cursor.continue(); }
+  };
+}

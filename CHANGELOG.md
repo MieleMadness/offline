@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.21.1 — Encrypted history storage foundation (development)
+
+- Add independently encrypted history pages with atomic continuation checkpoints, per-page byte/record bounds, stale-writer rejection and cancellation. The importer and browsing views remain capped until the native reader and UI are integrated.
+- Wrap a per-import data key inside the encrypted checkpoint. PIN/passphrase changes atomically rewrap it while preserving page ciphertext; failed rotations preserve the old credential and data.
+- Authenticate archive generations in new snapshots. Preserve history for same-generation index saves, and clean it up atomically on archive replacement or owner deletion.
+- Upgrade IndexedDB to schema 2 while retaining legacy snapshot decryption. New preview backups use format 2; old preview backups remain readable. Older executables cannot open the upgraded database or new backups. Paginated history backup/restore remains unimplemented.
+- Add 13 synthetic transaction/security/migration tests and isolated real-browser verification. Fix an invalid synthetic profile color caught by the first TypeScript check, advancing the planned phase to patch v0.21.1.
+- See [incremental history architecture and remaining integration](docs/INCREMENTAL_HISTORY.md). No personal fixtures, cloud inference or GitHub build was used for this milestone.
+
 ## v0.20.0 — Honest import limits and Messenger coverage (development)
 
 - Stop decompressing category files once their post, account-data or message preview cap is reached. At the conversation cap, continue reading additional parts of already imported threads while skipping new threads.

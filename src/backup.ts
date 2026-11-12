@@ -51,10 +51,11 @@ function record(value: unknown): Record<string, unknown> {
 export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot): string {
   if (snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES) throw new Error("The saved preview is too large for portable backup.");
   const content = JSON.stringify({
-    format: FORMAT, version: 1, createdAt: new Date().toISOString(),
+    format: FORMAT, version: snapshot.epoch === undefined ? 1 : 2, createdAt: new Date().toISOString(),
     profile,
     snapshot: {
       revision: snapshot.revision, credential: snapshot.credential ?? "passphrase",
+      epoch: snapshot.epoch,
       salt: encode64(snapshot.salt), iv: encode64(snapshot.iv),
       ciphertext: encode64(new Uint8Array(snapshot.ciphertext)),
     },
@@ -68,7 +69,7 @@ export function parseBackup(contents: string): PortableBackup {
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || root.version !== 1) {
+  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2)) {
     throw new Error("This backup version or file type is unsupported.");
   }
   const owner = record(root.profile);
@@ -80,8 +81,13 @@ export function parseBackup(contents: string): PortableBackup {
     throw new Error("This backup has invalid profile information.");
   }
   const meta = record(root.snapshot);
+  if ((root.version === 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
+    throw new Error("This backup has unsupported encryption metadata.");
+  }
   if (typeof meta.revision !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(meta.revision)
-      || (meta.credential !== "pin" && meta.credential !== "passphrase")) {
+      || (meta.credential !== "pin" && meta.credential !== "passphrase")
+      || (meta.epoch !== undefined && (typeof meta.epoch !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(meta.epoch)))) {
     throw new Error("This backup has unsupported encryption metadata.");
   }
   const salt = decode64(meta.salt, 16);
@@ -96,6 +102,7 @@ export function parseBackup(contents: string): PortableBackup {
     },
     snapshot: {
       revision: meta.revision, credential: meta.credential,
+      ...(typeof meta.epoch === "string" ? { epoch: meta.epoch } : {}),
       salt, iv, ciphertext: cipher.buffer,
     },
   };

@@ -19,6 +19,7 @@ import ImportSummary from "./components/ImportSummary";
 import ImportReview from "./components/ImportReview";
 import { requireUsableImport, type ImportHealth } from "./import-health";
 import type { TextIndex } from "./text-index";
+import { HistoryStore } from "./history-store";
 import QuickSearch from "./components/QuickSearch";
 import ThirdPartyLicenses from "./components/ThirdPartyLicenses";
 import Photos from "./components/Photos";
@@ -216,8 +217,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         }
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const key = await deriveKey(password, salt);
-        const next = { ...await seal(activeProfileId, archive, key, salt), credential };
-        await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null);
+        let next: Snapshot;
+        if (snapshot?.epoch && unlocked) {
+          const history = await HistoryStore.open(activeProfileId, snapshot, unlocked.key);
+          next = await history.rotateCredentials(key, salt, credential);
+        } else {
+          next = { ...await seal(activeProfileId, archive, key, salt), credential };
+          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null);
+        }
         setSnapshot(next);
         onSessionArchive(null);
         setEnrolling(false);
@@ -372,7 +379,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       if (snapshot) {
         if (!unlocked) throw new Error("Unlock this saved profile to protect its search index.");
         const next: Snapshot = {
-          ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt),
+          ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
           credential: snapshot.credential,
         };
         // The index is committed within the same authenticated owner-bound
@@ -427,7 +434,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.20.0 · Development preview</span>
+        <span className="soc-version">Offline v0.21.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">

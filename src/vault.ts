@@ -1,11 +1,14 @@
 import type { ImportedArchive } from "./social-model";
+import { deleteOwnerHistory, openVaultDatabase, VAULT_DATABASE, VAULT_STORES } from "./vault-db";
 
-// The database name versions the envelope, KDF parameters and payload format together.
-const DATABASE = "offline.profile-vaults.v1";
+// Preserve the legacy AAD namespace; new envelopes also authenticate their epoch.
+const DATABASE = VAULT_DATABASE;
 const STORE = "snapshots";
 const encoder = new TextEncoder();
 
 export interface Snapshot {
+  // New envelopes authenticate this archive generation. Legacy snapshots omit it.
+  epoch?: string;
   credential?: "passphrase" | "pin";
   revision: string;
   salt: Uint8Array;
@@ -19,33 +22,28 @@ export async function deriveKey(password: string, salt: Uint8Array): Promise<Cry
     material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
 }
 
-function parameters(owner: string, iv: Uint8Array) {
-  return { name: "AES-GCM", iv, additionalData: encoder.encode(DATABASE + "/" + owner) };
+function parameters(owner: string, iv: Uint8Array, epoch?: string) {
+  return { name: "AES-GCM", iv, additionalData: encoder.encode(DATABASE + "/" + owner +
+    (epoch === undefined ? "" : "/epoch/" + epoch)) };
 }
 
-export async function seal(owner: string, archive: ImportedArchive, key: CryptoKey, salt: Uint8Array): Promise<Snapshot> {
+export async function seal(owner: string, archive: ImportedArchive, key: CryptoKey, salt: Uint8Array,
+  epoch: string = crypto.randomUUID()): Promise<Snapshot> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const bytes = encoder.encode(JSON.stringify(archive));
   try {
-    const ciphertext = await crypto.subtle.encrypt(parameters(owner, iv), key, bytes);
-    return { revision: crypto.randomUUID(), salt, iv, ciphertext };
+    const ciphertext = await crypto.subtle.encrypt(parameters(owner, iv, epoch), key, bytes);
+    return { epoch, revision: crypto.randomUUID(), salt, iv, ciphertext };
   } finally { bytes.fill(0); }
 }
 
 export async function unseal(owner: string, snapshot: Snapshot, key: CryptoKey): Promise<ImportedArchive> {
-  const bytes = new Uint8Array(await crypto.subtle.decrypt(parameters(owner, snapshot.iv), key, snapshot.ciphertext));
+  const bytes = new Uint8Array(await crypto.subtle.decrypt(parameters(owner, snapshot.iv, snapshot.epoch), key, snapshot.ciphertext));
   try { return JSON.parse(new TextDecoder().decode(bytes)); }
   finally { bytes.fill(0); }
 }
 
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  });
-}
+const openDatabase = openVaultDatabase;
 
 export async function loadSnapshot(owner: string): Promise<Snapshot | null> {
   const db = await openDatabase();
@@ -62,11 +60,17 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
+      const tx = db.transaction(VAULT_STORES, "readwrite");
       const store = tx.objectStore(STORE);
       const existing = store.get(owner);
       existing.onsuccess = () => {
         if ((existing.result?.revision ?? null) !== previousRevision) { tx.abort(); return; }
+        if (existing.result?.epoch && existing.result.epoch === next.epoch &&
+          (existing.result.salt.length !== next.salt.length ||
+          next.salt.some((value, index) => value !== existing.result.salt[index]))) {
+          tx.abort(); return; // Credential changes must atomically rewrap the history key.
+        }
+        if (!existing.result || existing.result.epoch !== next.epoch) deleteOwnerHistory(tx, owner);
         store.put(next, owner);
       };
       tx.oncomplete = () => resolve();
@@ -83,7 +87,7 @@ export async function deleteSnapshot(owner: string, expectedRevision: string | n
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(STORE, "readwrite");
+      const transaction = db.transaction(VAULT_STORES, "readwrite");
       const store = transaction.objectStore(STORE);
       const current = store.get(owner);
       current.onsuccess = () => {
@@ -92,6 +96,7 @@ export async function deleteSnapshot(owner: string, expectedRevision: string | n
           return;
         }
         store.delete(owner);
+        deleteOwnerHistory(transaction, owner);
       };
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(
