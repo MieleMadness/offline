@@ -41,6 +41,20 @@ export function savedPeople(references: readonly FaceReference[]) {
 export function forgetPerson(references: readonly FaceReference[], key: string): FaceReference[] {
   return references.filter(reference => personKey(reference.name) !== key);
 }
+/** Rename every example for one person; combining two people requires separate correction. */
+export function renameSavedPerson(references: readonly FaceReference[], key: string, name: string): FaceReference[] {
+  const selected = references.find(reference => personKey(reference.name) === key);
+  if (!selected) throw new Error("This saved person no longer exists. Review the saved people again.");
+  validateFaceReferences([...references], selected.sourceSha256);
+  const updatedName = name.trim();
+  validateFaceReferences([{...selected, name: updatedName}], selected.sourceSha256);
+  if (references.some(reference => personKey(reference.name) !== key && personKey(reference.name) === personKey(updatedName))) {
+    throw new Error("That name already belongs to another saved person. Choose a distinct name, or use Change name to move individual examples.");
+  }
+  const next = references.map(reference => personKey(reference.name) === key ? {...reference, name: updatedName} : reference);
+  validateFaceReferences(next, selected.sourceSha256);
+  return next;
+}
 export function removeFaceExample(references: readonly FaceReference[], key: string, id: string): FaceReference[] {
   if (!references.some(reference => reference.id === id && personKey(reference.name) === key)) {
     throw new Error("This example no longer belongs to the selected person. Review the saved examples again.");

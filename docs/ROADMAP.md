@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.26.0 — Rename a saved person
+
+- [x] Rename all examples for one saved person, including case-only corrections, while retaining evidence and other people's references.
+- [x] Reject existing normalized names, invalid names, stale person keys and mixed-source lists; preserve draft/encrypted state on failed writes and recover focus after save/cancel.
+- [x] Keep individual-example moves and the existing encrypted backup format, with no new source read, inference or migration.
+- [ ] Full-library encrypted people indexing/search, source-photo navigation, safe larger-photo support, native interactive acceptance and accuracy calibration remain pending.
+
 ## v0.25.0 — Correct one example's name
 
 - [x] Inline name correction and cancellation, preserving the example's vector, identifier and source/model metadata without another ZIP read or model call.

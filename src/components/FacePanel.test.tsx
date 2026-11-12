@@ -19,5 +19,6 @@ it("renders one saved person for multiple examples and explains how Forget scope
   expect(html).toContain("Review 2 saved examples for Fictional Person");
   expect(html.match(/aria-label="Remove example /g)).toHaveLength(2);
   expect(html.match(/aria-label="Change name for example /g)).toHaveLength(2);
+  expect(html.match(/aria-label="Rename Fictional Person and all their saved examples"/g)).toHaveLength(1);
   expect(html).toContain("Scan this photo&#x27;s page to preview.");
 });

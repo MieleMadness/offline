@@ -6,6 +6,7 @@ import {
   personKey,
   removeFaceExample,
   relabelFaceExample,
+  renameSavedPerson,
   savedPeople,
   faceSimilarity,
   groupFaces,
@@ -162,6 +163,33 @@ describe("local face candidates and encrypted user references", () => {
     const other = {...reference, id: "other", name: "Another person"};
     expect(() => relabelFaceExample([reference, other], personKey(reference.name), reference.id, other.name)).toThrow(/already has/);
   });
+  it("renames every example for one person while preserving evidence and other people", () => {
+    const second = {...reference, id: "second", name: reference.name.toUpperCase(), photoSha256: "c".repeat(64), modelRevision: "c".repeat(64) + ":" + "d".repeat(64)};
+    const other = {...reference, id: "other", name: "Other person", photoSha256: "d".repeat(64)};
+    const original = [reference, second, other];
+    const next = renameSavedPerson(original, personKey(reference.name), " Renamed person ");
+    expect(next).toEqual([{...reference, name: "Renamed person"}, {...second, name: "Renamed person"}, other]);
+    expect(next[2]).toBe(other);
+    expect(next[0]!.embedding).toBe(reference.embedding);
+    expect(original).toEqual([reference, second, other]);
+  });
+  it("allows spelling-case corrections for the same saved identity", () => {
+    const next = renameSavedPerson([reference], personKey(reference.name), "FICTIONAL PERSON");
+    expect(next[0]!.name).toBe("FICTIONAL PERSON");
+    expect(personKey(next[0]!.name)).toBe(personKey(reference.name));
+  });
+  it("rejects renaming into an existing normalized name instead of combining people", () => {
+    const other = {...reference, id: "other", name: "Café"};
+    expect(() => renameSavedPerson([reference, other], personKey(reference.name), " CAFE\u0301 ")).toThrow(/already belongs/);
+    expect(other.name).toBe("Café");
+  });
+  it("rejects invalid names, stale people and mixed-source lists before renaming", () => {
+    for (const name of ["", "\u0000", "x".repeat(81)]) {
+      expect(() => renameSavedPerson([reference], personKey(reference.name), name)).toThrow();
+    }
+    expect(() => renameSavedPerson([reference], "missing person", "Changed")).toThrow(/no longer exists/);
+    expect(() => renameSavedPerson([reference, {...reference, id: "foreign", sourceSha256: "c".repeat(64)}], personKey(reference.name), "Changed")).toThrow();
+  });
   it("rejects cross-workspace sources, invalid boxes and malformed saved vectors", () => {
     expect(() =>
       validateFaceReferences([reference], "a".repeat(64)),
@@ -243,6 +271,13 @@ describe("local face candidates and encrypted user references", () => {
     validateRecoveredArchive(reopened);
     expect(reopened.faceReferences).toEqual([{...reference, name: "Corrected fictional person"}]);
     expect(editedBackup).not.toContain("Corrected fictional person");
+    const renamed = {...reopened, faceReferences: renameSavedPerson(reopened.faceReferences!, personKey("Corrected fictional person"), "RENAMED FICTIONAL PERSON")};
+    const renamedSnapshot = await seal(owner, renamed, key, salt, snapshot.epoch);
+    const renamedBackup = serializeBackup({id: owner, displayName: "Fictional", accent: PROFILE_COLORS[0], createdAt: 1}, renamedSnapshot);
+    const renamedRestored = await unseal(owner, parseBackup(renamedBackup).snapshot, key);
+    validateRecoveredArchive(renamedRestored);
+    expect(renamedRestored.faceReferences).toEqual([{...reference, name: "RENAMED FICTIONAL PERSON"}]);
+    expect(renamedBackup).not.toContain("RENAMED FICTIONAL PERSON");
     expect(editedBackup).not.toContain(reference.name);
     expect(() => validateRecoveredArchive({...restored, faceReferences: [{...reference, sourceSha256: "c".repeat(64)}]})).toThrow();
     await expect(unseal("another-owner", snapshot, key)).rejects.toThrow();

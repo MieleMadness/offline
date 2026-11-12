@@ -990,17 +990,19 @@ button:disabled { cursor: not-allowed; }
 .soc-face-saved > ul > li { padding: 8px 0 16px; border-bottom: 1px solid var(--border); }
 .soc-face-person-heading { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
 .soc-face-person-heading > span { min-width: 0; }
-.soc-face-person-heading > button { flex-shrink: 0; }
+.soc-face-person-heading { flex-wrap: wrap; }
+.soc-face-person-heading > span { flex: 1 1 180px; }
+.soc-face-person-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .soc-face-examples summary { font-size: 13px; font-weight: 500; justify-content: flex-start; }
 .soc-face-examples[open] > summary > svg { transform: rotate(180deg); }
 .soc-face-examples li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 8px 0; }
 .soc-face-examples li > div { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .soc-face-examples li > button { flex: none; }
 .soc-face-examples img { border-radius: 8px; object-fit: cover; }
-.soc-face-example-editor { flex: 1 0 100%; padding: 12px 0; }
-.soc-face-example-editor label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.soc-face-example-editor input { min-height: 44px; width: 100%; box-sizing: border-box; padding: 9px 12px; font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; }
-.soc-face-example-editor > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.soc-face-name-editor { flex: 1 0 100%; padding: 12px 0; }
+.soc-face-name-editor label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.soc-face-name-editor input { min-height: 44px; width: 100%; box-sizing: border-box; padding: 9px 12px; font: inherit; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; }
+.soc-face-name-editor > div { display: flex; flex-wrap: wrap; gap: 10px; }
 .soc-face-groups { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 24px; margin: 20px 0; }
 .soc-face-group { padding-top: 16px; border-top: 1px solid var(--border); display: flex; align-items: flex-start; flex-direction: column; gap: 10px; min-width: 0; }
 .soc-face-crops { display: flex; gap: 8px; overflow-x: auto; width: 100%; }

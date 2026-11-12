@@ -11,6 +11,7 @@ import {
   groupFaces,
   personKey,
   relabelFaceExample,
+  renameSavedPerson,
   removeFaceExample,
   savedPeople,
   suggestPerson,
@@ -62,12 +63,14 @@ export default function FacePanel({
     [groups, setGroups] = useState<FaceGroup[]>([]);
   const [names, setNames] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<{ id: string; key: string; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ key: string; name: string; originalName: string } | null>(null);
   const alive = useRef(true),
     cancelled = useRef(false),
     pending = useRef(false);
   const panelSummary = useRef<HTMLElement>(null);
   const exampleSummaries = useRef(new Map<string, HTMLElement>());
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const renameButtons = useRef(new Map<string, HTMLButtonElement>());
   const stopped = () => !alive.current || cancelled.current;
   useEffect(() => {
     alive.current = true;
@@ -282,7 +285,32 @@ export default function FacePanel({
       if (alive.current) setBusy("");
     }
   }
+  async function savePersonName() {
+    if (!renaming || pending.current || disabled || !protectedWorkspace) return;
+    pending.current = true;
+    setBusy("Saving the person's name…");
+    setError("");
+    setNotice("");
+    try {
+      const next = renameSavedPerson(references, renaming.key, renaming.name);
+      const name = renaming.name.trim();
+      await onSave(next);
+      if (alive.current) {
+        setRenaming(null);
+        setNotice(`All examples for this person are now saved as ${name}. Existing backups are unchanged.`);
+        requestAnimationFrame(() => {
+          if (alive.current) (renameButtons.current.get(personKey(name)) ?? panelSummary.current)?.focus();
+        });
+      }
+    } catch (cause) {
+      if (alive.current) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      pending.current = false;
+      if (alive.current) setBusy("");
+    }
+  }
   const blocked = disabled || !!busy;
+  const editingActive = !!editing || !!renaming;
   return (
     <details className="soc-face-panel">
       <summary ref={panelSummary}>
@@ -329,7 +357,7 @@ export default function FacePanel({
           onClick={scan}
           disabled={
             blocked ||
-            !!editing ||
+            editingActive ||
             !ready ||
             !consent ||
             !protectedWorkspace ||
@@ -366,15 +394,46 @@ export default function FacePanel({
               <li key={person.key}>
                 <div className="soc-face-person-heading">
                 <span>{person.name} · {person.examples} example{person.examples === 1 ? "" : "s"}</span>
+                <div className="soc-face-person-actions">
+                <button type="button" disabled={blocked || editingActive || !protectedWorkspace}
+                  ref={element => {
+                    if (element) renameButtons.current.set(person.key, element);
+                    else renameButtons.current.delete(person.key);
+                  }}
+                  aria-label={`Rename ${person.name} and all their saved examples`}
+                  onClick={() => {
+                    setRenaming({key: person.key, name: person.name, originalName: person.name});
+                    setError("");
+                  }}>Rename person</button>
                 <button
                   type="button"
-                  disabled={blocked || !!editing}
+                  disabled={blocked || editingActive}
                   onClick={() => forget(person.key)}
                   aria-label={`Forget all saved face examples for ${person.name}`}
                 >
                   Forget
                 </button>
                 </div>
+                </div>
+                {renaming?.key === person.key && <form className="soc-face-person-editor soc-face-name-editor"
+                  onSubmit={event => { event.preventDefault(); void savePersonName(); }}>
+                  <label>Person's name
+                    <input value={renaming.name} maxLength={80} disabled={blocked} autoFocus autoComplete="off"
+                      onChange={event => setRenaming({...renaming, name: event.target.value})}/>
+                  </label>
+                  <p>Updates all {person.examples} saved example{person.examples === 1 ? "" : "s"} for {person.name}. Choose a name that is not already used by another saved person.</p>
+                  <div>
+                    <button type="submit" disabled={blocked || !renaming.name.trim() || renaming.name.trim() === renaming.originalName}>Save person name</button>
+                    <button type="button" disabled={blocked} onClick={() => {
+                      const key = renaming.key;
+                      setRenaming(null);
+                      setError("");
+                      requestAnimationFrame(() => {
+                        if (alive.current) (renameButtons.current.get(key) ?? panelSummary.current)?.focus();
+                      });
+                    }}>Cancel</button>
+                  </div>
+                </form>}
                 <details className="soc-face-examples">
                   <summary
                     ref={element => {
@@ -399,7 +458,7 @@ export default function FacePanel({
                             ? "Scan this photo's page to preview."
                             : "Saved with an older model; excluded from matching."}</span>}
                         </div>
-                        <button type="button" disabled={blocked || !protectedWorkspace || !!editing}
+                        <button type="button" disabled={blocked || !protectedWorkspace || editingActive}
                           ref={element => {
                             if (element) editButtons.current.set(reference.id, element);
                             else editButtons.current.delete(reference.id);
@@ -409,10 +468,10 @@ export default function FacePanel({
                             setEditing({id: reference.id, key: person.key, name: reference.name});
                             setError("");
                           }}>Change name</button>
-                        <button type="button" disabled={blocked || !protectedWorkspace || !!editing}
+                        <button type="button" disabled={blocked || !protectedWorkspace || editingActive}
                           aria-label={`Remove example ${index + 1} for ${person.name}`}
                           onClick={() => forget(person.key, reference.id)}>Remove example</button>
-                        {editing?.id === reference.id && <form className="soc-face-example-editor"
+                        {editing?.id === reference.id && <form className="soc-face-example-editor soc-face-name-editor"
                           onSubmit={event => { event.preventDefault(); void saveExampleName(); }}>
                           <label>Name for this example
                             <input value={editing.name} maxLength={80} disabled={blocked}
@@ -482,7 +541,7 @@ export default function FacePanel({
               </label>
               <button
                 type="button"
-                disabled={blocked || !!editing || !(names[group.id] ?? "").trim()}
+                disabled={blocked || editingActive || !(names[group.id] ?? "").trim()}
                 onClick={() => remember(group)}
               >
                 Remember this person

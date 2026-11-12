@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.26.0 — Rename a saved person
+
+Rename a fictional person with multiple examples, including an older-model reference, and verify every example receives the new display name while identifiers, vectors, provenance and other people remain unchanged. Exercise case-only corrections. Reject another person's name after NFC normalization, trimming and lowercasing; never silently combine people. Cancel must leave stored labels unchanged and restore focus. Simulate a rejected encrypted write and retain both the draft and stored references. Verify renamed labels reopen through an encrypted backup without plaintext leakage and unchanged evidence. Reject invalid names, stale person keys and mixed-source lists. Keep individual-example correction available, without additional ZIP reads or inference.
+
 ## v0.25.0 — Correct one example's name
 
 With fictional labels, change one of two saved examples to a new name: retain all vector/source/crop/model/identifier data and the untouched example. Move it to an existing name with different casing and preserve the destination spelling; the empty old name must disappear. Cancel must make no saved change and return focus. Simulate a rejected encrypted write: preserve the draft and all encrypted references. Save must survive encrypted backup/reopen and focus the destination review summary. Reject blank/control-character/overlong names, stale or wrong-person targets, cross-source lists and conflicting duplicate evidence. No ZIP read, new inference or plaintext store should be required. Scope remains one example, not whole-person renaming or full-library indexing.

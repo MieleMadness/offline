@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.26.0 — Rename a saved person
+
+- Add Rename person beside each saved name. Update all examples for that person together, including case-only spelling corrections, while preserving identifiers, vectors, source/crop/model data and other saved people.
+- Reject names already used by another saved person to prevent accidental combining. Individual Change name remains available to move selected examples deliberately.
+- Keep encrypted references and draft text intact when a write fails; support cancellation and keyboard focus recovery. Disable conflicting edits while either name editor is open.
+- Reuse encrypted workspace/preview-backup storage with no new ZIP read, model inference, plaintext store or migration.
+
 ## v0.25.0 — Correct individual face-example names
 
 - Add Change name in Review examples with an inline editor, Save name and Cancel. Correct one example without scanning again or changing its vector, source hash, crop, model revision or identifier.
