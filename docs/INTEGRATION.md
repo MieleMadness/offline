@@ -1,5 +1,11 @@
 # Offline — Integration and release readiness
 
+## v0.24.0 — Individual example removal
+
+Local branch `feature/face-example-removal-0.24.0` builds on `fec3c18`. Per-person Review examples exposes archive member paths, existing current-scan previews and individual removal. A scoped identifier check rejects stale or wrong-person targets. Removals use the existing encrypted save path, preserve other references, disappear only after a successful save, and restore focus to the review or main summary. No review-triggered ZIP reads, inference, persistent crop data, model change or storage migration is added. Forget-all remains separate.
+
+Verified locally: TypeScript, 95 frontend tests across 20 files, 53 Windows Rust tests (2 optional Ollama tests ignored), production frontend bundle and normal Windows release build. Environment-dependent generated-fixture acceptance was not activated; Python checks were not repeated. Real-model browser component acceptance covers current-scan-only previews, failed-storage preservation, removing just one of two examples, encrypted backup/reopen retaining the removal, last-example cleanup, focus recovery, transient-preview cleanup and workspace-switch response rejection. Unit tests also retain another person's examples and reject stale/wrong-person identifiers. Light/dark 1320/900-pixel renders were inspected. Public NASA imagery and a resized control-flow fixture were used; no private archive/photo was accessed. No new native picker/download-button interactive acceptance or accuracy benchmark is claimed, and no GitHub push/build was triggered.
+
 ## v0.23.2 — Multiple encrypted face examples
 
 Local branch `feature/face-examples-0.23.0` builds on `f725ba8`. Names now group multiple examples within one encrypted workspace; adding another example preserves the earlier vectors. Deduplication compares photo hash, crop and model, with contradictory names rejected. Suggestions rank each person's best current-model example before comparing ambiguity. Saved people show counts, and Forget removes all examples for that person. The encrypted reference-array and backup formats are unchanged; single-reference previews remain readable. No new model or plaintext store is introduced.

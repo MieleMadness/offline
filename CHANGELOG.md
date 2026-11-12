@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.24.0 — Review and remove individual face examples
+
+- Add per-person Review examples with source archive paths and individual Remove example actions. Preserve the person's other examples and other saved people; removing the final example removes that person from the list.
+- Show only transient previews already present in the current scan. Older-model examples are labelled and excluded from matching; no image is fetched or persisted when opening the review list.
+- Save removals through the existing encrypted workspace/preview-backup path. Reject stale or wrong-person example identifiers, retain references on a rejected storage write, and restore keyboard focus after successful removal.
+- Preserve the separate Forget-all action and existing storage/model formats. Existing independent backups are unchanged.
+
 ## v0.23.2 — Release TypeScript gate correction
 
 - Remove an unused React import in the new saved-person rendering test. Vitest passed, but the release TypeScript gate rejected the unused symbol. Synchronize release labels after that failed gate.

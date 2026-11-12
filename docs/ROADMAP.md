@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.24.0 — Individual face-example review
+
+- [x] Review source paths and remove one selected example while preserving other references; remove the person when the last example is removed.
+- [x] Show only existing current-scan crops, retain older-model labels, and keep backups free of persisted thumbnail data.
+- [x] Save through existing encrypted workspace transactions; verify stale/wrong-person rejection, failed-write preservation, backup/reopen, keyboard focus and profile-switch cleanup.
+- [ ] Full-library people indexing, direct relabelling, source-photo navigation, native interactive acceptance and recognition calibration remain pending.
+
 ## v0.23.2 — Multiple examples per saved person
 
 - [x] Add examples without replacing earlier references, deduplicate identical photo/crop/model, and reject contradictory labels for the same example.

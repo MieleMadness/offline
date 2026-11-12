@@ -4,6 +4,7 @@ import {
   addFaceExample,
   forgetPerson,
   personKey,
+  removeFaceExample,
   savedPeople,
   faceSimilarity,
   groupFaces,
@@ -117,6 +118,20 @@ describe("local face candidates and encrypted user references", () => {
     expect(forgetPerson(references, personKey(reference.name))).toEqual([references[2]]);
     expect(references).toHaveLength(3);
   });
+  it("removes only the selected person's chosen example without mutating other references", () => {
+    const second = { ...reference, id: "second", photoSha256: "c".repeat(64) };
+    const other = { ...reference, id: "other", name: "Another person", photoSha256: "d".repeat(64) };
+    const references = [reference, second, other];
+    const remaining = removeFaceExample(references, personKey(reference.name), second.id);
+    expect(remaining).toEqual([reference, other]);
+    expect(references).toEqual([reference, second, other]);
+    expect(savedPeople(remaining).map(person => person.examples)).toEqual([1, 1]);
+    expect(removeFaceExample([reference], personKey(reference.name), reference.id)).toEqual([]);
+  });
+  it("rejects stale example removal and a different person's example identifier", () => {
+    expect(() => removeFaceExample([reference], personKey(reference.name), "missing")).toThrow(/no longer belongs/);
+    expect(() => removeFaceExample([reference], "another person", reference.id)).toThrow(/no longer belongs/);
+  });
   it("rejects cross-workspace sources, invalid boxes and malformed saved vectors", () => {
     expect(() =>
       validateFaceReferences([reference], "a".repeat(64)),
@@ -191,6 +206,13 @@ describe("local face candidates and encrypted user references", () => {
     const restored = await unseal(owner, parseBackup(backup).snapshot, key);
     validateRecoveredArchive(restored);
     expect(restored.faceReferences).toEqual(archive.faceReferences);
+    const edited = {...restored, faceReferences: removeFaceExample(restored.faceReferences!, personKey(reference.name), "second-example")};
+    const editedSnapshot = await seal(owner, edited, key, salt, snapshot.epoch);
+    const editedBackup = serializeBackup({id: owner, displayName: "Fictional", accent: PROFILE_COLORS[0], createdAt: 1}, editedSnapshot);
+    const reopened = await unseal(owner, parseBackup(editedBackup).snapshot, key);
+    validateRecoveredArchive(reopened);
+    expect(reopened.faceReferences).toEqual([reference]);
+    expect(editedBackup).not.toContain(reference.name);
     expect(() => validateRecoveredArchive({...restored, faceReferences: [{...reference, sourceSha256: "c".repeat(64)}]})).toThrow();
     await expect(unseal("another-owner", snapshot, key)).rejects.toThrow();
   });

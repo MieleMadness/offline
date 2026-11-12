@@ -41,6 +41,12 @@ export function savedPeople(references: readonly FaceReference[]) {
 export function forgetPerson(references: readonly FaceReference[], key: string): FaceReference[] {
   return references.filter(reference => personKey(reference.name) !== key);
 }
+export function removeFaceExample(references: readonly FaceReference[], key: string, id: string): FaceReference[] {
+  if (!references.some(reference => reference.id === id && personKey(reference.name) === key)) {
+    throw new Error("This example no longer belongs to the selected person. Review the saved examples again.");
+  }
+  return references.filter(reference => reference.id !== id);
+}
 /** Preserve existing examples; the same photo/crop/model must not gain two labels. */
 export function addFaceExample(references: readonly FaceReference[], candidate: FaceReference): FaceReference[] {
   validateFaceReferences([...references], candidate.sourceSha256);
@@ -52,7 +58,7 @@ export function addFaceExample(references: readonly FaceReference[], candidate: 
     reference.box.every((value, index) => value === candidate.box[index]));
   if (same) {
     if (personKey(same.name) !== key)
-      throw new Error(`This face example is already saved as ${same.name}. Forget that person's references before assigning another name.`);
+      throw new Error(`This face example is already saved as ${same.name}. Remove that example before assigning another name.`);
     return [...references];
   }
   const existing = references.find(reference => personKey(reference.name) === key);

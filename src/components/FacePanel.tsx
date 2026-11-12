@@ -9,6 +9,8 @@ import {
   addFaceExample,
   forgetPerson,
   groupFaces,
+  personKey,
+  removeFaceExample,
   savedPeople,
   suggestPerson,
   type FaceGroup,
@@ -61,6 +63,8 @@ export default function FacePanel({
   const alive = useRef(true),
     cancelled = useRef(false),
     pending = useRef(false);
+  const panelSummary = useRef<HTMLElement>(null);
+  const exampleSummaries = useRef(new Map<string, HTMLElement>());
   const stopped = () => !alive.current || cancelled.current;
   useEffect(() => {
     alive.current = true;
@@ -228,15 +232,22 @@ export default function FacePanel({
       if (alive.current) setBusy("");
     }
   }
-  async function forget(key: string) {
-    if (pending.current) return;
+  async function forget(key: string, exampleId?: string) {
+    if (pending.current || disabled || !protectedWorkspace) return;
     pending.current = true;
-    setBusy("Removing the saved face reference…");
+    setBusy(exampleId ? "Removing the saved face example…" : "Removing the saved face references…");
     setError("");
+    setNotice("");
     try {
-      await onSave(forgetPerson(references, key));
-      if (alive.current)
-        setNotice("All saved examples for this person were removed from this workspace. Existing backups are unchanged.");
+      await onSave(exampleId ? removeFaceExample(references, key, exampleId) : forgetPerson(references, key));
+      if (alive.current) {
+        setNotice(exampleId
+          ? "Example removed from this workspace. Other examples and existing backups are unchanged."
+          : "All saved examples for this person were removed from this workspace. Existing backups are unchanged.");
+        requestAnimationFrame(() => {
+          if (alive.current) (exampleSummaries.current.get(key) ?? panelSummary.current)?.focus();
+        });
+      }
     } catch (cause) {
       if (alive.current) setError(String(cause));
     } finally {
@@ -247,7 +258,7 @@ export default function FacePanel({
   const blocked = disabled || !!busy;
   return (
     <details className="soc-face-panel">
-      <summary>
+      <summary ref={panelSummary}>
         <UsersRound size={18} aria-hidden="true" />{" "}
         <span>People in these photos</span>
         <ChevronDown size={16} aria-hidden="true" />
@@ -325,6 +336,7 @@ export default function FacePanel({
           <ul>
             {savedPeople(references).map((person) => (
               <li key={person.key}>
+                <div className="soc-face-person-heading">
                 <span>{person.name} · {person.examples} example{person.examples === 1 ? "" : "s"}</span>
                 <button
                   type="button"
@@ -334,6 +346,38 @@ export default function FacePanel({
                 >
                   Forget
                 </button>
+                </div>
+                <details className="soc-face-examples">
+                  <summary
+                    ref={element => {
+                      if (element) exampleSummaries.current.set(person.key, element);
+                      else exampleSummaries.current.delete(person.key);
+                    }}
+                    aria-label={`Review ${person.examples} saved examples for ${person.name}`}>
+                    Review examples <ChevronDown size={16} aria-hidden="true"/>
+                  </summary>
+                  <ul>
+                    {references.filter(reference => personKey(reference.name) === person.key).map((reference, index) => {
+                      const preview = reference.modelRevision === FACE_MODEL_REVISION
+                        ? groups.flatMap(group => group.faces).find(face =>
+                          face.photoSha256 === reference.photoSha256 &&
+                          face.box.every((value, coordinate) => value === reference.box[coordinate]))
+                        : undefined;
+                      return <li key={reference.id}>
+                        {preview && <img src={preview.thumbnail} width={56} height={56}
+                          alt={`Current scan preview of example ${index + 1} for ${person.name}`}/>}
+                        <div><span>Example {index + 1} · {reference.member}</span>
+                          {!preview && <span className="soc-soft-caption">{reference.modelRevision === FACE_MODEL_REVISION
+                            ? "Scan this photo's page to preview."
+                            : "Saved with an older model; excluded from matching."}</span>}
+                        </div>
+                        <button type="button" disabled={blocked || !protectedWorkspace}
+                          aria-label={`Remove example ${index + 1} for ${person.name}`}
+                          onClick={() => forget(person.key, reference.id)}>Remove example</button>
+                      </li>;
+                    })}
+                  </ul>
+                </details>
               </li>
             ))}
           </ul>
