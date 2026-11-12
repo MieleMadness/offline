@@ -13,9 +13,48 @@ export interface IndexedFacePhoto {
   faces: { box: FaceBox; embedding: number[] }[];
 }
 export interface EncryptedFacePage { version: 1; iv: Uint8Array; ciphertext: ArrayBuffer }
+export type FaceIndexKeyContext = Omit<FaceIndexContext, "page">;
 export const FACE_INDEX_PAGE_BYTES = 1024 * 1024;
 export const FACE_INDEX_PAGE_PHOTOS = 24;
 const encoder = new TextEncoder();
+
+function keyAad(context: FaceIndexKeyContext) {
+  aad({...context, page: 0}); // Apply the same owner/source/model validation.
+  return encoder.encode(JSON.stringify(["offline.face-index.key.v1", context.owner,
+    context.epoch, context.sourceSha256, context.modelRevision]));
+}
+async function wrapIndexKey(context: FaceIndexKeyContext, bytes: Uint8Array, credentialKey: CryptoKey): Promise<EncryptedFacePage> {
+  const additionalData = keyAad(context), iv = crypto.getRandomValues(new Uint8Array(12));
+  return {version: 1, iv, ciphertext: await crypto.subtle.encrypt({name: "AES-GCM", iv, additionalData}, credentialKey, bytes)};
+}
+async function unwrapIndexBytes(context: FaceIndexKeyContext, wrapped: EncryptedFacePage, credentialKey: CryptoKey): Promise<Uint8Array> {
+  const additionalData = keyAad(context);
+  if (wrapped?.version !== 1 || !(wrapped.iv instanceof Uint8Array) || wrapped.iv.length !== 12 ||
+      !(wrapped.ciphertext instanceof ArrayBuffer) || wrapped.ciphertext.byteLength !== 48) {
+    throw new Error("Invalid wrapped face-index key.");
+  }
+  return new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: wrapped.iv, additionalData}, credentialKey, wrapped.ciphertext));
+}
+/** Caller must commit the wrapper with the index manifest, never plaintext key bytes. */
+export async function createFaceIndexKey(context: FaceIndexKeyContext, credentialKey: CryptoKey) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  try {
+    const wrapped = await wrapIndexKey(context, bytes, credentialKey);
+    const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+    return {key, wrapped};
+  } finally { bytes.fill(0); }
+}
+export async function openFaceIndexKey(context: FaceIndexKeyContext, wrapped: EncryptedFacePage, credentialKey: CryptoKey): Promise<CryptoKey> {
+  const bytes = await unwrapIndexBytes(context, wrapped, credentialKey);
+  try { return await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]); }
+  finally { bytes.fill(0); }
+}
+/** Pure crypto operation. A future store must atomically commit wrapper + credential. */
+export async function rewrapFaceIndexKey(context: FaceIndexKeyContext, wrapped: EncryptedFacePage, oldKey: CryptoKey, newKey: CryptoKey): Promise<EncryptedFacePage> {
+  const bytes = await unwrapIndexBytes(context, wrapped, oldKey);
+  try { return await wrapIndexKey(context, bytes, newKey); }
+  finally { bytes.fill(0); }
+}
 
 function aad(context: FaceIndexContext): Uint8Array {
   if (!/^[a-zA-Z0-9-]{1,100}$/.test(context.owner) ||
