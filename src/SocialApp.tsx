@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -7,7 +7,8 @@ import {
   MessagesSquare, ScrollText, Search, ShieldCheck, X, type LucideIcon,
 } from "lucide-react";
 import { formatNumber, formatSize, type ArchiveReport } from "./archive";
-import { meaningfulCount, type ImportedArchive, type SocialArchive } from "./social-model";
+import { meaningfulCount, type ImportedArchive } from "./social-model";
+import { validateFaceReferences, type FaceReference } from "./face-data";
 import Feed from "./components/Feed";
 import Messages from "./components/Messages";
 import Data from "./components/Data";
@@ -21,7 +22,6 @@ import { requireUsableImport, type ImportHealth } from "./import-health";
 import type { TextIndex } from "./text-index";
 import { HistoryStore } from "./history-store";
 import QuickSearch from "./components/QuickSearch";
-import ThirdPartyLicenses from "./components/ThirdPartyLicenses";
 import Photos from "./components/Photos";
 import { sameInventory, photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
@@ -29,6 +29,7 @@ import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, ty
 import { recoveredProfileName, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
+const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
 
 type View = "feed" | "messages" | "photos" | "data" | "files" | "search";
 const navigation: { id: View; name: string; icon: LucideIcon }[] = [
@@ -210,6 +211,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       if (snapshot && !enrolling) {
         const key = await deriveKey(password, snapshot.salt);
         const decoded = await unseal(activeProfileId, snapshot, key);
+        validateRecoveredArchive(decoded);
         setUnlocked({ key, archive: decoded });
       } else {
         if (!archive || !safeLoadProfiles().some(p => p.id === activeProfileId)) {
@@ -275,9 +277,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         filters: [{ name: "ZIP archives", extensions: ["zip"] }],
       });
       if (!selected || typeof selected !== "string") return;
-      const report = await invoke<ArchiveReport>("inspect_archive", { path: selected });
-      const social = await invoke<SocialArchive>("read_social_archive", { path: selected });
-      const imported = { report, social };
+      const imported = await invoke<ImportedArchive>("read_profile_archive", { path: selected });
       const health = requireUsableImport(imported);
       if (archive) {
         // A second import must never silently overwrite a preview or encrypted vault.
@@ -396,6 +396,20 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     }
   }
 
+  async function saveFaceReferences(references: FaceReference[]) {
+    if (!archive || !snapshot || !unlocked || locked || enrolling || !begin()) {
+      throw new Error("Unlock this workspace before saving a face reference.");
+    }
+    try {
+      validateFaceReferences(references, archive.sourceSha256);
+      const nextArchive = {...archive, faceReferences: references};
+      const next = {...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
+        credential: snapshot.credential};
+      await saveSnapshot(activeProfileId, next, snapshot.revision);
+      setSnapshot(next); setUnlocked({key: unlocked.key, archive: nextArchive});
+    } finally { finish(); }
+  }
+
   const counts: Record<View, number> = {
     feed: archive?.social.posts.length ?? 0,
     messages: archive?.social.conversations.length ?? 0,
@@ -434,7 +448,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.21.1 · Development preview</span>
+        <span className="soc-version">Offline v0.22.2 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -508,7 +522,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "photos" && <Photos report={archive.report} query={query} zipPath={sourceZip}
-            onConnect={connectOriginalZip} busy={busy}/>}
+            onConnect={connectOriginalZip} busy={busy} sourceSha256={archive.sourceSha256}
+            protectedWorkspace={!!snapshot && !!unlocked} faceReferences={archive.faceReferences ?? []}
+            onSaveFaces={saveFaceReferences}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
           {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} onSaveIndex={saveTextIndex}/>}
@@ -518,6 +534,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         </>}
       </main>
     </div>
-    {showLicenses && <ThirdPartyLicenses onClose={() => setShowLicenses(false)}/>}
+    {showLicenses && <Suspense fallback={<div role="status">Opening offline license details…</div>}>
+      <ThirdPartyLicenses onClose={() => setShowLicenses(false)}/>
+    </Suspense>}
   </div>;
 }

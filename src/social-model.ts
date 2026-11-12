@@ -73,6 +73,8 @@ export function filterDataRecords(
 }
 
 export interface ImportedArchive {
+  sourceSha256?: string;
+  faceReferences?: import("./face-data").FaceReference[];
   report: ArchiveReport;
   social: SocialArchive;
   textIndex?: import("./text-index").TextIndex;

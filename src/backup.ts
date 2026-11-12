@@ -2,6 +2,7 @@ import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor
 import type { ImportedArchive } from "./social-model";
 import { validateStoredTextIndex } from "./text-index";
 import type { Snapshot } from "./vault";
+import { validateFaceReferences } from "./face-data";
 
 // The profile metadata is visible. The imported social records remain inside AES-GCM ciphertext.
 const FORMAT = "offline.encrypted-backup";
@@ -113,6 +114,10 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
   const root = record(value);
   const report = record(root.report);
   const social = record(root.social);
+  if (root.sourceSha256 !== undefined && (typeof root.sourceSha256 !== "string" || !/^[a-f0-9]{64}$/.test(root.sourceSha256))) {
+    throw new Error("The backup source fingerprint is malformed.");
+  }
+  if (root.faceReferences !== undefined) validateFaceReferences(root.faceReferences, root.sourceSha256);
   if (typeof report.archiveName !== "string" || report.archiveName.length > 1_000
       || typeof report.totalFiles !== "number" || !Number.isFinite(report.totalFiles)
       || !Array.isArray(report.entries) || report.entries.length > 5_000

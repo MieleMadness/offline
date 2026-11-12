@@ -1,5 +1,16 @@
 # Offline — Product Roadmap
 
+## v0.22.2 — Local people candidates
+
+- [x] Pinned public YuNet/SFace model setup, packaged CPU runtime, local detection/alignment/embeddings, conservative current-page grouping and explicit opt-in.
+- [x] User-named references and forget inside owner-bound encrypted previews/backups; no durable crop cache or cross-workspace face index.
+- [x] New import fingerprints, Windows read-locked source tokens, native model integrity/input gates, synthetic tests and actual WebView2 inference smoke verification.
+- [x] Correct dark-mode labels and legal-asset assertions through patch increments.
+- [ ] Complete first-run native download and ordinary Windows file-picker acceptance.
+- [ ] Add manual group corrections, multiple exemplars, quality calibration, safe larger-photo downsampling and encrypted full-library face indexing/search. Current-page grouping is not whole-archive recognition.
+
+See [local face grouping](LOCAL_FACES.md). Incremental history integration remains a separate unfinished phase below.
+
 ## v0.21.1 — Incremental encrypted storage
 
 - [x] Independently encrypt bounded pages and checkpoint metadata. Commit both atomically, reject stale writers, and support cancellation/resume.

@@ -1,7 +1,7 @@
 {
   "name": "offline-desktop",
   "private": true,
-  "version": "0.21.1",
+  "version": "0.22.2",
   "type": "module",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
@@ -9,14 +9,15 @@
     "check": "tsc --noEmit",
     "test": "vitest run",
     "tauri": "tauri",
-    "prebuild": "node scripts/stage-embedded-ai.mjs",
-    "predev": "node scripts/stage-embedded-ai.mjs"
+    "prebuild": "node scripts/stage-face-runtime.mjs && node scripts/stage-embedded-ai.mjs",
+    "predev": "node scripts/stage-face-runtime.mjs && node scripts/stage-embedded-ai.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-retrieval": "1.2.2",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.0.0",
     "lucide-react": "^0.468.0",
+    "onnxruntime-web": "1.31.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

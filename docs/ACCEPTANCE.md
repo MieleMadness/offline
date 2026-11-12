@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.22.2 — Opt-in local face candidates
+
+Follow [local-face verification](LOCAL_FACES.md). Require an unlocked encrypted workspace and explicit scan consent; reject older previews without source fingerprints. Test exact source binding against same-directory/different-content ZIPs, Windows write/delete locks, corrupt model/cache rejection, bounded JPEG/PNG reads, cancellation and late results on page/profile changes. Verify name references remain encrypted, reopen correctly, survive PIN changes and round-trip in preview backups, and can be forgotten. Inspect light/dark controls at native desktop/narrow widths. Native ordinary file-picker and fresh download UI acceptance, larger archives and accuracy calibration remain pending; a public-portrait inference smoke test does not establish identification accuracy.
+
 ## v0.21.1 — Encrypted page storage
 
 Follow [incremental history verification](INCREMENTAL_HISTORY.md). Test legacy snapshot/backup decryption and new generation-aware backups, atomic checkpoint resume, source/cursor mismatch, competing writers, cancellation, quota rollback, page relabelling, owner deletion, and PIN rotation preserving encrypted page bytes. Full-history import and full-history backup/restore are not enabled. Opening local storage upgrades its schema; older executables cannot reopen that database.

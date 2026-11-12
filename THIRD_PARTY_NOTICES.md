@@ -39,3 +39,11 @@ Reference: https://www.apache.org/licenses/LICENSE-2.0.txt
 - Source: https://github.com/google-ai-edge/mediapipe
 - License: Apache License 2.0; full text is included in `third_party/licenses/Apache-2.0.txt`.
 - Status: The JavaScript library is a pinned dependency of v0.17.0. WASM files are **not staged** into ordinary preview bundles; only a future separately approved Complete build would package them along with a model. Preserve any additional copyright/NOTICE or dependency licenses accompanying the exact npm package.
+
+## Local face analysis (opt-in)
+
+- YuNet 2023mar: MIT, copyright Shiqi Yu. License: third_party/licenses/YuNet-MIT.txt.
+- SFace 2021dec: Apache-2.0. License: third_party/licenses/Apache-2.0.txt.
+- Official models: https://github.com/opencv/opencv_zoo, pinned revision and official LFS digests in models/faces.manifest.json. No face model weights are committed or bundled in the default development executable.
+- ONNX Runtime Web 1.31.1: MIT, Microsoft Corporation. Packaged CPU WASM runtime; license and dependency notices are included in third_party/licenses/ONNX-Runtime-MIT.txt and ONNX-Runtime-ThirdPartyNotices.txt and available in the application's offline license dialog.
+- Preprocessing follows the documented YuNet output contract and SFace landmark template in OpenCV's face detector/recognizer implementation. Offline's TypeScript processing/grouping is authored here and is not an accuracy certification.

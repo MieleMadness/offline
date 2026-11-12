@@ -1,0 +1,401 @@
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { ChevronDown, UsersRound } from "lucide-react";
+import type { ArchiveEntry } from "../archive";
+import { decodeLocalPhoto } from "../embedded-photo-search";
+import type { FaceEngine } from "../face-engine";
+import {
+  FACE_MODEL_REVISION,
+  groupFaces,
+  suggestPerson,
+  type FaceGroup,
+  type FaceReference,
+  type FoundFace,
+} from "../face-data";
+
+let engine: Promise<FaceEngine> | null = null;
+function localEngine() {
+  if (!engine)
+    engine = import("../face-engine")
+      .then(({ createFaceEngine }) =>
+        createFaceEngine(
+          async (id) =>
+            new Uint8Array(
+              await invoke<ArrayBuffer>("load_face_model", { id }),
+            ),
+        ),
+      )
+      .catch((error) => {
+        engine = null;
+        throw error;
+      });
+  return engine;
+}
+export default function FacePanel({
+  photos,
+  zipPath,
+  sourceSha256,
+  protectedWorkspace,
+  references,
+  onSave,
+  disabled,
+}: {
+  photos: readonly ArchiveEntry[];
+  zipPath: string | null;
+  sourceSha256?: string;
+  protectedWorkspace: boolean;
+  references: FaceReference[];
+  onSave: (references: FaceReference[]) => Promise<void>;
+  disabled: boolean;
+}) {
+  const [ready, setReady] = useState(false),
+    [consent, setConsent] = useState(false),
+    [busy, setBusy] = useState("");
+  const [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [groups, setGroups] = useState<FaceGroup[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
+  const alive = useRef(true),
+    cancelled = useRef(false),
+    pending = useRef(false);
+  const stopped = () => !alive.current || cancelled.current;
+  useEffect(() => {
+    alive.current = true;
+    void invoke<boolean>("face_models_ready")
+      .then((value) => {
+        if (alive.current) setReady(value);
+      })
+      .catch(() => {});
+    return () => {
+      alive.current = false;
+      cancelled.current = true;
+    };
+  }, []);
+  async function setup() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy("Downloading and verifying public face models…");
+    setError("");
+    try {
+      await invoke("download_face_models");
+      if (alive.current) {
+        setReady(true);
+        setNotice(
+          "Face models are ready. Scans now work without a network connection.",
+        );
+      }
+    } catch (cause) {
+      if (alive.current) setError(String(cause));
+    } finally {
+      pending.current = false;
+      if (alive.current) setBusy("");
+    }
+  }
+  async function scan() {
+    if (
+      pending.current ||
+      !zipPath ||
+      !sourceSha256 ||
+      !protectedWorkspace ||
+      !consent
+    )
+      return;
+    const supported = photos.filter(
+      (photo) =>
+        /\.(jpe?g|png)$/i.test(photo.path) &&
+        Number.isSafeInteger(photo.zipIndex),
+    );
+    if (!supported.length) {
+      setNotice(
+        "This page has no supported JPEG/PNG photos for face analysis.",
+      );
+      return;
+    }
+    pending.current = true;
+    cancelled.current = false;
+    setGroups([]);
+    setNames({});
+    setError("");
+    setNotice("");
+    setBusy("Verifying this workspace's original ZIP…");
+    let token: string | undefined;
+    try {
+      token = await invoke<string>("open_face_source", {
+        path: zipPath,
+        expected: sourceSha256,
+      });
+      if (stopped()) return;
+      setBusy("Loading local face models…");
+      const model = await localEngine();
+      if (stopped()) return;
+      const faces: FoundFace[] = [];
+      let skipped = 0;
+      for (const [index, photo] of supported.entries()) {
+        if (stopped()) break;
+        setBusy(`Checking faces ${index + 1} of ${supported.length}…`);
+        let bytes: Uint8Array | undefined;
+        try {
+          const image = await invoke<{ mime: string; data: string }>(
+            "read_face_photo",
+            { token, member: photo.path, index: photo.zipIndex },
+          );
+          if (stopped()) break;
+          if (!["image/jpeg", "image/png"].includes(image.mime))
+            throw new Error("Unsupported image type");
+          bytes = decodeLocalPhoto(image.data);
+          const hash = Array.from(
+            new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+            (value) => value.toString(16).padStart(2, "0"),
+          ).join("");
+          const detected = await model.analyze(bytes, stopped);
+          if (stopped()) break;
+          faces.push(
+            ...detected.map((face) => ({
+              ...face,
+              photo: photo.path,
+              photoSha256: hash,
+            })),
+          );
+        } catch (cause) {
+          if (stopped()) break;
+          if (
+            /session|closed|verified ZIP|source|checksum|model|dimensions|incompatible/i.test(
+              String(cause),
+            )
+          )
+            throw cause;
+          skipped++;
+        } finally {
+          bytes?.fill(0);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      if (alive.current) {
+        setGroups(groupFaces(faces));
+        setNotice(
+          `${faces.length} faces found on this page. ${skipped} JPEG/PNG photos could not be analyzed; ${photos.length - supported.length} other formats excluded.${cancelled.current ? " Scan stopped." : ""}`,
+        );
+      }
+    } catch (cause) {
+      if (alive.current)
+        setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (token) await invoke("close_face_source", { token }).catch(() => {});
+      pending.current = false;
+      if (alive.current) {
+        setBusy("");
+        if (cancelled.current)
+          setNotice(
+            (current) => current || "Scan stopped. No face results were saved.",
+          );
+      }
+    }
+  }
+  async function remember(group: FaceGroup) {
+    const name = (names[group.id] ?? "").trim();
+    if (!name || !sourceSha256 || pending.current) return;
+    pending.current = true;
+    setBusy("Saving an encrypted face reference…");
+    setError("");
+    try {
+      const face = group.faces[0]!,
+        existing = references.find(
+          (reference) =>
+            reference.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+        );
+      const reference: FaceReference = {
+        id: existing?.id ?? crypto.randomUUID(),
+        name,
+        sourceSha256,
+        photoSha256: face.photoSha256,
+        member: face.photo,
+        box: face.box,
+        embedding: face.embedding,
+        modelRevision: FACE_MODEL_REVISION,
+      };
+      await onSave([
+        ...references.filter((item) => item.id !== reference.id),
+        reference,
+      ]);
+      if (alive.current)
+        setNotice(`Saved ${name}'s reference in this encrypted workspace.`);
+    } catch (cause) {
+      if (alive.current)
+        setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      pending.current = false;
+      if (alive.current) setBusy("");
+    }
+  }
+  async function forget(id: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy("Removing the saved face reference…");
+    setError("");
+    try {
+      await onSave(references.filter((reference) => reference.id !== id));
+      if (alive.current)
+        setNotice("Saved reference removed from this workspace.");
+    } catch (cause) {
+      if (alive.current) setError(String(cause));
+    } finally {
+      pending.current = false;
+      if (alive.current) setBusy("");
+    }
+  }
+  const blocked = disabled || !!busy;
+  return (
+    <details className="soc-face-panel">
+      <summary>
+        <UsersRound size={18} aria-hidden="true" />{" "}
+        <span>People in these photos</span>
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <p>
+        Find similar faces in the photos on this page. Matching can be wrong;
+        you supply the names. Saved name references stay encrypted in this
+        workspace and its preview backups. Other face results disappear when you
+        leave this page, lock, or switch profiles.
+      </p>
+      {!ready && (
+        <button type="button" onClick={setup} disabled={blocked}>
+          Set up local faces · 37 MiB download
+        </button>
+      )}
+      {!protectedWorkspace && (
+        <p>Save an encrypted copy of this workspace before analyzing faces.</p>
+      )}
+      {!sourceSha256 && (
+        <p>
+          Re-import the original ZIP to enable verified face analysis for this
+          older preview.
+        </p>
+      )}
+      {!zipPath && (
+        <p>Connect the original ZIP to analyze the current photo page.</p>
+      )}
+      <label className="soc-face-consent">
+        <input
+          type="checkbox"
+          checked={consent}
+          disabled={blocked}
+          onChange={(event) => setConsent(event.target.checked)}
+        />{" "}
+        Analyze faces locally in this workspace
+      </label>
+      <div className="soc-face-actions">
+        <button
+          type="button"
+          onClick={scan}
+          disabled={
+            blocked ||
+            !ready ||
+            !consent ||
+            !protectedWorkspace ||
+            !sourceSha256 ||
+            !zipPath ||
+            !photos.length
+          }
+        >
+          Find faces on this page
+        </button>
+        {busy &&
+          !busy.startsWith("Saving") &&
+          !busy.startsWith("Removing") &&
+          !busy.startsWith("Downloading") && (
+            <button
+              type="button"
+              onClick={() => {
+                cancelled.current = true;
+                setBusy("Stopping after the current photo…");
+              }}
+            >
+              Stop scan
+            </button>
+          )}
+      </div>
+      {busy && <p role="status">{busy}</p>}
+      {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {references.length > 0 && (
+        <div className="soc-face-saved">
+          <strong>Saved references</strong>
+          <ul>
+            {references.map((reference) => (
+              <li key={reference.id}>
+                <span>{reference.name}</span>
+                <button
+                  type="button"
+                  disabled={blocked}
+                  onClick={() => forget(reference.id)}
+                  aria-label={`Forget ${reference.name}'s saved face reference`}
+                >
+                  Forget
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="soc-face-groups">
+        {groups.map((group) => {
+          const suggestion = suggestPerson(group.faces[0]!, references);
+          return (
+            <section
+              key={group.id}
+              className="soc-face-group"
+              aria-label={`Similar face group ${Number(group.id) + 1}`}
+            >
+              <div className="soc-face-crops">
+                {group.faces.map((face, index) => (
+                  <img
+                    key={index}
+                    src={face.thumbnail}
+                    alt={`Face candidate ${index + 1} in this group`}
+                    width={72}
+                    height={72}
+                  />
+                ))}
+              </div>
+              <p>
+                {group.faces.length} similar face
+                {group.faces.length === 1 ? "" : "s"}
+                {suggestion ? ` · Possible match: ${suggestion.name}` : ""}
+              </p>
+              <label>
+                Name this person
+                <input
+                  maxLength={80}
+                  value={names[group.id] ?? ""}
+                  disabled={blocked}
+                  onChange={(event) =>
+                    setNames((current) => ({
+                      ...current,
+                      [group.id]: event.target.value,
+                    }))
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                disabled={blocked || !(names[group.id] ?? "").trim()}
+                onClick={() => remember(group)}
+              >
+                Remember this person
+              </button>
+              <span className="soc-soft-caption">
+                Saves the first face as a reference. A repeated name replaces
+                its previous reference.
+              </span>
+            </section>
+          );
+        })}
+      </div>
+      <p className="soc-soft-caption">
+        Current-page matching only · JPEG/PNG under 4 MiB and 25 megapixels · up
+        to 20 faces per photo. Full-library face indexing and manual group
+        corrections are still planned.
+      </p>
+    </details>
+  );
+}

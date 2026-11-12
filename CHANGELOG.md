@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.22.2 — Face-runtime notice acceptance patch
+
+- Clear unsaved name drafts on each scan so reordered groups cannot inherit another face's draft name. Validate restored workspace data before rendering it.
+- Update the offline legal-assets test to reflect the newly packaged CPU face runtime and opt-in face model downloads. Keep full license text out of failure diffs.
+- Synchronize package, Cargo, Tauri, UI and workflow labels after the stale assertion failed the local gate.
+
+## v0.22.1 — Face-panel theme correction
+
+- Correct dark-mode summary, consent, label and saved-name contrast found during visual acceptance. Wrap long names within the panel at narrow widths.
+
+## v0.22.0 — Opt-in local face grouping (development)
+
+- Add pinned YuNet/SFace face detection, alignment and 128-dimensional embeddings with a packaged CPU ONNX Runtime. Download and verify public weights only after setup is requested; no private image or query is sent to a remote inference service.
+- Add current-gallery-page grouping, explicit consent, stop controls, user-provided named references and forget. Persist references only in unlocked encrypted workspaces and their preview backups; other detections/crops remain transient.
+- Hash new imports and bind face reads to a SHA-verified, read-locked Windows source session. Reject substituted ZIPs even when directory metadata matches. Preserve legacy previews while requiring re-import before face analysis.
+- Add synthetic privacy/grouping/geometry and native source/model integrity tests. Verify real model inference in Windows WebView2 with a public test image and inspect responsive light/dark controls.
+- Full-library people indexing, manual group correction and accuracy calibration remain pending. See [local face implementation and acceptance](docs/LOCAL_FACES.md).
+
 ## v0.21.1 — Encrypted history storage foundation (development)
 
 - Add independently encrypted history pages with atomic continuation checkpoints, per-page byte/record bounds, stale-writer rejection and cancellation. The importer and browsing views remain capped until the native reader and UI are integrated.
