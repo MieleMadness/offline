@@ -1,5 +1,11 @@
 # Offline — Product Roadmap
 
+## v0.19.0 — Balanced bounded imports
+
+- [x] Alternate posts, messages and account-data text files so ZIP directory order cannot let one category consume the entire budget before the others receive a turn.
+- [x] Preserve the 1,000-file / 48 MiB total text budget, 4 MiB per-file limit, record caps, and full-directory path validation. Cover file/byte exhaustion with fictional JSON and HTML tests.
+- [ ] Follow with incremental full-history imports, category-specific progress and continuation, and explicit multipart ZIP association. Balanced preview sampling is not a complete import.
+
 **Product:** Offline — *Your memories, on your terms.*  
 **Primary platform:** Windows desktop, local-only.  
 **Release discipline:** Follow Open-Photo's existing rule. After a **verified green milestone**, the next feature phase increments the 0.x minor by **+0.1** (0.2.0 → 0.3.0). If a phase's build goes red, fix it with a **+0.0.1 patch** (0.3.0 → 0.3.1), not another minor jump. Keep `package.json`, Cargo, Tauri, workflow labels, docs and release tags in sync. Do not call a partial frontend check a green Windows build.

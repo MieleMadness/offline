@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.19.0 — Balanced bounded archive imports (development)
+
+- Validate the complete ZIP directory, then alternate post, Messenger and account-data files before applying the shared 1,000-file / 48 MiB text budget. A large message section can no longer consume that budget before later post files receive a turn.
+- Preserve ZIP order within each category, HTML/JSON adapters, all size and record limits, and read-only source handling. Imports remain partial previews rather than complete archive indexes.
+- Add fictional regressions for JSON file-budget exhaustion, HTML byte-budget exhaustion, and unsafe paths beyond the file budget. No personal archives or content are included in fixtures.
+- Full-history importing, multipart ZIP merging, and embedded-model acceptance remain future work.
+
 ## v0.18.1 — Photo search cancellation JSX fix (development patch)
 
 - Repair a missing JSX closing brace in the photo comparison stop control caught by the initial v0.18.0 TypeScript CI gate.

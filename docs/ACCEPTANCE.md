@@ -2,6 +2,13 @@
 
 Start with the [reproducible fictional Facebook ZIP generator](SYNTHETIC_FIXTURES.md). Use synthetic archives for development and public CI. Never commit real Facebook exports, photos, private chats, passwords, PINs or .offlinevault backups.
 
+## v0.19.0 — Import budget fairness
+
+- JSON regression: place 1,000 fictional Messenger pages before a post and an account-data file. Both later categories must import while no more than 1,000 files are read.
+- HTML regression: place twelve 4 MiB fictional message pages before a post and an account-data file. Both later categories receive a turn; the shared 48 MiB budget remains enforced.
+- Unsafe paths after exhausted budgets must still reject the entire archive before reading content.
+- Local compatibility checks may use explicitly authorized exports read-only, with aggregate counts only. Never use those exports as committed or CI fixtures. A restored feed does not establish full-history or multipart support.
+
 ## Automated and interactive gates
 
 - [x] v0.8.0 TypeScript, frontend unit tests and production frontend bundle

@@ -8,7 +8,7 @@ mod html;
 use serde::Serialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::File,
     io::{Read, Seek},
     path::Path,
@@ -257,6 +257,43 @@ fn is_message_file(lower: &str) -> bool {
         && basename.ends_with(".json")
 }
 
+fn is_post_file(lower: &str) -> bool {
+    lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update")
+}
+
+/// Validate the entire directory before reading content, then give posts,
+/// messages and account data alternating turns under the shared safety limits.
+/// Store indices only; preserve directory order within each category.
+fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<usize>, String> {
+    let mut groups: [VecDeque<usize>; 3] = Default::default();
+    for index in 0..archive.len() {
+        let file = archive.by_index(index)
+            .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
+        if file.is_dir() { continue; }
+        let path = file.name().replace('\\', "/");
+        if !safe_name(&path) || file.enclosed_name().is_none() {
+            return Err("Unsafe path found in archive. No content was imported.".into());
+        }
+        let lower = path.to_ascii_lowercase();
+        if !(lower.ends_with(".json") || lower.ends_with(".html") || lower.ends_with(".htm")) {
+            continue;
+        }
+        let basename = lower.rsplit('/').next().unwrap_or("");
+        let group = if is_message_file(&lower)
+            || (!lower.ends_with(".json") && lower.contains("messages/") && basename.starts_with("message")) {
+            1
+        } else if is_post_file(&lower) { 0 } else { 2 };
+        groups[group].push_back(index);
+    }
+    let mut order = Vec::with_capacity(groups.iter().map(VecDeque::len).sum());
+    while groups.iter().any(|group| !group.is_empty()) {
+        for group in &mut groups {
+            if let Some(index) = group.pop_front() { order.push(index); }
+        }
+    }
+    Ok(order)
+}
+
 fn ingest_messages(
     value: &Value,
     path: &str,
@@ -423,7 +460,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
     let mut message_total = 0_usize;
     let mut record_total = 0_usize;
 
-    for i in 0..archive.len() {
+    for i in balanced_text_order(&mut archive)? {
         let mut file = archive.by_index(i)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
         if file.is_dir() { continue; }
@@ -482,7 +519,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         json_files_read += 1;
         if is_message_file(&lower) {
             ingest_messages(&value, &path, &mut conversations, &mut message_total);
-        } else if lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update") {
+        } else if is_post_file(&lower) {
             ingest_posts(&value, &path, &mut posts);
         } else {
             collect_data(&value, &path, &mut categories, &mut record_total);
@@ -514,7 +551,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         warnings.push(format!("Showing at most {MAX_DATA_RECORDS} data records."));
     }
     if files_skipped > 0 {
-        warnings.push(format!("{files_skipped} HTML/JSON files were skipped because they were unsupported, invalid, or exceeded import safety limits."));
+        warnings.push(format!("{files_skipped} HTML/JSON files were skipped because they were unsupported, invalid, or exceeded import safety limits. Posts, messages and account data take alternating turns within the shared 1,000-file / 48 MiB text budget; this is a partial preview."));
     }
     let format_hint = match (json_files_read > 0, html_files_read > 0) {
         (true, true) => "Mixed JSON and HTML",
@@ -555,6 +592,54 @@ mod tests {
             panic!("Required fictional acceptance fixture {} could not open: {err}", path.display())
         });
         Some(ZipArchive::new(file).expect("synthetic test ZIP should be valid"))
+    }
+
+    #[test]
+    fn json_message_file_budget_does_not_starve_later_posts_or_account_data() {
+        let mut files: Vec<(String, String)> = (0..MAX_TEXT_FILES).map(|i| (
+            format!("messages/inbox/fictional/message_{i}.json"),
+            r#"{"messages":[{"sender_name":"Fictional","content":"Hello"}]}"#.into(),
+        )).collect();
+        files.push(("posts/your_posts_1.json".into(),
+            r#"{"posts_v2":[{"data":[{"post":"Fictional picnic"}]}]}"#.into()));
+        files.push(("personal_information/profile.json".into(),
+            r#"[{"title":"Fictional account"}]"#.into()));
+        let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+        let result = scan(fixture(&refs)).unwrap();
+        assert_eq!(result.posts.len(), 1);
+        assert_eq!(result.posts[0].text, "Fictional picnic");
+        assert!(!result.data_categories.is_empty());
+        assert_eq!(result.conversations[0].messages.len(), MAX_TEXT_FILES - 2);
+        assert_eq!(result.files_read, MAX_TEXT_FILES);
+        assert_eq!(result.files_skipped, 2);
+    }
+
+    #[test]
+    fn html_message_byte_budget_does_not_starve_later_posts_or_account_data() {
+        let mut body = "<html></html>".to_owned();
+        body.push_str(&" ".repeat(MAX_TEXT_FILE_BYTES as usize - body.len()));
+        let mut files: Vec<(String, String)> = (0..12).map(|i| (
+            format!("messages/inbox/fictional/message_{i}.html"), body.clone(),
+        )).collect();
+        files.push(("posts/your_posts_1.html".into(),
+            r#"<div class="_a6-g"><div class="_a6-p">Fictional picnic</div></div>"#.into()));
+        files.push(("personal_information/profile.html".into(),
+            "<html><p>Fictional account</p></html>".into()));
+        let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+        let result = scan(fixture(&refs)).unwrap();
+        assert_eq!(result.posts.len(), 1);
+        // Eleven 4 MiB message pages plus the two small other categories.
+        assert_eq!(result.files_read, 13);
+        assert_eq!(result.files_skipped, 1);
+    }
+
+    #[test]
+    fn balancing_still_rejects_unsafe_paths_beyond_the_text_file_budget() {
+        let mut files: Vec<(String, String)> = (0..MAX_TEXT_FILES).map(|i|
+            (format!("posts/part_{i}.json"), "[]".into())).collect();
+        files.push(("../outside.txt".into(), "not imported".into()));
+        let refs: Vec<_> = files.iter().map(|(name, body)| (name.as_str(), body.as_str())).collect();
+        assert!(scan(fixture(&refs)).unwrap_err().contains("Unsafe path"));
     }
 
     #[test]
