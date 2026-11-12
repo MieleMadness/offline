@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased development tooling
+
+- Raise the declared Rust minimum to 1.92 in preparation for the shared native photo-AI runtime, document local requirements and record compiler/Cargo versions in Windows CI. The v0.26.0 app version and current AI backend remain unchanged; this does not activate or migrate AI models/indexes.
+
 ## v0.26.0 — Rename a saved person
 
 - Follow-up regression: verify a valid near-limit reference list rejects a rename that exceeds the aggregate 2 MiB budget, preserving the original list. TypeScript and 104 frontend tests pass; runtime/version unchanged.

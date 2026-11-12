@@ -46,6 +46,10 @@ jobs:
         with:
           node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
+      - name: Record Rust toolchain (minimum 1.92)
+        run: |
+          rustc --version --verbose
+          cargo --version
       - name: Install frontend packages
         run: npm install --no-audit --no-fund
       - name: Generate fictional ZIPs for native importer acceptance

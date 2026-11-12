@@ -125,7 +125,7 @@ Individual archives remain read-only. Offline never requests Facebook credential
 
 ## Local development on Windows
 
-Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites.
+Prerequisites: Node.js 22+, Rust 1.92+ (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites. Use a stable Rust toolchain meeting that minimum; see [toolchain requirements and verification](docs/RUST_TOOLCHAIN.md).
 
 ```powershell
 git clone https://github.com/MieleMadness/offline.git
