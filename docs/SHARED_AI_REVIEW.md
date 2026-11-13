@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## v0.28.0 — Asset-verifier adoption
+
+Verified locally on November 13, 2026: 8 shared-library tests, 53 Offline native tests (2 optional Ollama tests ignored), 110 frontend tests, TypeScript/production bundling and the normal Windows release build pass. Generated-fixture environment overrides were not activated; live model inference, native interactive setup, exact Rust 1.92 and Open Photo interoperability were not retested. Only synthetic cache/model bytes were used; no private archives, model downloads, GitHub push or remote workflow was involved.
+
+Offline's face-model readiness and binary-loading paths now call the shared `verify_asset` implementation with existing pinned YuNet/SFace digests and byte sizes. Loading verifies the in-memory bytes that are returned through IPC, without reopening the path after verification. Existing regular-file/symlink/size checks remain. Unsupported pinned sizes reject before allocation; ZIP authentication and encrypted family data are unchanged. The streaming downloader retains its existing digest checks, and the renderer still independently verifies received model bytes. No new model, network service, storage migration or inference backend is enabled.
+
+Native synthetic coverage checks readiness and loading against valid bytes, same-size corruption, oversized and truncated files. This work does not by itself establish Open Photo adoption, actual shared ONNX inference, recognition accuracy or interactive native acceptance. Open Photo is unchanged.
+
 Shared-library follow-up: model-aware cosine similarity is implemented and passes six standalone Rust tests, including extreme numeric scales and incompatible-space rejection. Neither app calls this scoring API yet; adopting it requires verified model/tokenizer/preprocessing identities. No model inference, app release build or remote CI was run for this unused API addition. The shipped v0.27.0 executable remains unchanged.
 
 ## v0.27.0 — First Offline adapter adoption

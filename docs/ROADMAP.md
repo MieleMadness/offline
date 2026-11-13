@@ -1,5 +1,10 @@
 # Offline — Product Roadmap
 
+## v0.28.0 — Shared face-asset verification
+
+- [x] Adopt the shared pinned-size/SHA verifier for readiness and exact face-model bytes sent to inference; preserve source/input/privacy boundaries and strengthen corrupt-cache regressions.
+- [ ] Adopt shared model identity/loading in Open Photo and complete common public-fixture inference/CPU fallback acceptance. Shared scoring and full-library encrypted indexing remain unfinished.
+
 ## v0.27.0 — Shared AI validation adoption
 
 - [x] Consume portable Rust vector validation in native text/image embedding handling, retaining model identities and encrypted storage boundaries.

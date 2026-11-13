@@ -184,10 +184,12 @@ fn verified(path: &Path, model: &Model) -> bool {
     }
     File::open(path)
         .ok()
-        .and_then(|mut f| hash(&mut f).ok())
-        .is_some_and(|digest| digest == model.sha256)
+        .is_some_and(|file| local_ai_contract::verify_asset(file, &model.sha256, model.bytes).is_ok())
 }
 fn checked_model_bytes(path: &Path, model: &Model) -> Result<Vec<u8>, String> {
+    if model.bytes == 0 || model.bytes > 1024 * 1024 * 1024 {
+        return Err("The face model has unsupported pinned size metadata.".into());
+    }
     let meta = fs::symlink_metadata(path).map_err(|_| "Set up the local face models first.")?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() != model.bytes {
         return Err("The cached face model has an invalid size or path.".into());
@@ -198,8 +200,7 @@ fn checked_model_bytes(path: &Path, model: &Model) -> Result<Vec<u8>, String> {
         .take(model.bytes + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Could not read the cached model.")?;
-    if bytes.len() as u64 != model.bytes || format!("{:x}", Sha256::digest(&bytes)) != model.sha256
-    {
+    if local_ai_contract::verify_asset(bytes.as_slice(), &model.sha256, model.bytes).is_err() {
         return Err("The local face model failed checksum verification. Set it up again.".into());
     }
     Ok(bytes)
@@ -353,10 +354,16 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(b"abc")),
         };
         assert_eq!(checked_model_bytes(&path, &model).unwrap(), b"abc");
+        assert!(verified(&path, &model));
         fs::write(&path, b"xyz").unwrap();
         assert!(checked_model_bytes(&path, &model).is_err());
+        assert!(!verified(&path, &model));
         fs::write(&path, b"abcd").unwrap();
         assert!(checked_model_bytes(&path, &model).is_err());
+        assert!(!verified(&path, &model));
+        fs::write(&path, b"ab").unwrap();
+        assert!(checked_model_bytes(&path, &model).is_err());
+        assert!(!verified(&path, &model));
         assert!(super::model("../outside").is_err());
         fs::remove_file(path).unwrap();
     }

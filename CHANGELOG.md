@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.28.0 — Shared asset checks in face-model loading
+
+- Use the shared Rust asset verifier for face-model readiness and the exact bytes transferred to the inference runtime. Preserve pinned hashes/sizes, regular-file checks and bounded reads.
+- Reject unsupported size metadata before allocation. Strengthen native regressions for valid, corrupted, oversized and truncated cached models in both readiness and loading.
+- Keep current face models, CPU runtime, encryption and archive-source checks unchanged. This does not activate Open Photo's ONNX/OpenCLIP backend.
+
 ## v0.27.0 — Adopt shared native vector validation
 
 - Add the local shared Rust contract as an Offline dependency and use it to validate native text/image embedding outputs before ranking. Reject zero, nonfinite and incompatible-length vectors.
