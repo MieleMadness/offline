@@ -44,6 +44,7 @@ Only bounded JPEG/PNG bytes reach the model: 4 MiB per image, at most 25 million
 
 ## Verified locally
 
+- November 13 v0.28.0 follow-up: rebuild the current code as an isolated hidden debug app and run actual Windows WebView2 inference through the newly shared model loader. The existing public NASA test photo produces one face and a 128-dimensional vector; repeated similarity is approximately 1. Wrong-source rejection, binary model IPC, cancellation, source-lock release and zero remote browser requests pass. No model downloads or private data access occurred. This is inference smoke acceptance, not accuracy calibration, ordinary file-picker acceptance or Open Photo backend interoperability. The normal unsigned release executable is unchanged by this test-only follow-up.
 - A test-only v0.26.0 follow-up verifies aggregate-budget enforcement during renaming: a valid reference list near 2 MiB rejects an oversized rename and remains byte-for-byte unchanged. TypeScript and all 104 frontend tests pass. The executable is unchanged; native tests/build were not repeated for this test-only addition.
 - v0.26.0 passes TypeScript, 103 frontend tests, 53 Windows Rust tests (2 optional Ollama tests ignored), production bundling and the normal Windows release build. Unit coverage includes all-example rename with evidence/other-person preservation, older models, case-only changes, normalized-name collision rejection, invalid/stale/source rejection and encrypted backup recovery. Real-model browser acceptance checks all-example and case-only rename, retained drafts/references on failed writes, cancellation/focus, collision rejection with two separate people, renamed labels in encrypted backups with unchanged evidence, and the preceding correction/removal/reopen/cleanup flows. Light/dark rename-editor layouts at 1320/900 pixels were inspected. These checks use public imagery for control-flow/privacy verification, not identification accuracy or native interactive acceptance.
 - v0.25.0 passes TypeScript, 99 frontend tests, 53 Windows Rust tests (2 optional Ollama tests ignored), production bundling and the normal Windows release build. New unit cases cover single-example correction, preserving evidence/other references, moves into an existing name with canonical spelling, scoped/stale/invalid/source rejection, conflicting legacy duplicates and encrypted backup of a corrected name. Real-model browser component acceptance additionally checks input focus, cancellation, rejected-write draft/reference preservation, encrypted label correction with an unchanged digest of all evidence fields, moving the last example to an existing name and the previous removal/reopen/cleanup flows. Light/dark name-editor layouts at 1320/900 pixels were inspected. These are control-flow/privacy checks using public imagery; native interactive acceptance and recognition accuracy remain separate gates.
@@ -59,6 +60,14 @@ Only bounded JPEG/PNG bytes reach the model: 4 MiB per image, at most 25 million
 Broad distribution still needs native interactive acceptance, robustness/performance testing and independent security review. The Windows executable is an unsigned development build.
 
 ## Repeat native model-setup acceptance
+
+For inference acceptance with models already cached, first build the same hidden debug app, then run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-native-face-inference.ps1 -Executable src-tauri/target/debug/offline.exe -ModelCache <isolated-public-model-cache> -PublicFixture <fictional-public-NASA-photo.zip>
+```
+
+The ZIP must be a generated fictional archive whose first photo is the public-domain NASA/skimage astronaut image. Do not supply a real export or family photo. Supply the cache containing the exact pinned YuNet/SFace files. `-Assets` can select the matching compiled `dist/assets` directory and `-NodeExe` the Node 22 executable. The checker loads the actual compiled engine in the packaged native origin and asserts real binary IPC, detection, repeat consistency, cancellation and source-lock release. No models are downloaded. The launcher uses a fresh WebView2 directory, restores environment variables and kills only its owned debug app. Temporary WebView data is retained for inspection. The API test does not exercise the ordinary file picker or setup button.
 
 On Windows with Node 22, the frontend dependencies and Rust/Tauri prerequisites installed, run from the repository root:
 

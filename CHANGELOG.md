@@ -2,6 +2,7 @@
 
 ## v0.28.0 — Shared asset checks in face-model loading
 
+- Follow-up acceptance: verify actual WebView2 inference through the shared loader using cached pinned models and a public NASA fixture. Check in a reusable opt-in harness for binary IPC, wrong-source rejection, repeat consistency, cancellation and source-lock release. No release executable/version change.
 - Use the shared Rust asset verifier for face-model readiness and the exact bytes transferred to the inference runtime. Preserve pinned hashes/sizes, regular-file checks and bounded reads.
 - Reject unsupported size metadata before allocation. Strengthen native regressions for valid, corrupted, oversized and truncated cached models in both readiness and loading.
 - Keep current face models, CPU runtime, encryption and archive-source checks unchanged. This does not activate Open Photo's ONNX/OpenCLIP backend.
