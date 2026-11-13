@@ -1,6 +1,49 @@
 //! Portable inference boundary. No paths, network, model loading or persistence.
 //! Offline consumes vector validation; model-space adapter adoption is pending.
 
+use sha2::{Digest, Sha256};
+use std::io::Read;
+
+/// Verify a bounded asset stream without choosing paths or performing network I/O.
+/// The expected digest must come from independently reviewed, pinned metadata.
+/// Adapters must load these same verified bytes/held file, not reopen a mutable path.
+pub fn verify_asset(
+    mut reader: impl Read,
+    expected_sha256: &str,
+    expected_bytes: u64,
+) -> Result<(), &'static str> {
+    if !hash(expected_sha256) || expected_bytes == 0 || expected_bytes > 1024 * 1024 * 1024 {
+        return Err("Invalid pinned AI asset metadata");
+    }
+    let mut limited = (&mut reader).take(expected_bytes + 1);
+    let mut buffer = [0_u8; 32 * 1024];
+    let mut digest = Sha256::new();
+    let mut total = 0_u64;
+    loop {
+        let count = match limited.read(&mut buffer) {
+            Ok(count) => count,
+            Err(_) => {
+                buffer.fill(0);
+                return Err("AI asset read failed");
+            }
+        };
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > expected_bytes {
+            buffer.fill(0);
+            return Err("AI asset exceeds pinned size");
+        }
+        digest.update(&buffer[..count]);
+    }
+    buffer.fill(0);
+    if total != expected_bytes || format!("{:x}", digest.finalize()) != expected_sha256 {
+        return Err("AI asset integrity verification failed");
+    }
+    Ok(())
+}
+
 /// Validate a runtime's f64 output before ranking or persisting it.
 pub fn validate_vector(vector: &[f64], dimensions: usize) -> Result<(), &'static str> {
     if !(1..=4096).contains(&dimensions)
@@ -112,6 +155,33 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assets_require_exact_pinned_bytes_and_digest() {
+        let digest = format!("{:x}", Sha256::digest(b"synthetic-model"));
+        assert!(verify_asset(&b"synthetic-model"[..], &digest, 15).is_ok());
+        for bytes in [
+            &b"synthetic-mode"[..],
+            &b"synthetic-model-extra"[..],
+            &b"different-model"[..],
+        ] {
+            assert!(verify_asset(bytes, &digest, 15).is_err());
+        }
+        assert!(verify_asset(&b"synthetic-model"[..], &"a".repeat(64), 15).is_err());
+        for count in [0, 1024 * 1024 * 1024 + 1] {
+            assert!(verify_asset(&b""[..], &digest, count).is_err());
+        }
+        assert!(verify_asset(&b""[..], "main", 15).is_err());
+    }
+    #[test]
+    fn asset_read_errors_fail_closed() {
+        struct Broken;
+        impl Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("synthetic failure"))
+            }
+        }
+        assert!(verify_asset(Broken, &"a".repeat(64), 1).is_err());
+    }
     #[test]
     fn similarity_requires_matching_identity_even_with_equal_dimensions() {
         let model = space('a', 'b', "fixture-v1", 2);

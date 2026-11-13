@@ -1,8 +1,12 @@
 # Shared local-AI contract — integration foundation
 
+`verify_asset` validates a supplied model/tokenizer stream against an exact byte count and lowercase SHA-256 pin before adapter loading. It reads in 32 KiB chunks, stops after the pinned size plus one byte, rejects read errors/truncation/extra bytes/hash mismatches, and caps supported assets at 1 GiB. It does not select paths, download models or establish provenance: pins must come from reviewed metadata. Adapters must load the same verified bytes or protected held file, not reopen a mutable path. Eight standalone Windows Rust tests pass offline using synthetic streams; no model download occurred. This verifier is not called by either app yet, and the v0.27.0 executable is unchanged. Full app/native/frontend suites were not repeated for this unused API addition.
+
+The crate now uses `sha2` 0.10 for asset digests, matching Offline's existing hashing dependency; it is no longer dependency-free. No inference runtime is added.
+
 `EmbeddingSpace::similarity` now requires exact model/tokenizer/preprocessing/dimension identity before comparing vectors. It scales each vector before computing cosine similarity to avoid overflow and underflow at extreme finite magnitudes. Six standalone Windows Rust tests pass offline, including equal-dimension/different-model rejection, zero/wrong-length rejection, maximum and subnormal values, orthogonal and opposite directions. This new scoring method is not yet called by either application; Offline still consumes vector validation only. The v0.27.0 executable is unchanged, and app/frontend/native release suites were not repeated for this unused API addition.
 
-Dependency-free Rust library intended for the inference boundary between Open Photo and Offline. Offline v0.27.0 consumes its f64 vector validator in native text/image output handling. Open Photo has not adopted this crate yet. No runtime, model loading, filesystem, network or persistence is included. Embedding-space identity and native inference adapters remain future integration work.
+Small Rust library intended for the inference boundary between Open Photo and Offline. Offline v0.27.0 consumes its f64 vector validator in native text/image output handling. Open Photo has not adopted this crate yet. No runtime, model loading, filesystem, network or persistence is included. Embedding-space identity and native inference adapters remain future integration work.
 
 `validate_vector` checks exact dimensions within 1–4096, finite values and nonzero content without mutating or normalizing outputs. Offline retains its existing model-revision logic; it does not fabricate tokenizer/model digests to populate the new identity contract.
 
