@@ -1,5 +1,11 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Real CPU acceptance after adoption
+
+Open Photo commit `2e0e9be` strengthens and passes its explicit bundled-model CPU acceptance using all seven cached public assets and generated images. Semantic text/image, face detector/embedder, OCR and source-preservation checks pass. Real text/image outputs pass shared model-pair identity/scoring and unit-norm checks; repeat text similarity is 1.0. The JSON report records all three semantic asset pins and the preprocessing test tag. Clippy with warnings denied and vendored fingerprint verification pass. Neither app's executable/version changed for this test-only follow-up, and no download, private fixture, push or remote workflow was involved.
+
+This supersedes the initial adoption checkpoint's lack of live CPU-model acceptance. The identity/scoring calls are in the acceptance test, not production cache wiring. GPU/CPU-fallback behavior, recognition/retrieval accuracy, native UI flows and matched-fixture cross-app output/index equivalence remain unverified. In particular, the synthetic cross-modal similarity is a finite-score smoke check, not evidence of search quality.
+
 ## November 13 — Open Photo adoption completed for validation
 
 Open Photo local commit `522ab03` (development version 0.56.4) adopts a versioned vendored snapshot of this crate from `42a9e94`, with per-file SHA-256 provenance and a drift-check script. Each repository builds independently; no checkout-specific dependency path or remote fetch is required. Both Open Photo semantic output paths call a common adapter using the shared validator. Float64 norm accumulation also fixes the previous unchecked NaN/infinity and float32-overflow behavior without changing model pins, image transforms, prompts, device policy or private storage.
