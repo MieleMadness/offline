@@ -1,5 +1,11 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Open Photo adoption completed for validation
+
+Open Photo local commit `522ab03` (development version 0.56.4) adopts a versioned vendored snapshot of this crate from `42a9e94`, with per-file SHA-256 provenance and a drift-check script. Each repository builds independently; no checkout-specific dependency path or remote fetch is required. Both Open Photo semantic output paths call a common adapter using the shared validator. Float64 norm accumulation also fixes the previous unchecked NaN/infinity and float32-overflow behavior without changing model pins, image transforms, prompts, device policy or private storage.
+
+Open Photo verification passed: nine vendored tests, 115 native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, Clippy with warnings denied, fingerprint verification and a native Windows debug app build. No installer/release build, live bundled-model acceptance, cross-app output equivalence, private-photo fixture or remote workflow was performed. Its shared asset verifier, model-aware scoring and identity API remain unconnected; existing 2 GiB model-loading policy is preserved. Offline's v0.28.0 executable is unchanged by this documentation update.
+
 November 13 follow-up: reviewed clean Open Photo checkout `f4fc04e` read-only. Its YuNet pin differs from Offline's, while SFace pins match; matching one weight file does not establish pipeline/index compatibility. Open Photo permits assets up to 2 GiB; the shared verifier currently supports at most 1 GiB. Do not replace those loading policies blindly or introduce checkout-relative cross-repository dependencies. A deterministic ordered model-pair identity constructor and golden digest test are now available in the shared crate; nine standalone Rust tests pass. Neither app has adopted the constructor, Open Photo is unchanged, and the v0.28.0 executable remains unchanged. Actual shared model loading, distribution strategy and cross-app inference acceptance remain pending.
 
 ## v0.28.0 — Asset-verifier adoption
