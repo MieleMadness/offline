@@ -1,6 +1,6 @@
 [package]
 name = "offline"
-version = "0.26.1"
+version = "0.27.0"
 description = "Private desktop explorer for personal data exports"
 authors = ["Offline contributors"]
 edition = "2021"
@@ -14,6 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+local-ai-contract = { path = "../crates/local-ai-contract" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

@@ -1,8 +1,14 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## v0.27.0 — First Offline adapter adoption
+
+Local verification: 4 shared-crate tests, 53 Offline native tests (2 optional Ollama tests ignored), 110 frontend tests, TypeScript/production bundling and the normal Windows release build pass. Generated-fixture environment overrides were not activated; exact Rust 1.92, live Ollama inference, native interactive acceptance and actual shared ONNX inference were not tested. Public/private model assets were not downloaded or analyzed. No GitHub build was triggered. The on-demand Windows job now explicitly tests the shared crate because path-dependency tests are not run by the app's Cargo test command.
+
+Offline now depends on the portable crate and uses `validate_vector` for native Ollama text/image outputs. Zero, nonfinite and incompatible-length vectors reject before ranking. Existing model revisions, prompts, runtime choice, ZIP checks and encrypted workspace storage remain intact. The crate's `EmbeddingSpace` identity is not yet wired into model discovery, and Open Photo is unchanged. This is shared validation adoption, not shared ONNX inference, cache interoperability or an accuracy claim. The next adapter step needs approved model/tokenizer/preprocessing identities and actual public-fixture text/image inference in both apps.
+
 ## Shared contract foundation
 
-`crates/local-ai-contract` now contains a dependency-free portable Rust contract for model-bundle/tokenizer/preprocessing/dimension identity and finite vector validation/normalization. Three standalone Windows Rust tests pass offline. This crate is not yet imported by either app and does not activate shared inference or alter the v0.26.1 executable. See its README for adoption, provenance and verification limits. Open Photo remains unchanged. Next comes adapter adoption and a common public-fixture inference test; no actual cross-app model output equivalence is claimed.
+`crates/local-ai-contract` now contains a dependency-free portable Rust contract for model-bundle/tokenizer/preprocessing/dimension identity and finite vector validation/normalization. Three standalone Windows Rust tests pass offline. The initial foundation did not activate inference or alter v0.26.1; current Offline validator adoption is described above. See its README for adoption, provenance and verification limits. Open Photo remains unchanged. Next comes adapter adoption and a common public-fixture inference test; no actual cross-app model output equivalence is claimed.
 
 Scope: Offline `8ce4ca6` and the local Open Photo repository at `f4fc04e`. Neither repository had uncommitted changes at the start. No private archives/photos or user application databases were opened. Open Photo was inspected read-only; no remote GitHub heads were fetched.
 

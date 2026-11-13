@@ -1,6 +1,8 @@
 # Shared local-AI contract — integration foundation
 
-Dependency-free Rust library intended for the inference boundary between Open Photo and Offline. It is not yet a dependency of either application. No runtime, model loading, filesystem, network or persistence is included, and no app/runtime version is changed by this addition.
+Dependency-free Rust library intended for the inference boundary between Open Photo and Offline. Offline v0.27.0 consumes its f64 vector validator in native text/image output handling. Open Photo has not adopted this crate yet. No runtime, model loading, filesystem, network or persistence is included. Embedding-space identity and native inference adapters remain future integration work.
+
+`validate_vector` checks exact dimensions within 1–4096, finite values and nonzero content without mutating or normalizing outputs. Offline retains its existing model-revision logic; it does not fabricate tokenizer/model digests to populate the new identity contract.
 
 `EmbeddingSpace` requires lowercase SHA-256 identities for a reviewed model bundle and tokenizer, a bounded preprocessing revision, and dimensions. The bundle digest must cover the text/vision model pair together; preprocessing identity covers prompts, tokenization, image transforms and output conventions. The adopting adapter must calculate and verify those identities from reviewed assets. This library validates their format, not their provenance or the correctness of inference.
 

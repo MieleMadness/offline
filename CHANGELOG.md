@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.27.0 — Adopt shared native vector validation
+
+- Add the local shared Rust contract as an Offline dependency and use it to validate native text/image embedding outputs before ranking. Reject zero, nonfinite and incompatible-length vectors.
+- Preserve existing Ollama/MediaPipe models, prompts, model revisions, encrypted storage and ZIP input gates. This adopts shared validation, not the Open Photo ONNX backend or its indexes.
+
 ## v0.26.1 — AI runtime manifest validation
 
 - Reject null/non-object runtime-file entries without throwing, and reject duplicate runtime filenames case-insensitively. Preserve the separate model identity boundary when preparing Open Photo integration.

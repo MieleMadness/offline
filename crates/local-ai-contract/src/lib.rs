@@ -1,5 +1,17 @@
 //! Portable inference boundary. No paths, network, model loading or persistence.
-//! Not yet wired into either application's runtime.
+//! Offline consumes vector validation; model-space adapter adoption is pending.
+
+/// Validate a runtime's f64 output before ranking or persisting it.
+pub fn validate_vector(vector: &[f64], dimensions: usize) -> Result<(), &'static str> {
+    if !(1..=4096).contains(&dimensions)
+        || vector.len() != dimensions
+        || vector.iter().any(|value| !value.is_finite())
+        || !vector.iter().any(|value| *value != 0.0)
+    {
+        return Err("Invalid or incompatible embedding vector");
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmbeddingSpace {
@@ -71,6 +83,20 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_vectors_require_exact_finite_nonzero_dimensions() {
+        assert!(validate_vector(&[1.0, -2.0], 2).is_ok());
+        for vector in [
+            vec![0.0, 0.0],
+            vec![f64::NAN, 1.0],
+            vec![f64::INFINITY, 1.0],
+            vec![1.0],
+        ] {
+            assert!(validate_vector(&vector, 2).is_err());
+        }
+        assert!(validate_vector(&[], 0).is_err());
+        assert!(validate_vector(&vec![1.0; 4097], 4097).is_err());
+    }
     fn space(
         bundle: char,
         tokenizer: char,

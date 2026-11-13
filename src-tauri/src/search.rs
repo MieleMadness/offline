@@ -121,7 +121,7 @@ async fn embeddings(
         || dimensions > 4096
         || vectors
             .iter()
-            .any(|v| v.len() != dimensions || v.iter().any(|x| !x.is_finite()))
+            .any(|v| local_ai_contract::validate_vector(v, dimensions).is_err())
     {
         return Err("The text model returned incompatible embeddings.".into());
     }
@@ -270,8 +270,7 @@ pub async fn ai_image_search(query: String, path: String) -> Result<Vec<Match>, 
         let value = read_response(response).await?;
         let mut vectors: Vec<Vec<f64>> = serde_json::from_value(value["embeddings"].clone())
             .map_err(|_| "The local image model returned invalid embeddings.")?;
-        if vectors.len() != 1 || vectors[0].len() != query_vector.len()
-            || vectors[0].iter().any(|x| !x.is_finite()) {
+        if vectors.len() != 1 || local_ai_contract::validate_vector(&vectors[0], query_vector.len()).is_err() {
             return Err("The image model returned incompatible embedding dimensions.".into());
         }
         scored.push((cosine(&query_vector, &vectors.remove(0)), name));

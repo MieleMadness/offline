@@ -1,5 +1,10 @@
 # Offline — Product Roadmap
 
+## v0.27.0 — Shared AI validation adoption
+
+- [x] Consume portable Rust vector validation in native text/image embedding handling, retaining model identities and encrypted storage boundaries.
+- [ ] Adopt the contract in Open Photo, connect reviewed model/tokenizer/preprocessing identities, and verify actual shared text/image inference and CPU fallback with public fixtures.
+
 ## Full-library face index — unintegrated foundation
 
 - [x] Separate bounded AES-GCM page codec with owner/generation/source/model/page authentication and fictional integrity/input tests.
