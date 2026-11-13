@@ -29,6 +29,35 @@ fn hash(value: &str) -> bool {
 }
 
 impl EmbeddingSpace {
+    /// Compare only vectors from the exact same reviewed embedding space.
+    /// Scaling each side first avoids overflow/underflow in dot products.
+    pub fn similarity(
+        &self,
+        left: &[f64],
+        other: &Self,
+        right: &[f64],
+    ) -> Result<f64, &'static str> {
+        if !self.compatible_with(other) {
+            return Err("Embedding spaces are incompatible");
+        }
+        validate_vector(left, self.dimensions)?;
+        validate_vector(right, other.dimensions)?;
+        let left_scale = left
+            .iter()
+            .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+        let right_scale = right
+            .iter()
+            .fold(0.0_f64, |scale, value| scale.max(value.abs()));
+        let (mut dot, mut left_norm, mut right_norm) = (0.0, 0.0, 0.0);
+        for (a, b) in left.iter().zip(right) {
+            let a = a / left_scale;
+            let b = b / right_scale;
+            dot += a * b;
+            left_norm += a * a;
+            right_norm += b * b;
+        }
+        Ok((dot / (left_norm.sqrt() * right_norm.sqrt())).clamp(-1.0, 1.0))
+    }
     /// Bundle digest must identify the reviewed text/vision model pair together.
     /// Preprocessing revision covers prompts, tokenization and image transforms.
     pub fn new(
@@ -83,6 +112,34 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn similarity_requires_matching_identity_even_with_equal_dimensions() {
+        let model = space('a', 'b', "fixture-v1", 2);
+        assert!(model
+            .similarity(&[1.0, 0.0], &space('c', 'b', "fixture-v1", 2), &[1.0, 0.0])
+            .is_err());
+        assert!(model.similarity(&[0.0, 0.0], &model, &[1.0, 0.0]).is_err());
+        assert!(model.similarity(&[1.0], &model, &[1.0, 0.0]).is_err());
+    }
+    #[test]
+    fn similarity_is_stable_at_extreme_finite_scales_and_known_directions() {
+        let model = space('a', 'b', "fixture-v1", 2);
+        for vector in [
+            [f64::MAX, f64::MAX],
+            [f64::MIN_POSITIVE, f64::MIN_POSITIVE],
+            [f64::from_bits(1), f64::from_bits(1)],
+        ] {
+            assert!((model.similarity(&vector, &model, &vector).unwrap() - 1.0).abs() < 1e-12);
+        }
+        assert_eq!(
+            model.similarity(&[1.0, 0.0], &model, &[0.0, 1.0]).unwrap(),
+            0.0
+        );
+        assert_eq!(
+            model.similarity(&[1.0, 0.0], &model, &[-1.0, 0.0]).unwrap(),
+            -1.0
+        );
+    }
     #[test]
     fn runtime_vectors_require_exact_finite_nonzero_dimensions() {
         assert!(validate_vector(&[1.0, -2.0], 2).is_ok());

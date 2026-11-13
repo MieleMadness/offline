@@ -1,5 +1,7 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+Shared-library follow-up: model-aware cosine similarity is implemented and passes six standalone Rust tests, including extreme numeric scales and incompatible-space rejection. Neither app calls this scoring API yet; adopting it requires verified model/tokenizer/preprocessing identities. No model inference, app release build or remote CI was run for this unused API addition. The shipped v0.27.0 executable remains unchanged.
+
 ## v0.27.0 — First Offline adapter adoption
 
 Local verification: 4 shared-crate tests, 53 Offline native tests (2 optional Ollama tests ignored), 110 frontend tests, TypeScript/production bundling and the normal Windows release build pass. Generated-fixture environment overrides were not activated; exact Rust 1.92, live Ollama inference, native interactive acceptance and actual shared ONNX inference were not tested. Public/private model assets were not downloaded or analyzed. No GitHub build was triggered. The on-demand Windows job now explicitly tests the shared crate because path-dependency tests are not run by the app's Cargo test command.
