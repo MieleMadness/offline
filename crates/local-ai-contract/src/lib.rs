@@ -72,6 +72,30 @@ fn hash(value: &str) -> bool {
 }
 
 impl EmbeddingSpace {
+    /// Derive a pair identity from ordered, independently reviewed asset pins.
+    /// This does not read or verify the assets; adapters must call verify_asset.
+    pub fn from_model_pair(
+        text_sha256: &str,
+        vision_sha256: &str,
+        tokenizer_sha256: &str,
+        preprocessing_revision: &str,
+        dimensions: usize,
+    ) -> Result<Self, &'static str> {
+        if !hash(text_sha256) || !hash(vision_sha256) {
+            return Err("Invalid pinned model-pair identity");
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"local-ai-contract.model-pair.v1\0");
+        // Fixed-width canonical lowercase hex avoids ambiguous concatenation.
+        digest.update(text_sha256.as_bytes());
+        digest.update(vision_sha256.as_bytes());
+        Self::new(
+            &format!("{:x}", digest.finalize()),
+            tokenizer_sha256,
+            preprocessing_revision,
+            dimensions,
+        )
+    }
     /// Compare only vectors from the exact same reviewed embedding space.
     /// Scaling each side first avoids overflow/underflow in dot products.
     pub fn similarity(
@@ -155,6 +179,33 @@ impl EmbeddingSpace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_pair_identity_is_deterministic_ordered_and_preprocessing_bound() {
+        let text = "a".repeat(64);
+        let vision = "b".repeat(64);
+        let tokenizer = "c".repeat(64);
+        let pair =
+            EmbeddingSpace::from_model_pair(&text, &vision, &tokenizer, "clip-v1", 512).unwrap();
+        assert_eq!(
+            pair.bundle_sha256,
+            "90f693906991ca3cdf86fa1666e545e286e6be4151dbd5659e11d4ddd7b012ed"
+        );
+        assert!(pair.compatible_with(
+            &EmbeddingSpace::from_model_pair(&text, &vision, &tokenizer, "clip-v1", 512).unwrap()
+        ));
+        for changed in [
+            EmbeddingSpace::from_model_pair(&vision, &text, &tokenizer, "clip-v1", 512).unwrap(),
+            EmbeddingSpace::from_model_pair(&text, &vision, &tokenizer, "clip-v2", 512).unwrap(),
+            EmbeddingSpace::from_model_pair(&text, &vision, &"d".repeat(64), "clip-v1", 512)
+                .unwrap(),
+            EmbeddingSpace::from_model_pair(&text, &vision, &tokenizer, "clip-v1", 768).unwrap(),
+        ] {
+            assert!(!pair.compatible_with(&changed));
+        }
+        assert!(
+            EmbeddingSpace::from_model_pair("main", &vision, &tokenizer, "clip-v1", 512).is_err()
+        );
+    }
     #[test]
     fn assets_require_exact_pinned_bytes_and_digest() {
         let digest = format!("{:x}", Sha256::digest(b"synthetic-model"));
