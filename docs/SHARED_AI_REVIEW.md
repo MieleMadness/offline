@@ -1,5 +1,15 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 14 — DirectML execution and registration fallback
+
+Open Photo `9acfbb9e04bd6bd1b167729e685bd12e05d8a685` (development 0.56.13) explicitly disables memory patterns and parallel execution before DirectML registration, as required by the provider. The common adapter covers semantic, face and OCR session construction; CPU defaults, approved pins, preprocessing, shared contract and valid semantic index identities are unchanged.
+
+The optimized synthetic semantic test passes and finalizes real ORT vision profiles: automatic mode records 336 DirectML and 104 CPU node events; explicit CPU and invalid-adapter registration fallback each record 453 CPU events and no DirectML events. These are provider-node events, not utilization or speed measurements. CPU/automatic image cosine is `0.999999999997007`, text cosine `0.9999999999989755`; registration-fallback image cosine is `1.0`. Source bytes are unchanged. Evidence: local `OpenPhoto-v0.56.13-provider-acceptance/acceptance.json` and raw profiles. Text is compared numerically without separate provider attribution.
+
+The staged Windows executable also passes CPU/automatic image indexing and text retrieval through isolated WebView2, with scores `0.37141952`/`0.3714196`. All existing synthetic profile/settings/cache/gallery-reload and startup-rejection checks remain green. Evidence: `openphoto-qa-c3618c1fb30a4e2db2158d3428bfd2ca/acceptance.json`. Full checks pass: 121 optimized native tests (seven optional ignored), 78 frontend tests, explicit provider acceptance, strict Clippy, rustfmt, shared snapshot fingerprints, frontend production build and normal local Windows release build. The unsigned resource audit passes seven models, eleven native DLLs and nine video binaries. Executable SHA-256: `93dd72e7431dff5b467d3133bd59f06532322956e65b5ae7314c234a8aecddc1`.
+
+Registration fallback is verified; complete CPU retry after later GPU session/inference failure is not implemented or implied. Face/OCR DirectML acceptance, other devices, sustained throughput, low-memory behavior, recognition/retrieval accuracy and cross-app equivalence remain open. No private fixture, model download, push, remote workflow, signing, installer or publication. Offline's v0.28.0 executable and encrypted family storage are unchanged.
+
 ## November 14 — Actual packaged Windows semantic search
 
 Open Photo `b344ac85faa6af839ffb5689e977be48e56341fa` (development 0.56.12) centralizes normal native storage resolution and adds an explicit disposable Windows QA mode. A new directory contains all native databases/custom models, preview caches, Tauri directories and a directly configured InPrivate WebView2 profile. Invalid/existing destinations and conflicting browser storage overrides reject; QA updates are disabled. Normal native locations and valid semantic indexes are preserved. This is test isolation, not encryption or protected Offline-family storage.
