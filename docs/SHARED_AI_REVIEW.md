@@ -1,5 +1,11 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Exact verified AI bytes in Open Photo
+
+Open Photo commit `b442b1e` (development 0.56.9) closes the previously documented verify-then-reopen boundary for semantic, face, OCR and tokenizer execution. A single read-only file handle is streamed through approved-pin verification, rewound, copied with bounded fallible reservation and independently checked again. Windows denies writes/deletion during verification/copy. ONNX sessions use the normal owned-session `commit_from_memory` API and tokenizers use `from_bytes`; no AI inference path reopens the checked model filename. Temporary model buffers are dropped after session creation. The regression confirms later path modification cannot change the verified copy and corrupted/empty content rejects.
+
+Verified: 118 native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, vendored fingerprints and Windows native debug build. Explicit real CPU acceptance passes with seven cached public assets through memory loading, including shared identity/scoring, repeat consistency, face/OCR and generated-source preservation. Evidence: `OpenPhoto-v0.56.9-verified-bytes-cpu-acceptance.json`. No downloads, private fixtures, remote workflows or installer/release builds occurred. Model pins, preprocessing, 2 GiB policy, storage and valid 0.56.5+ index compatibility are unchanged; Offline's release executable is unchanged. This supersedes earlier pending-path-boundary notes for these Open Photo AI paths. GPU/fallback, low-memory/performance calibration, full UI and cross-app output equivalence remain separate gates.
+
 ## November 13 — Shared bounded fingerprinting in both applications
 
 Contract 0.1.2 at `649e885bd5728ad5f55341ebf509c561ab43a6a3` centralizes streaming asset fingerprints under an explicit host ceiling up to 2 GiB. Offline's exact-pin verifier reuses that core while retaining its 1 GiB policy. Open Photo commit `d1b44cf` (development 0.56.8) replaces its duplicate hashing loop with the shared fingerprint API, preserving its 2 GiB policy and existing supported-pin comparisons. Valid 0.56.5+ semantic indexes remain compatible; no model, preprocessing, scoring identity, schema or private-storage changes occur.
