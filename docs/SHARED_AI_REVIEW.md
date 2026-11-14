@@ -1,5 +1,15 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 14 — Bounded CPU initialization recovery
+
+Open Photo `ac5f282bcc067b9a5095c5efbab3f836fc6c8af0` (development 0.56.14) centralizes all six semantic, face and OCR ONNX loaders. Model bytes are verified once before session attempts; automatic initialization/configuration failure gets one fresh CPU attempt using that same owned buffer. Explicit CPU mode attempts once. Hash/bundle and post-load contract checks are outside retry, and double failure preserves both causes. No model reopen, pin/preprocessing/index identity change or private-storage integration is introduced.
+
+Verification passes: 123 optimized native tests (seven optional ignored), 78 frontend tests, strict Clippy, rustfmt, snapshot fingerprints, frontend production build and normal local Windows release build. Both optional acceptances run separately and pass: all-seven-asset CPU inference through the refactored loaders, and CPU/automatic/registration/initialization-fallback profiling. The controlled initialization failure is injected at the shared retry boundary, followed by real CPU vision inference: 453 CPU node events, no DirectML nodes, cosine `1.0` against CPU. It is not a real driver crash or device-loss test. Normal automatic vision still records 336 DirectML and 104 CPU events. Source bytes and shared identity/scoring remain valid. Evidence: `OpenPhoto-v0.56.14-provider-acceptance/acceptance.json` and `OpenPhoto-v0.56.14-bundled-cpu-acceptance.json`.
+
+Packaged WebView2 CPU/automatic search, gallery/settings reload, all six QA database locations, preview/browser isolation and startup rejections pass; that app check does not inject a fault. Evidence: `openphoto-qa-948285885d674e138c6be5360c1b071a/acceptance.json`. The unsigned portable audit passes seven models, eleven native DLLs and nine video binaries. Executable SHA-256: `65d82dadd36b7d9f16954720b069a484c3b0477aa1b699a46d390e049f95ca4e`.
+
+Initialization recovery is implemented; failures during an already running inference still propagate. Face/OCR DirectML acceptance, other hardware, low-memory pressure, driver/device-loss recovery, accuracy and cross-app equivalence remain open. No private fixture, model download, push, remote CI, signing, installer or publication. Offline stays v0.28.0 with its existing executable and separate encrypted family storage.
+
 ## November 14 — DirectML execution and registration fallback
 
 Open Photo `9acfbb9e04bd6bd1b167729e685bd12e05d8a685` (development 0.56.13) explicitly disables memory patterns and parallel execution before DirectML registration, as required by the provider. The common adapter covers semantic, face and OCR session construction; CPU defaults, approved pins, preprocessing, shared contract and valid semantic index identities are unchanged.
