@@ -1,5 +1,11 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Production shared scoring in Open Photo
+
+Open Photo commit `f38c275` (development 0.56.7) routes photo similarity and text-to-photo ranking through the shared model-aware scorer after complete-revision database filtering. The helper independently checks the production model-space revision and rejects invalid/zero/nonfinite vectors; scaled cosine avoids numeric overflow/underflow. Existing valid 0.56.5 indexes remain compatible. Legacy vision-only indexes still require reindexing. No model, prompt, schema or private-storage change was introduced; Offline's scorer/executable remain unchanged.
+
+Verified: 117 native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, snapshot fingerprints and Windows native debug build. Explicit real CPU acceptance passes with cached public assets and generated images, including agreement of the exact production scoring helper with the shared API within 1e-6, unit norms, repeat consistency, face/OCR checks and source preservation. Evidence: `OpenPhoto-v0.56.7-shared-scoring-cpu-acceptance.json`. The first locked check stopped on stale app-version metadata in Cargo.lock; metadata was synchronized under patch 0.56.7 before final verification. No download, private fixture, push, remote CI or installer/release build occurred. GPU/fallback, accuracy, native search UI and cross-app equivalence remain unverified.
+
 ## November 13 — Production cache identity in Open Photo
 
 Open Photo local commit `f1e4251` (development 0.56.5) now uses shared contract 0.1.1 from `97c726aa780133aec0abecd983e163a45cfe2954` to derive production semantic cache revisions. Both vision indexing and supported text/vision bundle validation return the same complete identity, including ordered model pair, tokenizer, preprocessing and dimensions. This replaces a key that only included vision weights. Legacy entries remain stored but are excluded until reindexed; a SQLite regression verifies stale rejection and successful replacement. No photo, model file or schema is changed.
