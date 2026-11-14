@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Shared bounded fingerprinting in both applications
+
+Contract 0.1.2 at `649e885bd5728ad5f55341ebf509c561ab43a6a3` centralizes streaming asset fingerprints under an explicit host ceiling up to 2 GiB. Offline's exact-pin verifier reuses that core while retaining its 1 GiB policy. Open Photo commit `d1b44cf` (development 0.56.8) replaces its duplicate hashing loop with the shared fingerprint API, preserving its 2 GiB policy and existing supported-pin comparisons. Valid 0.56.5+ semantic indexes remain compatible; no model, preprocessing, scoring identity, schema or private-storage changes occur.
+
+Verified: eleven shared tests, Offline's 53 native tests (two optional ignored), Open Photo's 117 native tests (six optional ignored), 78 Open Photo frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, snapshot fingerprints and Windows native debug build. Explicit real CPU acceptance passes with seven cached public assets and generated images through the shared hashing path, including shared identity/scoring, face/OCR and source preservation. Evidence: `OpenPhoto-v0.56.8-shared-assets-cpu-acceptance.json`. No download, private fixture, push, remote CI or installer/release build occurred. Offline's v0.28.0 release executable is unchanged.
+
+Fingerprinting alone does not approve a model or eliminate the existing ORT verify-then-reopen path boundary. A verified-byte/held-file loading adapter remains separate work. GPU/fallback, accuracy, full UI and matched-fixture cross-app equivalence remain unverified.
+
 ## November 13 — Production shared scoring in Open Photo
 
 Open Photo commit `f38c275` (development 0.56.7) routes photo similarity and text-to-photo ranking through the shared model-aware scorer after complete-revision database filtering. The helper independently checks the production model-space revision and rejects invalid/zero/nonfinite vectors; scaled cosine avoids numeric overflow/underflow. Existing valid 0.56.5 indexes remain compatible. Legacy vision-only indexes still require reindexing. No model, prompt, schema or private-storage change was introduced; Offline's scorer/executable remain unchanged.
