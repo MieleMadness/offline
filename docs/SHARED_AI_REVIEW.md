@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Optimized Windows portable verification
+
+Open Photo runtime source `b442b1e` (0.56.9) now passes the normal local Windows Tauri release build. QA/docs commit `5f5bd29` adds a reusable PowerShell 7 portable-resource checker and a test-only optimized-build marker without changing the application runtime/version. The local unsigned preview has 43 files totaling 897,907,295 bytes. All seven model pins, eleven native DLLs, nine video binaries and required notices pass audit; video bytes are compared directly against the hash-verified original cached ZIP. An unexpected root DLL is rejected. Executable SHA-256: `700a2e83b02e139142303ff7a17e742f39b0c0ac2ed0a14a776af819d105ff73`.
+
+Explicit `cargo test --release` CPU acceptance passes using the staged public models and generated input. Evidence `OpenPhoto-v0.56.9-portable-release-cpu-acceptance.json` records `debug_assertions: false`, semantic text/image, face/OCR, normalization, shared identity/scoring, repeat consistency and unchanged source input. `OpenPhoto-v0.56.9-portable-resource-audit.json` and `OpenPhoto-v0.56.9-portable-SHA256.json` record the payload audit/inventory. This is optimized native-test inference, not GUI inference through the packaged executable.
+
+The normal GUI was not launched because it restores the user's existing native profile/library; a fresh WebView2 folder alone does not isolate it. Private fixtures, downloads, installer creation, signing, GitHub builds and publication were not used. GUI acceptance with an isolated synthetic profile, GPU/fallback, low-memory behavior, accuracy and cross-app equivalence remain pending. Offline's v0.28.0 executable is unchanged. See Open Photo `docs/PORTABLE_PREVIEW.md` for reproducible staging and scope.
+
 ## November 13 — Exact verified AI bytes in Open Photo
 
 Open Photo commit `b442b1e` (development 0.56.9) closes the previously documented verify-then-reopen boundary for semantic, face, OCR and tokenizer execution. A single read-only file handle is streamed through approved-pin verification, rewound, copied with bounded fallible reservation and independently checked again. Windows denies writes/deletion during verification/copy. ONNX sessions use the normal owned-session `commit_from_memory` API and tokenizers use `from_bytes`; no AI inference path reopens the checked model filename. Temporary model buffers are dropped after session creation. The regression confirms later path modification cannot change the verified copy and corrupted/empty content rejects.
