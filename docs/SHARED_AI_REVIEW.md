@@ -1,5 +1,11 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 13 — Production cache identity in Open Photo
+
+Open Photo local commit `f1e4251` (development 0.56.5) now uses shared contract 0.1.1 from `97c726aa780133aec0abecd983e163a45cfe2954` to derive production semantic cache revisions. Both vision indexing and supported text/vision bundle validation return the same complete identity, including ordered model pair, tokenizer, preprocessing and dimensions. This replaces a key that only included vision weights. Legacy entries remain stored but are excluded until reindexed; a SQLite regression verifies stale rejection and successful replacement. No photo, model file or schema is changed.
+
+Verified: ten shared tests, 116 Open Photo native tests (six optional ignored), 78 frontend tests, TypeScript/production frontend build, rustfmt, strict Clippy, snapshot fingerprints and native Windows debug build. Explicit real CPU acceptance also passes with seven cached public assets and generated images, asserting both production validation paths agree with the shared revision. Evidence: `OpenPhoto-v0.56.5-shared-identity-cpu-acceptance.json` in the task outputs. No downloads, private fixtures, remote CI or installer/release build occurred. This supersedes earlier statements that Open Photo production identity was pending; shared production scoring/loading and matched-fixture cross-app equivalence remain pending. Offline's v0.28.0 executable is unchanged.
+
 ## November 13 — Real CPU acceptance after adoption
 
 Open Photo commit `2e0e9be` strengthens and passes its explicit bundled-model CPU acceptance using all seven cached public assets and generated images. Semantic text/image, face detector/embedder, OCR and source-preservation checks pass. Real text/image outputs pass shared model-pair identity/scoring and unit-norm checks; repeat text similarity is 1.0. The JSON report records all three semantic asset pins and the preprocessing test tag. Clippy with warnings denied and vendored fingerprint verification pass. Neither app's executable/version changed for this test-only follow-up, and no download, private fixture, push or remote workflow was involved.
