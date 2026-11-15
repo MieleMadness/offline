@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — Actual face/OCR provider attribution
+
+Open Photo test-only commit `03269ad90b0a87a00f34a9292e8b7e7b46d85a0b` adds optimized generated-input provider diagnostics with recovery disabled. All explicit CPU and automatic stages succeed in this run. Automatic executed-node counts are YuNet: 91 DirectML; SFace: one fused DirectML event; OCR detector: 162 DirectML; OCR recognizer: 290 DirectML plus two CPU events. Explicit CPU counts are respectively 106, 87, 139 and 347, all CPU-only. Counts reflect partitioning/fusion, not utilization, coverage percentages, speed or recognition accuracy.
+
+Evidence: local `OpenPhoto-v0.56.16-face-ocr-providers/diagnostics.json` and eight finalized raw profiles. Test helpers use verified model bytes/common provider options and are compiled only under `cfg(test)`. The diagnostic preserves automatic failures as stage outcomes instead of hiding them behind CPU replacement. Optimized diagnostics, 126 native regressions (nine optional ignored), strict Clippy and rustfmt pass. Normal app behavior/version is unchanged; no frontend test or Windows application rebuild was repeated. Open Photo's existing 0.56.16 executable remains the build from runtime source `438e866`.
+
+This closes synthetic provider attribution for face/OCR on the current machine. Other hardware, cross-provider numerical equivalence, sustained performance, low-memory pressure, real driver/device loss, recognition accuracy and cross-app equivalence remain open. No private fixture, model download, push, remote CI or publication. Offline's v0.28.0 executable and separate encrypted family storage are unchanged.
+
 ## November 15 — Face/OCR execution recovery
 
 Open Photo `438e866db0b348a7718bec56637a06b84e858355` (development 0.56.16) extends bounded execution recovery to YuNet, SFace and OCR detector/recognizer stages. Each returned automatic runtime error permits one CPU rebuild/replay from an independently reverified approved model, using identical prepared input. Recovered stages retain CPU state; healthy companion stages are unchanged. Metadata, decoding/alignment, tensor construction and output-validation errors do not retry. Owned float outputs reject nonfinite values. Per-photo face transactions and completed OCR writes, model pins, preprocessing and valid index identities remain unchanged.
