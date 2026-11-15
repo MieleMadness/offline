@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — OCR multi-line and edge smoke coverage
+
+Open Photo test-only commit `f85819637078b4e0b75a8807e6d823867e4754b5` adds generated fixtures for two separated bold lines, regular text near the top-left image edge and bold text near the right edge. CPU and automatic mode read `EXIT123OPEN456`, `EXIT123` and `OPEN456` respectively. All six runs have matching nonempty text, positive regions within image bounds and unchanged source hashes. Observed region counts are 2/1/1 in each mode; these counts are recorded observations, while text/bounds/source preservation are automated assertions.
+
+Optimized layout acceptance, 127 native regressions (twelve optional ignored), strict Clippy and rustfmt pass. Evidence: local `OpenPhoto-v0.56.17-ocr-layout-fixtures/fixtures.json` and `OpenPhoto-v0.56.17-ocr-layouts/diagnostics.json`. No app/frontend rebuild, version/index-key change, private fixture, model download, push, remote workflow or publication. Existing binaries remain Open Photo 0.56.17 (runtime source `d3d7447`) and Offline 0.28.0; encrypted family storage is unchanged. The existing OCR reindex requirement for upgrades from 0.56.16 remains applicable.
+
+These are a small generated Arial fixture matrix, with a generous gap in the two-line case. Tight/crowded layouts, rotation, other fonts/languages, real photographs, recognition accuracy, low-memory pressure and real driver/device loss remain open. The tests use normal automatic requests, including supported fallback; they do not establish provider attribution for these layout runs.
+
 ## November 15 — Positive OCR uncovered and fixed clipped crops
 
 Open Photo `d3d7447888a89fe1566e710834e22eb7c1a3e304` (development 0.56.17) fixes an actual positive-text failure. The generated `EXIT 123` sign returned `Xt123` in both CPU/automatic full pipelines, while direct-crop recognition returned `EXIT123`. The old detected crop `(114,66)-(545,148)` cut off leading characters. Area/perimeter expansion in map coordinates now yields `(35,49)-(624,164)` and full-pipeline `EXIT123` in both modes. This is an axis-aligned DB-style approximation; broad layout/rotation/accuracy coverage remains open. Failed 0.56.16 evidence is retained in `OpenPhoto-v0.56.16-positive-ocr/`; corrected evidence is `OpenPhoto-v0.56.17-positive-ocr/`.
