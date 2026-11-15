@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — Raw face/OCR provider numerical comparison
+
+Open Photo test-only commit `dfe2c35b9ec1b6cad504a0fb7dcb0ddd5af1bab2` compares raw CPU/automatic output names, shapes and values before thresholding on generated inputs, with recovery disabled. All 447,208 values satisfy `abs(auto-cpu) <= 0.001 + 0.001 * abs(cpu)`. Maximum absolute differences: YuNet heads `2.5033950805664062e-6` (33,600 values), SFace `1.7583370208740234e-6` (128), OCR detector `1.339981570147586e-9` (409,600), OCR recognizer `3.5762786865234375e-7` (3,880). SFace raw-vector cosine is `0.9999999999981488`; DirectML events are present in all automatic stages.
+
+The OCR detector CPU reference is zero, so its cosine is undefined; small automatic values pass the absolute bound. This does not exercise positive text detections. Generated-input numerical bounds are not calibrated recognition thresholds or accuracy guarantees. Positive face/text fixtures, threshold-boundary behavior, other hardware, low-memory pressure, sustained performance, real driver/device loss and cross-app equivalence remain open.
+
+Evidence: local `OpenPhoto-v0.56.16-face-ocr-numerics/diagnostics.json` and eight finalized provider profiles. Strict Clippy, rustfmt, optimized numerical acceptance and 126 native regressions pass (ten optional ignored). All new code is test-only; no frontend rerun or application rebuild occurred. Versions and executables remain Open Photo 0.56.16 (runtime source `438e866`) and Offline 0.28.0. No private fixture, model download, push, remote CI or publication. Encrypted family storage remains separate and unchanged.
+
 ## November 15 — Actual face/OCR provider attribution
 
 Open Photo test-only commit `03269ad90b0a87a00f34a9292e8b7e7b46d85a0b` adds optimized generated-input provider diagnostics with recovery disabled. All explicit CPU and automatic stages succeed in this run. Automatic executed-node counts are YuNet: 91 DirectML; SFace: one fused DirectML event; OCR detector: 162 DirectML; OCR recognizer: 290 DirectML plus two CPU events. Explicit CPU counts are respectively 106, 87, 139 and 347, all CPU-only. Counts reflect partitioning/fusion, not utilization, coverage percentages, speed or recognition accuracy.
