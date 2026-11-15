@@ -1,5 +1,15 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — Bounded quarter-turn OCR fallback implemented
+
+Open Photo `661f1dc507409028ce29c1c132048ab00f6ee1bd` (development 0.56.20) now probes both quarter turns when upright recognized results are empty and the decoded source is at most eight megapixels. Existing text is preserved. Candidates need at least three alphanumeric characters and every region's confidence in [0.90,1], ranked by capped character-weighted mean confidence. This is a bounded heuristic, not calibrated orientation accuracy. Extra probing is skipped above eight megapixels; normal upright decoding limits are unchanged.
+
+Source pixels are decoded read-only once, rotated in memory and selected rectangles mapped back into the original decoded frame, with `rotation_degrees` identifying the applied correction. Non-square mapping/resource-bound/weak-candidate regressions pass. Both OCR keys now include `dbrect-unclip1.5-empty-quarterturn8mp-v1`: reindex OCR after updating, including from 0.56.17. Old rows remain stored but excluded until successful replacement. Semantic/face keys and model pins are unchanged.
+
+Generated upright, ±5°, 90° and 270° fixtures now read `EXIT123` on CPU and automatic mode (ten positive case/mode combinations). Both quarter-turn corrections and bounded mapped boxes pass in the staged Windows app, along with indexing, duplicate skips, `EXIT` lookup, upright positive text, a text-free gradient, existing semantic/face/OCR batches and profile isolation/reload. Evidence: `OpenPhoto-v0.56.20-quarterturn/diagnostics.json` and `openphoto-qa-ce55cbad2afc4751b9e73f047779a947/acceptance.json`. Strict Clippy, rustfmt, 129 native tests (thirteen optional ignored), 78 frontend tests, snapshot fingerprints, frontend production build, normal Windows release build and resource audit pass. Unsigned executable SHA-256: `f11de42293f77563696b8b7c5df1eec16008a461c8d894c1e9c59cd34f838a44`.
+
+The rejected 0.56.18 lint gate and 0.56.19 recognition evidence are retained. The latter showed boxes can exist while recognition is empty, so the final fallback trigger uses empty recognized results. Rejected candidates were not published. No private fixture, model download, push, remote workflow, signing, installer or publication. Mixed/partial text, 180°/arbitrary rotations, larger-image fallback, broad accuracy/false-positive rates, memory pressure and real driver loss remain open. Offline's v0.28.0 executable and separate encrypted family storage are unchanged.
+
 ## November 15 — OCR rotation boundary characterized
 
 Open Photo test-only commit `6c25bb4bdba3ef72829248381797334da93371b8` adds generated upright, -5°, +5° and 90° pixel-rotated text fixtures without orientation metadata. CPU/automatic mode both read `EXIT123` for upright and ±5° samples; both return empty text and zero regions at 90°. The complete quarter-turn fixture was visually checked to retain all characters. This is a failed 90° recognition case, not established orientation support.
