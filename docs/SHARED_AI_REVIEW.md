@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — Closer OCR spacing smoke coverage
+
+Open Photo test-only commit `2f41b957301e5f0160fe1c6388bdde614704c71d` extends the generated layout fixtures with closer bold lines and neighboring same-row groups. Both cases return normalized `EXIT123OPEN456` on CPU and automatic mode, with bounded crops and unchanged source hashes. The close-line fixture returns two regions with an observed ten-pixel vertical gap in both modes; the same-row fixture returns one complete text region. This is not multi-column document coverage or a general nonoverlap guarantee.
+
+The original three fixtures were rerun, for ten successful case/mode combinations across both matrices. Optimized acceptance, 127 native regressions (twelve optional ignored), strict Clippy and rustfmt pass. Evidence: local `OpenPhoto-v0.56.17-ocr-crowded/diagnostics.json`, `OpenPhoto-v0.56.17-ocr-layout-compat/diagnostics.json` and corresponding fixture manifests/logs.
+
+All changes are test-only. Binaries remain Open Photo 0.56.17 (runtime source `d3d7447`) and Offline 0.28.0; no frontend/app rebuild, version/index-key/shared-contract change, private fixture, model download, push, remote workflow or publication. Separate encrypted family storage is unchanged. Overlapping text, real tables, rotations, other fonts/languages, photographs, broad accuracy, low-memory pressure and real driver/device loss remain open.
+
 ## November 15 — OCR multi-line and edge smoke coverage
 
 Open Photo test-only commit `f85819637078b4e0b75a8807e6d823867e4754b5` adds generated fixtures for two separated bold lines, regular text near the top-left image edge and bold text near the right edge. CPU and automatic mode read `EXIT123OPEN456`, `EXIT123` and `OPEN456` respectively. All six runs have matching nonempty text, positive regions within image bounds and unchanged source hashes. Observed region counts are 2/1/1 in each mode; these counts are recorded observations, while text/bounds/source preservation are automated assertions.
