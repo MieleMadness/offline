@@ -1,5 +1,13 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — OCR rotation boundary characterized
+
+Open Photo test-only commit `6c25bb4bdba3ef72829248381797334da93371b8` adds generated upright, -5°, +5° and 90° pixel-rotated text fixtures without orientation metadata. CPU/automatic mode both read `EXIT123` for upright and ±5° samples; both return empty text and zero regions at 90°. The complete quarter-turn fixture was visually checked to retain all characters. This is a failed 90° recognition case, not established orientation support.
+
+The diagnostic requires a correct upright control and bounded returned regions, records rotated recognition outcomes without assuming success, and verifies unchanged fixture hashes. Evidence: local `OpenPhoto-v0.56.17-ocr-rotation-fixtures/fixtures.json` and `OpenPhoto-v0.56.17-ocr-rotation/diagnostics.json`. Diagnostic execution, strict Clippy, rustfmt and 127 native regressions pass (thirteen optional ignored). This does not mean every rotation is recognized.
+
+All changes are test-only. Existing binaries remain Open Photo 0.56.17 (runtime source `d3d7447`) and Offline 0.28.0. No frontend/app rebuild, version/index-key/shared-contract change, private fixture, model download, push, remote workflow or publication. Encrypted family storage is unchanged. Orientation-aware OCR remains a development gap; these PNG tests do not assess EXIF correction, arbitrary skew, vertical scripts, real photographs or broad accuracy.
+
 ## November 15 — Closer OCR spacing smoke coverage
 
 Open Photo test-only commit `2f41b957301e5f0160fe1c6388bdde614704c71d` extends the generated layout fixtures with closer bold lines and neighboring same-row groups. Both cases return normalized `EXIT123OPEN456` on CPU and automatic mode, with bounded crops and unchanged source hashes. The close-line fixture returns two regions with an observed ten-pixel vertical gap in both modes; the same-row fixture returns one complete text region. This is not multi-column document coverage or a general nonoverlap guarantee.
