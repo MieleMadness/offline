@@ -1,5 +1,15 @@
 # Open Photo / Offline AI review — November 12, 2026
 
+## November 15 — Positive OCR uncovered and fixed clipped crops
+
+Open Photo `d3d7447888a89fe1566e710834e22eb7c1a3e304` (development 0.56.17) fixes an actual positive-text failure. The generated `EXIT 123` sign returned `Xt123` in both CPU/automatic full pipelines, while direct-crop recognition returned `EXIT123`. The old detected crop `(114,66)-(545,148)` cut off leading characters. Area/perimeter expansion in map coordinates now yields `(35,49)-(624,164)` and full-pipeline `EXIT123` in both modes. This is an axis-aligned DB-style approximation; broad layout/rotation/accuracy coverage remains open. Failed 0.56.16 evidence is retained in `OpenPhoto-v0.56.16-positive-ocr/`; corrected evidence is `OpenPhoto-v0.56.17-positive-ocr/`.
+
+Both OCR detector/recognizer keys now contain `dbrect-unclip1.5-v1`. Reindex OCR after updating. Old OCR rows remain stored but excluded from current search until successful replacement; a production-store/in-memory SQLite regression verifies this migration. Semantic/face keys, model pins and original photos are unchanged.
+
+Checks pass: 127 optimized native tests (eleven optional ignored), positive CPU/automatic OCR acceptance, all-seven-asset CPU smoke, 78 frontend tests, strict Clippy, rustfmt, snapshot fingerprints, frontend production build and normal local Windows release build. Actual staged WebView2 returns `EXIT123`, stores one positive OCR entry/skips its duplicate and finds it with `EXIT`; existing semantic/face/OCR batches, isolation and reload checks pass. Evidence: `openphoto-qa-fec1dc378dcc4874aa50b0ee32643fff/acceptance.json`. The generated fixture hash is `c0a9444985705228a9807765ac663678ecace3996c3536e1f392d9d09b63c064`. Unsigned executable SHA-256: `f980e84ca7e8e132fc75635f81b0f5aa171bc2008b46e979c9e15e15b448ab95`; resource audit passes seven models, eleven native DLLs and nine video binaries.
+
+One positive sign is smoke acceptance, not a broad OCR accuracy benchmark. More fonts/layouts, neighboring-word merges, rotations, positive face fixtures, other hardware, memory pressure and real driver-loss testing remain open. No private fixture, model download, push, remote workflow, signing, installer or publication. Offline's v0.28.0 executable and separate encrypted family storage remain unchanged.
+
 ## November 15 — Raw face/OCR provider numerical comparison
 
 Open Photo test-only commit `dfe2c35b9ec1b6cad504a0fb7dcb0ddd5af1bab2` compares raw CPU/automatic output names, shapes and values before thresholding on generated inputs, with recovery disabled. All 447,208 values satisfy `abs(auto-cpu) <= 0.001 + 0.001 * abs(cpu)`. Maximum absolute differences: YuNet heads `2.5033950805664062e-6` (33,600 values), SFace `1.7583370208740234e-6` (128), OCR detector `1.339981570147586e-9` (409,600), OCR recognizer `3.5762786865234375e-7` (3,880). SFace raw-vector cosine is `0.9999999999981488`; DirectML events are present in all automatic stages.
