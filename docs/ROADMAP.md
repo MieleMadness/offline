@@ -1,5 +1,13 @@
 # Offline — Product Roadmap
 
+## v0.33.0 — Encrypted import coordination foundation
+
+- [x] Add explicit single-batch steps using authenticated workspace/checkpoint state, strict source-position/canonical validation and atomic record/receipt/cursor writes.
+- [x] Reject stale/replayed responses, protect captured session ownership, retain diagnostics across resume/recovery, and cancel commits after lock/switch signals.
+- [x] Add reader protocol v2, encrypted page receipts, version-4 recovery and a vault-schema version gate preserving old ciphertext.
+- [x] Pass 170 frontend tests, 70 reported native passes, 23 isolated Edge checks and the Windows release build. See [verification](VERIFICATION_0.33.0.md).
+- [ ] Wire UI lifecycle controls and page-backed browsing; add cooperative native source cancellation/session reuse, actual IPC/import acceptance and larger recovery before full-history release claims.
+
 ## v0.32.0 — Native history reader foundation
 
 - [x] Register a read-only Windows record-batch command with whole-ZIP SHA verification, a retained source lock and within-document continuation for JSON/inert HTML.

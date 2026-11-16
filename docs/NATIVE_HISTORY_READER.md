@@ -1,6 +1,6 @@
-# Native history batch reader — v0.32.0
+# Native history batch reader — v0.33.0 protocol v2
 
-The registered `read_history_page` command is a Windows development foundation. It is not called by the import screens, does not write IndexedDB, and does not remove normal preview limits. It prepares the producer side of incremental history importing; the encrypted import coordinator and page-backed views remain unfinished.
+The registered `read_history_page` command is a Windows development foundation. The backend coordinator can call it, but import screens do not yet do so. The command itself never writes IndexedDB and does not remove normal preview limits. UI integration and page-backed views remain unfinished.
 
 ## Request and source validation
 
@@ -20,17 +20,17 @@ The native source-lock guarantee is currently Windows-only. Other platforms refu
 
 ## Response and continuation
 
-Each response echoes `owner`, `epoch`, `sourceSha256` and `parserRevision` (`offline.facebook-records.v1`), reports `candidateFiles`, and identifies the selected `document` by ZIP `entryIndex`, `sourcePath` and format. It returns `records`, `nextCursor` and an optional `diagnostic`. An empty archive can return a null document/cursor and no records.
+Each response echoes `owner`, `epoch`, `sourceSha256` and `parserRevision` (`offline.facebook-records.v2`), reports `candidateFiles` and logical `documentIndex`, and identifies the selected `document` by ZIP `entryIndex`, `sourcePath` and format. It returns `records`, `nextCursor` and an optional `diagnostic`. An empty archive can return a null document/cursor and no records.
 
 At most 500 records and 1 MiB of UTF-8 JSON-encoded **record-array** data are returned. Context, cursor and document metadata are additional bounded fields. A cursor can continue inside a document; it advances over empty source entries without shifting provenance. A record that alone exceeds the page budget rejects the request instead of being silently skipped.
 
-Records have `{kind, id, value}`. The 64-character SHA-256 `id` binds parser revision, source digest, ZIP directory position, normalized member path and raw source ordinal. It distinguishes duplicate member positions and is stable for retries against the same parser/source. Use this top-level ID for history identity; legacy IDs inside canonical values remain provenance fields. This is not semantic deduplication or multi-export reconciliation.
+Records have `{kind, id, sourceOrdinal, value}`. The 64-character SHA-256 `id` binds parser revision, source digest, ZIP directory position, normalized member path and raw `sourceOrdinal`. The coordinator recomputes this identity and checks strictly increasing positions against the exact authenticated input/output cursors. IDs distinguish duplicate member positions and remain stable for retries against the same parser/source. Use the top-level ID for history identity; legacy IDs inside values remain provenance fields. This is not semantic deduplication or multi-export reconciliation. Protocol v1 cursors are deliberately rejected.
 
 - `post`: value is the existing canonical post shape.
 - `message`: value contains `conversationId`, title, participants, `sourcePath` and a canonical `message`.
 - `data`: value contains `categoryId`, `categoryLabel` and a canonical account/activity `record`.
 
-The cursor is a bounded, versioned hint containing parser revision, owner, generation, source and document/ordinal position. Its fields are validated, but it is **not a native authorization token or cryptographic proof that earlier pages were consumed**. A future coordinator must store it in the authenticated encrypted checkpoint, use exactly that checkpoint on resume, verify echoed context and reject stale/replayed responses. Possession of a profile ID or cursor does not unlock protected data. Future changes to record ordering, interpretation or identity must advance the parser revision so old cursors fail closed.
+The cursor is a bounded, versioned hint containing parser revision, owner, generation, source and document/ordinal position. Its fields are validated, but it is **not a native authorization token or cryptographic proof that earlier pages were consumed**. The coordinator stores it in the authenticated encrypted checkpoint, uses exactly that checkpoint on resume, verifies echoed context and rejects stale/replayed responses. UI callers must own its unlocked session and cancellation signal. Possession of a profile ID or cursor does not unlock protected data. Future changes to record ordering, interpretation or identity must advance the parser revision so old cursors fail closed.
 
 ## Coverage and limits
 
@@ -40,8 +40,8 @@ The producer bypasses preview-only aggregate caps for posts, messages, conversat
 
 ## Remaining integration
 
-1. Authenticate the active saved workspace/checkpoint before requesting a batch. Bind responses to that generation and verified source, and cancel/ignore all work on lock, switch or replacement.
-2. Commit each validated batch and its exact next cursor atomically through `HistoryStore`, with retry deduplication and durable diagnostics. Never load all pages into one React object.
+1. Wire the implemented [coordinator](HISTORY_IMPORT_COORDINATOR.md) into UI lifecycle: it authenticates the checkpoint, validates context/provenance and ignores late results after its signal is aborted. UI lock/switch/replacement must own that signal.
+2. Expose the coordinator's atomic record/receipt/cursor commits through bounded views and coverage reporting. Retry protection and durable receipts are implemented; never load all pages into one React object.
 3. Add cancellable native source sessions and measure large-archive costs; current hashing has no cooperative cancellation.
 4. Exercise actual Tauri IPC, crash/resume, quota failure, complete recovery and page-backed views in native WebView2. Larger streaming/multipart backups are still needed beyond the bounded version-3 recovery format.
 

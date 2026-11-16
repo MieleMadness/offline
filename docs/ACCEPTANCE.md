@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.33.0 — Encrypted batch coordination
+
+Use fictional data only. Verify each committed batch resumes from its authenticated cursor, including within-file continuation, diagnostics and zero-record batches. Reject stale/foreign source, owner, generation, parser, positions and identities; late responses after cancellation must not write. Simulate quota failure and retry without duplicating records. Confirm competing sessions permit only one commit at a checkpoint. Recover receipt-bearing pages through version 4 and preserve diagnostics/resume state; refuse downgrade to version 3. Upgrade a version-2 vault without changing ciphertext and confirm older writers receive VersionError. Tests and isolated Edge storage acceptance pass; actual native IPC, UI lifecycle wiring, crash/power-loss recovery and full-history browsing remain pending.
+
 ## v0.32.0 — Native batch-reader integration gates
 
 Use fictional ZIPs only. Exercise the native command over IPC, verify owner/generation/source/revision fields and every continuation, and compare concatenated batches with expected post/message/account data. Preserve diagnostics for invalid or oversized files instead of presenting cursor exhaustion as complete compatibility. Reject wrong SHA, stale/cross-workspace cursors and unsafe later directory entries. Verify no source modifications and lock release after success/failure. Direct Windows helper tests pass; actual IPC/session cancellation and an encrypted import/recovery/browsing workflow remain pending. The import coordinator must authenticate the saved checkpoint, bind responses to the still-unlocked workspace and deduplicate retries before committing pages.

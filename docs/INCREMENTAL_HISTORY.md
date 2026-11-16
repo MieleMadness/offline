@@ -2,7 +2,7 @@
 
 ## v0.21.1 storage foundation
 
-The history store is implemented and tested. The existing ZIP importer and feed/message views **do not yet use it**, so their preview caps remain. This milestone does not claim full-history importing.
+The history store is implemented and tested. A backend coordinator now uses it for explicit batch steps, but the interactive ZIP importer and feed/message views **do not yet use it**, so their preview caps remain. This does not claim full-history UI importing.
 
 `HistoryStore.open(owner, snapshot, key, signal)` authenticates the supplied snapshot key and checks the current saved revision. Each `append` accepts one page of at most 500 records and 1 MiB of encoded JSON, together with a source SHA-256 and continuation cursor. There is no total-history record cap in this storage API. Actual disk quota still applies.
 
@@ -14,16 +14,16 @@ A page and its next checkpoint commit in one IndexedDB transaction. Stale revisi
 
 ## Storage and backup compatibility
 
-- The existing database name remains `offline.profile-vaults.v1`; its IndexedDB schema upgrades from version 1 to 2. Existing ciphertext is not rewritten merely by opening it.
+- The existing database name remains `offline.profile-vaults.v1`; v0.33.0 advances its IndexedDB schema to version 3 to block older writers that do not preserve reader receipts. Existing ciphertext is not rewritten merely by opening it. Older executables cannot reopen the upgraded live vault.
 - Legacy snapshots retain their original AES-GCM additional data and still decrypt. New snapshots also authenticate a random archive generation (`epoch`). A legacy snapshot must be saved in the new format before a history run can begin.
 - New-generation preview backups use backup format version 2, including the authenticated generation. Legacy version-1 backups remain readable. **Older Offline executables cannot open the upgraded IndexedDB database or new version-2 backups.** Preserve an earlier backup before testing an upgrade if downgrade access matters.
-- Since v0.31.1, live Backup preserves old version-1/2 preview files when no history exists and uses an authenticated version-3 container when history exists. The bounded container includes the original ciphertext, encrypted checkpoint and every page; recovery authenticates them before one atomic IndexedDB commit. Oversized or inconsistent bundles are refused without omission. See [history recovery format and limits](HISTORY_BACKUPS.md). The v0.30.1 preview-only guard remains in use as the fast path and never silently drops history.
-- The Windows native batch reader implemented in v0.32.0 verifies the actual source ZIP against its expected digest. It is not connected to this store yet. This storage module validates digest format and prevents mixing different digests within a run; it does not hash or authenticate an original ZIP itself.
+- Live Backup preserves version-1/2 preview files, version-3 legacy history and version-4 receipt-bearing reader history. Bounded recovery includes the original ciphertext, encrypted checkpoint, every page and its encrypted receipt, verified before one atomic IndexedDB commit. Oversized or inconsistent bundles are refused without omission. See [formats and limits](HISTORY_BACKUPS.md).
+- The Windows native reader verifies the actual ZIP against its expected digest. The v0.33.0 coordinator can connect its responses to encrypted storage, but is not called by UI controls yet. This storage module validates digest format and prevents mixing digests within a run; it does not hash an original ZIP itself. Reader receipts authenticate cursor/diagnostic context with each page and the manifest binds the reader revision.
 
 ## Remaining integration
 
 1. Integrate the [v0.32.0 Windows native reader](NATIVE_HISTORY_READER.md), which implements read-only JSON/HTML document windows, within-file continuation and cryptographic source checks. Add cooperative cancellation and efficient verified-source sessions before enabling imports. A selected path or matching inventory alone remains insufficient authentication.
-2. Bind the reader/cursor and checkpoint to the active workspace generation. Wire pause, lock/unmount cancellation, crash recovery and explicit handling of corrupt or unsupported records. Deduplicate stable source record IDs at the producer boundary.
+2. Connect the [coordinator](HISTORY_IMPORT_COORDINATOR.md) to UI lifecycle and coverage reporting. Its authenticated cursor, generation/source checks, position-derived identity validation and atomic commits are implemented; actual native IPC/crash recovery and lock/unmount wiring remain pending.
 3. Complete native recovery acceptance and larger streaming/multipart backup before enabling durable full-history imports. Bounded version-3 history recovery, wrapped-key preservation and atomic restore are implemented in v0.31.1.
 4. Connect feed, Messenger, account-data browsing and search to bounded page reads. Preserve family isolation and meaningful progress without loading all pages into a single React object.
 5. Exercise interrupted imports, large real-world layouts, quota exhaustion and migration in native Windows WebView2. Complete independent security review before production claims.

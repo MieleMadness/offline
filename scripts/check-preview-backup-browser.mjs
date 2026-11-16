@@ -18,6 +18,8 @@ const bundle = await build({stdin: {resolveDir: root, contents: `
   export {parseBackup} from './src/backup';
   export {seal,unseal,saveSnapshot,loadSnapshot,deleteSnapshot} from './src/vault';
   export {prepareWorkspaceBackup,openWorkspaceBackup,restoreRecoveredWorkspace} from './src/history-backup';
+  export {HistoryImportSession} from './src/history-import';
+  export {default as historyReaderContract} from './fixtures/history-reader-v2.json';
   export {default as React} from 'react';
   export {createRoot} from 'react-dom/client';
   export {default as RestoreBackup} from './src/components/RestoreBackup';
@@ -95,7 +97,16 @@ try {
     const archive={report:{archiveName:'fictional.zip',formatHint:'JSON',totalFiles:0,totalUncompressedBytes:0,displayedFiles:0,entries:[],sections:[]},social:{posts:[],conversations:[],dataCategories:[],filesRead:0,jsonFilesRead:0,htmlFilesRead:0,formatHint:'JSON',filesSkipped:0,warnings:['Private fictional acceptance text']}};
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
     const snapshot=await q.seal(profile.id,archive,key,crypto.getRandomValues(new Uint8Array(16)));
-    await q.saveSnapshot(profile.id,snapshot,null);
+    await new Promise((resolve,reject)=>{
+      const request=indexedDB.open(q.VAULT_DATABASE,2);
+      request.onupgradeneeded=()=>{request.result.createObjectStore(q.SNAPSHOTS);request.result.createObjectStore(q.HISTORY_HEADS);request.result.createObjectStore(q.HISTORY_PAGES).createIndex('owner','owner')};
+      request.onsuccess=()=>{const db=request.result,tx=db.transaction(q.SNAPSHOTS,'readwrite');tx.objectStore(q.SNAPSHOTS).put(snapshot,profile.id);tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};request.onerror=()=>reject(request.error);
+    });
+    const migrated=await q.loadSnapshot(profile.id);
+    ok(migrated.revision===snapshot.revision&&JSON.stringify([...new Uint8Array(migrated.ciphertext)])===JSON.stringify([...new Uint8Array(snapshot.ciphertext)]),'Vault version-2 migration preserves encrypted snapshot bytes');
+    let oldVersionRejected=false;
+    await new Promise((resolve,reject)=>{const request=indexedDB.open(q.VAULT_DATABASE,2);request.onerror=()=>{oldVersionRejected=request.error.name==='VersionError';resolve()};request.onsuccess=()=>{request.result.close();reject(Error('Older writer unexpectedly opened an upgraded vault'))}});
+    ok(oldVersionRejected,'Vault version gate rejects older writers');
     const content=await q.preparePreviewBackup(profile,snapshot);
     ok(!content.includes('Private fictional acceptance text'),'No plaintext archive text in backup');
     const recovered=q.parseBackup(content);
@@ -138,6 +149,38 @@ try {
     ok(JSON.stringify(await restored.checkpoint())===JSON.stringify(checkpoint)&&JSON.stringify(await restored.page(1))===JSON.stringify(row),'Complete encrypted history and resume cursor recover in real IndexedDB');
     ok((await restored.append('c'.repeat(64),checkpoint.checkpoint,row,null)).manifest.records===3,'Recovered history can resume without losing earlier pages');
     await blocked(()=>q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key),/already has saved data/);ok(true,'Complete recovery cannot replace an occupied workspace');
+    const importProfile={...profile,id:'fictional-coordinator-owner'};
+    const importArchive={...archive,sourceSha256:q.historyReaderContract.sourceSha256};
+    const importSnapshot=await q.seal(importProfile.id,importArchive,key,snapshot.salt);
+    await q.saveSnapshot(importProfile.id,importSnapshot,null);
+    const reader=async request=>({...structuredClone(q.historyReaderContract),owner:request.owner,epoch:request.epoch});
+    const signal=new AbortController();
+    const session=await q.HistoryImportSession.open(importProfile.id,importSnapshot,key,signal.signal,reader);
+    const imported=await session.step('C:/fictional-import.zip');
+    const importStore=await q.HistoryStore.open(importProfile.id,importSnapshot,key);
+    ok(imported.manifest.completed&&imported.manifest.records===1&&(await importStore.receipt(0)).parserRevision==='offline.facebook-records.v2','Coordinator commits the Rust/TypeScript Unicode contract and encrypted receipt in real IndexedDB');
+    const importContent=await q.prepareWorkspaceBackup(importProfile,importSnapshot,key);
+    ok(JSON.parse(importContent).version===4&&!importContent.includes(q.historyReaderContract.document.sourcePath),'Version-4 recovery protects reader receipts and source provenance');
+    const importDowngrade=JSON.parse(importContent);importDowngrade.version=3;
+    await blocked(()=>q.openWorkspaceBackup(q.parseBackup(JSON.stringify(importDowngrade)),key),/OperationError/i);ok(true,'Reader receipt backups cannot be downgraded to version 3');
+    const importRecovery=await q.openWorkspaceBackup(q.parseBackup(importContent),key);
+    await q.deleteSnapshot(importProfile.id,importSnapshot.revision);
+    await q.restoreRecoveredWorkspace(importProfile.id,importRecovery,key);
+    const resumed=await q.HistoryImportSession.open(importProfile.id,importRecovery.snapshot,key,signal.signal,async()=>{throw Error('Completed history must not request another native batch')});
+    ok((await resumed.step('C:/fictional-import.zip')).manifest.completed&&JSON.stringify(await (await q.HistoryStore.open(importProfile.id,importRecovery.snapshot,key)).receipt(0))===JSON.stringify(imported.receipt),'Reader receipts and completed checkpoints survive encrypted recovery');
+    const cancelledId='fictional-cancelled-reader',cancelledSnapshot=await q.seal(cancelledId,importArchive,key,snapshot.salt);
+    await q.saveSnapshot(cancelledId,cancelledSnapshot,null);
+    let resolveReader,requested,startReader;const requestedPromise=new Promise(resolve=>startReader=resolve);
+    const cancelledSignal=new AbortController();
+    const cancelled=await q.HistoryImportSession.open(cancelledId,cancelledSnapshot,key,cancelledSignal.signal,request=>{requested=request;startReader();return new Promise(resolve=>resolveReader=resolve)});
+    const late=cancelled.step('C:/fictional-import.zip');await requestedPromise;cancelledSignal.abort();resolveReader(await reader(requested));
+    await blocked(()=>late,/abort/i);ok(await (await q.HistoryStore.open(cancelledId,cancelledSnapshot,key)).checkpoint()===null,'An aborted coordinator cannot commit a late native result');
+    const retrySignal=new AbortController(),retry=await q.HistoryImportSession.open(cancelledId,cancelledSnapshot,key,retrySignal.signal,reader);
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,...args){if(this.name===q.HISTORY_HEADS)throw new DOMException('Fictional coordinator quota','QuotaExceededError');return put.call(this,value,...args)};
+    try{await blocked(()=>retry.step('C:/fictional-import.zip'),/Fictional coordinator quota/)}finally{IDBObjectStore.prototype.put=put}
+    const retried=await retry.step('C:/fictional-import.zip');
+    ok(retried.manifest.pages===1&&retried.manifest.records===1,'Failed reader commits retry without duplicate pages or records');
     // Component smoke only: native dialog/file reads are mocked to the generated fictional backup.
     window.__TAURI_INTERNALS__={invoke:async command=>{
       if(command==='plugin:dialog|open')return 'fictional.offlinevault';
@@ -154,7 +197,7 @@ try {
     return {checks,browser:navigator.userAgent,origin:location.origin,fictionalDataOnly:true};
   })()`});
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  assert.equal(result.result.value.checks.length, 15);
+  assert.equal(result.result.value.checks.length, 23);
   if (process.env.OFFLINE_BACKUP_SCREENSHOT) {
     const capture = await command('Page.captureScreenshot', {format: 'png'});
     await fs.writeFile(process.env.OFFLINE_BACKUP_SCREENSHOT, Buffer.from(capture.data, 'base64'));

@@ -1,8 +1,10 @@
 import { seal, unseal, type Snapshot } from "./vault";
 import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES } from "./vault-db";
+import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
 export const MAX_HISTORY_PAGE_BYTES = 1024 * 1024;
+export const MAX_HISTORY_STORED_PAGE_BYTES = MAX_HISTORY_PAGE_BYTES + 32 * 1024;
 // Portable single-file recovery limits, not import/storage record limits.
 export const MAX_HISTORY_BACKUP_BYTES = 48 * 1024 * 1024;
 export const MAX_HISTORY_BACKUP_PAGES = 4096;
@@ -15,6 +17,7 @@ export interface HistoryRecord {
   kind: "post" | "message" | "data";
   id: string;
   value: Record<string, unknown>;
+  sourceOrdinal?: number;
 }
 export interface HistoryCheckpoint { runId: string; revision: string }
 export interface HistoryManifest {
@@ -24,6 +27,7 @@ export interface HistoryManifest {
   records: number;
   nextCursor: string | null;
   completed: boolean;
+  readerRevision?: string;
 }
 interface Box { iv: Uint8Array; ciphertext: ArrayBuffer }
 interface Head extends HistoryCheckpoint { owner: string; epoch: string; box: Box }
@@ -60,6 +64,17 @@ function validRecords(records: unknown): records is HistoryRecord[] {
 function validCursor(cursor: unknown): cursor is string | null {
   return cursor === null || typeof cursor === "string" && cursor.length > 0 && cursor.length <= 8192 &&
     encoder.encode(JSON.stringify(cursor)).byteLength <= 8192;
+}
+function decodedPage(value: unknown): {records: HistoryRecord[]; receipt: HistoryReceipt | null} {
+  const records = Array.isArray(value) ? value : (value as {records?: unknown})?.records;
+  if (!validRecords(records) || encoder.encode(JSON.stringify(records)).byteLength > MAX_HISTORY_PAGE_BYTES) {
+    throw new Error("The history records are malformed.");
+  }
+  if (Array.isArray(value)) return {records, receipt: null};
+  const payload = value as {version?: unknown; receipt?: unknown};
+  if (payload.version !== 2) throw new Error("The stored history page version is unsupported.");
+  validateHistoryReceipt(payload.receipt);
+  return {records, receipt: payload.receipt};
 }
 async function pageKey(hex: string) {
   const bytes = Uint8Array.from(hex.match(/../g)!, value => parseInt(value, 16));
@@ -162,9 +177,13 @@ export class HistoryStore {
       value.completed !== (value.nextCursor === null) || !/^[0-9a-f]{64}$/.test(value.keyHex)) {
       throw new Error("The history checkpoint is malformed.");
     }
+    if (value.readerRevision !== undefined && (typeof value.readerRevision !== "string" || !value.readerRevision || value.readerRevision.length > 100)) {
+      throw new Error("The history reader revision is malformed.");
+    }
     // Never expose the wrapped data key through the public checkpoint API.
     return { keyHex: value.keyHex, manifest: {version: 1, sourceSha256: value.sourceSha256,
-      pages: value.pages, records: value.records, nextCursor: value.nextCursor, completed: value.completed} };
+      pages: value.pages, records: value.records, nextCursor: value.nextCursor, completed: value.completed,
+      ...(value.readerRevision ? {readerRevision: value.readerRevision} : {})} };
   }
 
   async checkpoint(): Promise<{ checkpoint: HistoryCheckpoint; manifest: HistoryManifest } | null> {
@@ -233,9 +252,11 @@ export class HistoryStore {
       if (page.owner !== owner || page.epoch !== snapshot.epoch || page.runId !== history.head.runId || page.index !== index) {
         throw new Error("History recovery pages are mismatched.");
       }
-      const records = await store.decrypt(history.head.runId, "page/" + index, page.box, MAX_HISTORY_PAGE_BYTES, dataKey);
-      if (!validRecords(records)) throw new Error("The history recovery records are malformed.");
-      total += records.length;
+      const decoded = decodedPage(await store.decrypt(history.head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, dataKey));
+      if (decoded.receipt?.parserRevision !== manifest.readerRevision) {
+        throw new Error("The history reader receipt does not match its manifest.");
+      }
+      total += decoded.records.length;
     }
     if (total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
     cancelled(signal);
@@ -289,21 +310,36 @@ export class HistoryStore {
    * A retry using an old checkpoint fails instead of duplicating the page.
    */
   async append(sourceSha256: string, expected: HistoryCheckpoint | null,
-    records: HistoryRecord[], nextCursor: string | null) {
+    records: HistoryRecord[], nextCursor: string | null, receipt?: HistoryReceipt) {
     cancelled(this.signal);
     if (!/^[0-9a-f]{64}$/.test(sourceSha256) || !validRecords(records) ||
       !validCursor(nextCursor)) {
       throw new Error("The history page or source digest is invalid.");
     }
-    const bytes = encoder.encode(JSON.stringify(records));
-    if (bytes.byteLength > MAX_HISTORY_PAGE_BYTES) { bytes.fill(0); throw new Error("History pages must stay under 1 MiB."); }
+    expected = expected ? {...expected} : null;
+    receipt = receipt === undefined ? undefined : JSON.parse(JSON.stringify(receipt)) as HistoryReceipt;
+    const recordBytes = encoder.encode(JSON.stringify(records));
+    if (recordBytes.byteLength > MAX_HISTORY_PAGE_BYTES) { recordBytes.fill(0); throw new Error("History pages must stay under 1 MiB."); }
+    let bytes: Uint8Array;
     try {
-      if (!validRecords(JSON.parse(new TextDecoder().decode(bytes)))) {
-        throw new Error("History records must retain their shape when serialized.");
-      }
+      if (receipt !== undefined) {
+        validateHistoryReceipt(receipt);
+        if (encoder.encode(JSON.stringify(receipt)).byteLength > MAX_HISTORY_RECEIPT_BYTES) throw new Error("The receipt is too large.");
+        bytes = encoder.encode(JSON.stringify({version: 2, records: JSON.parse(new TextDecoder().decode(recordBytes)), receipt}));
+      } else bytes = recordBytes.slice();
+    } finally { recordBytes.fill(0); }
+    try {
+      let recordCount: number;
+      try { recordCount = decodedPage(JSON.parse(new TextDecoder().decode(bytes))).records.length; }
+      catch { throw new Error("History records must retain their shape when serialized."); }
+      if (bytes.byteLength > MAX_HISTORY_STORED_PAGE_BYTES) throw new Error("The stored history page is too large.");
       const { head, manifest, keyHex: existingKey } = await this.readHead();
       if (!sameCheckpoint(head, expected) || manifest && (manifest.sourceSha256 !== sourceSha256 ||
         manifest.completed || manifest.nextCursor === nextCursor)) throw conflict();
+      if (receipt ? receipt.requestCursor !== (manifest?.nextCursor ?? null) ||
+        !!head && manifest?.readerRevision !== receipt.parserRevision : manifest?.readerRevision !== undefined) {
+        throw new Error("The batch does not match the authenticated reader checkpoint.");
+      }
       const runId = head?.runId ?? crypto.randomUUID();
       const randomKey = existingKey ? null : crypto.getRandomValues(new Uint8Array(32));
       const keyHex = existingKey ?? Array.from(randomKey!, value => value.toString(16).padStart(2, "0")).join("");
@@ -311,7 +347,8 @@ export class HistoryStore {
       const dataKey = await pageKey(keyHex);
       const index = manifest?.pages ?? 0;
       const next: HistoryManifest = { version: 1, sourceSha256, pages: index + 1,
-        records: (manifest?.records ?? 0) + records.length, nextCursor, completed: nextCursor === null };
+        records: (manifest?.records ?? 0) + recordCount, nextCursor, completed: nextCursor === null,
+        ...(receipt ? {readerRevision: receipt.parserRevision} : {}) };
       if (!Number.isSafeInteger(next.records) || !Number.isSafeInteger(next.pages)) throw new Error("History counters exceeded their supported range.");
       const page: Page = { owner: this.owner, epoch: this.snapshot.epoch!, runId, index,
         box: await this.encrypt(runId, "page/" + index, bytes, dataKey) };
@@ -332,7 +369,7 @@ export class HistoryStore {
     } finally { bytes.fill(0); }
   }
 
-  async page(index: number): Promise<HistoryRecord[]> {
+  private async readPage(index: number) {
     const { head, manifest, keyHex } = await this.readHead();
     if (!head || !manifest || !Number.isSafeInteger(index) || index < 0 || index >= manifest.pages) {
       throw new Error("This history page does not exist.");
@@ -347,10 +384,12 @@ export class HistoryStore {
     });
     if (!page || page.owner !== this.owner || page.epoch !== this.snapshot.epoch ||
       page.runId !== head.runId || page.index !== index) throw new Error("The history page is missing or mismatched.");
-    const records = await this.decrypt(head.runId, "page/" + index, page.box, MAX_HISTORY_PAGE_BYTES, await pageKey(keyHex!));
-    if (!validRecords(records)) throw new Error("The history records are malformed.");
-    return records;
+    const decoded = decodedPage(await this.decrypt(head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, await pageKey(keyHex!)));
+    if (decoded.receipt?.parserRevision !== manifest.readerRevision) throw new Error("The history receipt is mismatched.");
+    return decoded;
   }
+  async page(index: number): Promise<HistoryRecord[]> { return (await this.readPage(index)).records; }
+  async receipt(index: number): Promise<HistoryReceipt | null> { return (await this.readPage(index)).receipt; }
 
   /** Rewrap the data key and swap the snapshot atomically. Pages remain encrypted
    * with their original non-extractable data key and do not need bulk rewriting.

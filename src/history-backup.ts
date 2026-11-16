@@ -1,5 +1,5 @@
 import { decode64, encode64, parseBackup, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
-import { HistoryStore, MAX_HISTORY_BACKUP_PAGES, MAX_HISTORY_PAGE_BYTES, type HistoryBackup } from "./history-store";
+import { HistoryStore, MAX_HISTORY_BACKUP_PAGES, MAX_HISTORY_STORED_PAGE_BYTES, type HistoryBackup } from "./history-store";
 import { HistoryBackupRequired, preparePreviewBackup } from "./preview-backup";
 import type { FamilyProfile } from "./profiles";
 import { saveSnapshot, unseal, type Snapshot } from "./vault";
@@ -8,8 +8,8 @@ import type { ImportedArchive } from "./social-model";
 const encoder = new TextEncoder();
 const MAX_RECOVERY_BYTES = 72 * 1024 * 1024;
 
-function aad(owner: string, capsule: Snapshot) {
-  return encoder.encode(JSON.stringify(["offline.history-backup.v3", owner, capsule.epoch,
+function aad(owner: string, capsule: Snapshot, version = 3) {
+  return encoder.encode(JSON.stringify(["offline.history-backup.v" + version, owner, capsule.epoch,
     capsule.revision, capsule.credential, encode64(capsule.salt)]));
 }
 function object(value: unknown): Record<string, unknown> {
@@ -44,7 +44,7 @@ function decodeHistory(value: unknown): HistoryBackup {
     pages: root.pages.map(raw => {
       const page = object(raw);
       if (!Number.isSafeInteger(page.index) || (page.index as number) < 0) throw new Error("The recovery page position is malformed.");
-      return {...binding(page), index: page.index as number, box: decodeBox(page.box, MAX_HISTORY_PAGE_BYTES)};
+      return {...binding(page), index: page.index as number, box: decodeBox(page.box, MAX_HISTORY_STORED_PAGE_BYTES)};
     }),
   };
 }
@@ -72,6 +72,7 @@ export async function prepareWorkspaceBackup(profile: FamilyProfile, expected: S
     history: {head: {...history.head, box: encodeBox(history.head.box)},
       pages: history.pages.map(page => ({...page, box: encodeBox(page.box)}))},
   };
+  const version = manifest?.readerRevision ? 4 : 3;
   const bytes = encoder.encode(JSON.stringify(payload));
   if (bytes.byteLength > MAX_RECOVERY_BYTES) { bytes.fill(0); throw new Error("This complete backup exceeds its supported size. Nothing was omitted."); }
   const capsule: Snapshot = {epoch: snapshot.epoch, revision: crypto.randomUUID(),
@@ -79,11 +80,11 @@ export async function prepareWorkspaceBackup(profile: FamilyProfile, expected: S
     iv: crypto.getRandomValues(new Uint8Array(12)), ciphertext: new ArrayBuffer(0)};
   try {
     capsule.ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv: capsule.iv,
-      additionalData: aad(profile.id, capsule)}, key, bytes);
+      additionalData: aad(profile.id, capsule, version)}, key, bytes);
   } finally { bytes.fill(0); }
   signal?.throwIfAborted();
   const outer = JSON.parse(serializeBackup(profile, capsule));
-  outer.version = 3;
+  outer.version = version;
   return JSON.stringify(outer);
 }
 
@@ -105,7 +106,7 @@ export async function openWorkspaceBackup(backup: PortableBackup, key: CryptoKey
   }
   if (backup.snapshot.ciphertext.byteLength > MAX_RECOVERY_BYTES + 16) throw new Error("The recovery capsule is too large.");
   const bytes = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: backup.snapshot.iv,
-    additionalData: aad(backup.profile.id, backup.snapshot)}, key, backup.snapshot.ciphertext));
+    additionalData: aad(backup.profile.id, backup.snapshot, backup.recoveryVersion ?? 3)}, key, backup.snapshot.ciphertext));
   try {
     signal?.throwIfAborted();
     const payload = object(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes)));
@@ -121,6 +122,7 @@ export async function openWorkspaceBackup(backup: PortableBackup, key: CryptoKey
     const archive = await unseal(backup.profile.id, original.snapshot, key);
     validateRecoveredArchive(archive);
     const manifest = await HistoryStore.verifyBackup(backup.profile.id, original.snapshot, key, history, signal);
+    if (!!manifest.readerRevision !== (backup.recoveryVersion === 4)) throw new Error("The recovery page format does not match its container.");
     if (archive.sourceSha256 && archive.sourceSha256 !== manifest.sourceSha256) throw new Error("The recovery sources do not match.");
     signal?.throwIfAborted();
     return {snapshot: original.snapshot, archive, history};

@@ -1,14 +1,14 @@
-# Encrypted history backups — v0.31.1
+# Encrypted history backups — v0.33.0
 
 This is a recovery prerequisite for full-history importing. The encrypted history store can now be backed up and restored through the existing Backup and Restore actions. The Facebook importer and feed/message/data views still use bounded previews; they do not produce or browse full-history pages yet.
 
 ## Formats and authentication
 
-Preview-only workspaces retain backup versions 1 (legacy) and 2. When additional history is detected, export uses version 3 instead of silently omitting it. Older Offline versions cannot open version-3 files; they remain compatible with preview-only files produced by this release.
+Preview-only workspaces retain backup versions 1 (legacy) and 2. Legacy history uses version 3; receipt-bearing reader history uses version 4. Export never silently omits additional history. Files requiring newer page formats are rejected by older applications; preview-only files remain compatible.
 
-Version 3 encrypts a recovery capsule with the existing workspace key and a fresh AES-GCM nonce. Its additional authenticated data has a separate `offline.history-backup.v3` protocol domain and binds the owner, archive generation, capsule revision, credential label and derivation salt. Changing version 3 to version 2 cannot turn the capsule into a valid old-format vault snapshot. The visible profile metadata remains outside the ciphertext, including the profile name; only the owner ID is an authentication boundary, as with earlier backups.
+Version 3 retains legacy history; version 4 carries reader receipts. Each encrypts a recovery capsule with the workspace key and a fresh AES-GCM nonce. Additional authenticated data uses separate `offline.history-backup.v3` / `.v4` domains and binds owner, generation, capsule revision, credential label and salt. Downgrading a version-4 header to version 3 or 2 fails authentication. Profile metadata, including the name, remains visible; only the owner ID is an authentication boundary, as with earlier backups.
 
-The capsule contains the original encrypted snapshot, encrypted history manifest and every encrypted page. The manifest retains the wrapped page key and resume cursor inside its original ciphertext. No plaintext history key is returned by the capture/checkpoint APIs. Original page bytes are preserved. The original snapshot and every history page are authenticated independently; owner, generation, run, position, page count, total record count and available source fingerprints must agree before a recovery write.
+The capsule contains the original encrypted snapshot, encrypted manifest and every encrypted page. Reader pages include an encrypted import receipt with input cursor, document position and any diagnostic. The manifest retains the wrapped page key, resume cursor and reader revision. No plaintext history key is returned by capture/checkpoint APIs. Original page bytes are preserved. Snapshot/page authentication, owner, generation, run, position, page/record counts, reader receipts and source fingerprints must agree before recovery writes.
 
 Capture checks the saved revision and history checkpoint and reads pages in one bounded read-only transaction. A competing checkpoint change rejects capture. A successful file is a coherent point-in-time copy; later writes are not included. Missing pages, orphaned runs, mismatched owner metadata and corrupted data reject the whole export.
 
@@ -21,12 +21,14 @@ The family catalog remains in localStorage. Its existing verified staging and be
 ## Single-file limits
 
 - At most 48 MiB combined ciphertext for the original snapshot, history manifest and pages.
-- At most 4,096 history pages, each retaining the existing 500-record / 1 MiB decoded page limits.
+- At most 4,096 history pages, each retaining the 500-record / 1 MiB record-array limit. Reader receipts add at most 16 KiB; stored page envelopes have a separate 1 MiB + 32 KiB bound.
 - At most 72 MiB encoded inner recovery payload. The existing 128 MiB native file boundary remains.
 
 These are recovery-file memory/safety limits, not new archive import caps or truncation rules. A larger bundle is refused as a whole. Preview-only formats retain their existing limits. Streaming/multipart recovery is still needed for larger histories; this release does not establish unlimited or production-ready full-history import.
 
 Backups contain neither original ZIPs nor media binaries. The original ZIP is still required for media access and future verified-source import continuation. Lock/unmount cancels pending export preparation; an encrypted native write already dispatched can finish.
+
+Vault schema 3 prevents older executables from rewriting receipt-bearing live history. It preserves existing ciphertext but blocks older binaries from reopening the upgraded vault. Preview versions 1/2 and legacy history version 3 remain readable; version-4 files require v0.33.0 or later. Keep an independent backup before testing an upgrade if downgrade access matters.
 
 ## Repeat verification
 

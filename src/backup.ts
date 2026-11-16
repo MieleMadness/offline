@@ -15,6 +15,7 @@ export interface PortableBackup {
   snapshot: Snapshot;
   /** Version 3 uses a separately authenticated recovery capsule, not a vault snapshot. */
   recovery?: true;
+  recoveryVersion?: 3 | 4;
 }
 
 export function encode64(bytes: Uint8Array): string {
@@ -74,7 +75,7 @@ export function parseBackup(contents: string): PortableBackup {
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3)) {
+  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== 4)) {
     throw new Error("This backup version or file type is unsupported.");
   }
   const owner = record(root.profile);
@@ -101,7 +102,7 @@ export function parseBackup(contents: string): PortableBackup {
   const cipher = decode64(meta.ciphertext, MAX_CIPHER_BYTES);
   if (cipher.byteLength < 16) throw new Error("This backup has no authenticated encrypted content.");
   return {
-    ...(root.version === 3 ? {recovery: true as const} : {}),
+    ...(root.version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4} : {}),
     profile: {
       id: owner.id, displayName: cleanProfileName(owner.displayName),
       accent: owner.accent as ProfileColor, createdAt: owner.createdAt,

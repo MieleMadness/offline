@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.33.0 — Encrypted history import coordination foundation
+
+- Add an explicit one-batch coordinator that authenticates the saved workspace and checkpoint, requests the exact saved cursor, validates canonical native data/provenance, and atomically commits records, encrypted receipts and continuation. Reject replay, stale generation/source/parser, overlapping calls and conflicting writers; ignore late results after cancellation.
+- Extend native protocol v2 with document index and raw source ordinal. Recompute source-position IDs before storage, including a fictional Unicode identity fixture checked independently by Rust and TypeScript.
+- Preserve per-document diagnostics in receipt-bearing encrypted pages without counting receipts as social records. Bind the reader revision in the encrypted manifest and prevent generic append from bypassing reader checkpoints. Retain legacy array-page compatibility.
+- Add authenticated version-4 recovery for receipt-bearing history, retaining old preview and version-3 history formats. Upgrade the live vault to schema 3 without rewriting ciphertext, blocking older writers that would discard reader metadata. Older executables cannot reopen an upgraded live vault.
+- Pass 170 frontend tests, 70 reported Rust passes (seven optional generated-fixture cases inactive, two model tests ignored), 23 isolated Edge checks and a local Windows release build. Import controls/page-backed views, native cooperative cancellation and end-to-end IPC/large-archive acceptance remain pending.
+
 ## v0.32.0 — Verified native history batch reader
 
 - Register the Windows `read_history_page` command: verify the expected whole-ZIP SHA-256, retain the same deny-write/delete file handle through reading, and return one bounded document window per call without extracting or modifying files.

@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 const MAX_RECORDS: usize = 500;
 const MAX_RECORD_BYTES: usize = 1024 * 1024;
-const REVISION: &str = "offline.facebook-records.v1";
+const REVISION: &str = "offline.facebook-records.v2";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -20,7 +20,8 @@ struct Cursor {
 }
 
 #[derive(Serialize)]
-pub struct HistoryRecord { kind: &'static str, id: String, value: Value }
+#[serde(rename_all = "camelCase")]
+pub struct HistoryRecord { kind: &'static str, id: String, source_ordinal: usize, value: Value }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +35,7 @@ pub struct HistoryPage {
     epoch: String,
     source_sha256: String,
     candidate_files: usize,
+    document_index: usize,
     document: Option<Document>,
     records: Vec<HistoryRecord>,
     next_cursor: Option<String>,
@@ -49,8 +51,8 @@ fn context(owner: &str, epoch: &str, source: &str, raw: Option<&str>) -> Result<
     let cursor = if let Some(raw) = raw {
         if raw.len() > 8192 { return Err("The history cursor is too large.".into()); }
         serde_json::from_str::<Cursor>(raw).map_err(|_| "The history cursor is malformed.")?
-    } else { Cursor {version: 1, parser_revision: REVISION.into(), owner: owner.into(), epoch: epoch.into(), source_sha256: source.into(), document: 0, offset: 0} };
-    if cursor.version != 1 || cursor.parser_revision != REVISION || cursor.owner != owner || cursor.epoch != epoch || cursor.source_sha256 != source ||
+    } else { Cursor {version: 2, parser_revision: REVISION.into(), owner: owner.into(), epoch: epoch.into(), source_sha256: source.into(), document: 0, offset: 0} };
+    if cursor.version != 2 || cursor.parser_revision != REVISION || cursor.owner != owner || cursor.epoch != epoch || cursor.source_sha256 != source ||
         cursor.document > MAX_ENTRIES || cursor.offset > MAX_TEXT_FILE_BYTES as usize {
         return Err("The history cursor does not match this workspace, source or parser.".into());
     }
@@ -71,7 +73,7 @@ impl<'a> Pager<'a> {
         let Some((kind, value)) = item else { return Ok(true); };
         let identity = serde_json::to_vec(&(REVISION, &self.cursor.source_sha256, self.entry, self.path, index))
             .map_err(|_| "Could not identify a history record.")?;
-        let record = HistoryRecord {kind, id: format!("{:x}", Sha256::digest(identity)), value};
+        let record = HistoryRecord {kind, id: format!("{:x}", Sha256::digest(identity)), source_ordinal: index, value};
         let size = serde_json::to_vec(&record).map_err(|_| "Could not encode a history record.")?.len();
         if size + 2 > MAX_RECORD_BYTES { return Err("One history record exceeds the 1 MiB page budget. Nothing was skipped.".into()); }
         let next_bytes = self.bytes + size + usize::from(!self.records.is_empty());
@@ -133,7 +135,7 @@ fn read_page<R: Read + Seek>(mut archive: ZipArchive<R>, mut cursor: Cursor) -> 
         return Err("The history cursor is beyond this archive.".into());
     }
     let mut result = HistoryPage {parser_revision: REVISION, owner: cursor.owner.clone(), epoch: cursor.epoch.clone(),
-        source_sha256: cursor.source_sha256.clone(), candidate_files: order.len(), document: None,
+        source_sha256: cursor.source_sha256.clone(), candidate_files: order.len(), document_index: cursor.document, document: None,
         records: Vec::new(), next_cursor: None, diagnostic: None};
     if cursor.document == order.len() { return Ok(result); }
     let entry = order[cursor.document];
@@ -193,6 +195,16 @@ mod tests {
     use std::{collections::HashSet, io::{Cursor as Memory, Write}};
     const OWNER: &str = "fictional-owner";
     const EPOCH: &str = "12345678-1234-4234-8234-123456789abc";
+    #[test]
+    fn unicode_identity_matches_the_frontend_contract_fixture() {
+        let fixture: Value = serde_json::from_str(include_str!("../../fixtures/history-reader-v2.json")).unwrap();
+        let cursor = context(OWNER, EPOCH, fixture["sourceSha256"].as_str().unwrap(), None).unwrap();
+        let path = fixture["document"]["sourcePath"].as_str().unwrap();
+        let mut pager = Pager::new(&cursor, 4, path);
+        pager.visit(0, Some(("post", fixture["records"][0]["value"].clone()))).unwrap();
+        assert_eq!(serde_json::to_value(pager.finish().unwrap().0.remove(0)).unwrap(), fixture["records"][0]);
+        assert_eq!(fixture["parserRevision"], REVISION);
+    }
     fn fixture(files: Vec<(String, Vec<u8>)>) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Memory::new(Vec::new()));
         for (name, body) in files {
@@ -312,7 +324,7 @@ mod tests {
         for field in ["owner", "epoch", "sourceSha256", "parserRevision", "version", "document", "offset", "unknown"] {
             let mut raw = serde_json::to_value(&base).unwrap();
             raw[field] = match field {
-                "version" => serde_json::json!(2), "document" => serde_json::json!(MAX_ENTRIES + 1),
+                "version" => serde_json::json!(9), "document" => serde_json::json!(MAX_ENTRIES + 1),
                 "offset" => serde_json::json!(MAX_TEXT_FILE_BYTES + 1), _ => serde_json::json!("different"),
             };
             assert!(context(OWNER, EPOCH, &source, Some(&raw.to_string())).is_err(), "{field}");

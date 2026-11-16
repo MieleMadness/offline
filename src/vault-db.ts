@@ -8,7 +8,8 @@ export const VAULT_STORES = [SNAPSHOTS, HISTORY_HEADS, HISTORY_PAGES];
 export function openVaultDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let blocked = false;
-    const request = indexedDB.open(VAULT_DATABASE, 2);
+    // Version gate protects receipt-bearing pages from older writers dropping reader metadata.
+    const request = indexedDB.open(VAULT_DATABASE, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(SNAPSHOTS)) db.createObjectStore(SNAPSHOTS);
