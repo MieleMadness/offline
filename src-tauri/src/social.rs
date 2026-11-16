@@ -297,9 +297,14 @@ fn message_part(lower: &str) -> u64 {
 /// long thread. Equal part numbers retain directory order; no folder names
 /// are copied into an unbounded secondary catalog.
 fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<usize>, String> {
+    balanced_text_order_checked(archive, || Ok(()))
+}
+
+fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, check: impl Fn() -> Result<(), String>) -> Result<Vec<usize>, String> {
     let mut groups: [VecDeque<usize>; 3] = Default::default();
     let mut message_pages = Vec::new();
     for index in 0..archive.len() {
+        check()?;
         let file = archive.by_index(index)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
         if file.is_dir() { continue; }

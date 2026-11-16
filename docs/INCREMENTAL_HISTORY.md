@@ -22,8 +22,8 @@ A page and its next checkpoint commit in one IndexedDB transaction. Stale revisi
 
 ## Remaining integration
 
-1. Integrate the [v0.32.0 Windows native reader](NATIVE_HISTORY_READER.md), which implements read-only JSON/HTML document windows, within-file continuation and cryptographic source checks. Add cooperative cancellation and efficient verified-source sessions before enabling imports. A selected path or matching inventory alone remains insufficient authentication.
-2. Connect the [coordinator](HISTORY_IMPORT_COORDINATOR.md) to UI lifecycle and coverage reporting. Its authenticated cursor, generation/source checks, position-derived identity validation and atomic commits are implemented; actual native IPC/crash recovery and lock/unmount wiring remain pending.
+1. The [Windows native reader](NATIVE_HISTORY_READER.md) now implements read-only JSON/HTML document windows, continuation, cryptographic checks and cancellable verified-source reuse. A selected path or matching inventory alone remains insufficient authentication. Measure large-archive costs before enabling imports.
+2. Connect the [coordinator](HISTORY_IMPORT_COORDINATOR.md) to UI lifecycle and coverage reporting. Its authenticated cursor, generation/source checks, position-derived identity validation and atomic commits are implemented; synthetic actual native IPC/encrypted-import acceptance passes in v0.34.0. Crash recovery and lock/unmount UI wiring remain pending.
 3. Complete native recovery acceptance and larger streaming/multipart backup before enabling durable full-history imports. Bounded version-3 history recovery, wrapped-key preservation and atomic restore are implemented in v0.31.1.
 4. Connect feed, Messenger, account-data browsing and search to bounded page reads. Preserve family isolation and meaningful progress without loading all pages into a single React object.
 5. Exercise interrupted imports, large real-world layouts, quota exhaustion and migration in native Windows WebView2. Complete independent security review before production claims.

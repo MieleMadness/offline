@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { createNativeHistoryReader, type NativeHistoryReader } from "./history-source";
+export type {NativeHistoryReader, NativeHistoryRequest} from "./history-source";
 import { validateRecoveredArchive } from "./backup";
 import { HistoryStore, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_RECORDS, type HistoryRecord } from "./history-store";
 import { HISTORY_READER_REVISION, parseReaderCursor, readerInt, readerMember, readerObject, readerText,
@@ -6,9 +7,6 @@ import { HISTORY_READER_REVISION, parseReaderCursor, readerInt, readerMember, re
 import { unseal, type Snapshot } from "./vault";
 
 const encoder = new TextEncoder();
-export interface NativeHistoryRequest {path: string; owner: string; epoch: string; expected: string; cursor: string | null}
-export type NativeHistoryReader = (request: NativeHistoryRequest) => Promise<unknown>;
-const nativeReader: NativeHistoryReader = request => invoke("read_history_page", {...request});
 const malformed = () => new Error("The history batch does not match its authenticated source position.");
 function exact(item: Record<string, unknown>, names: string[]) {
   if (Object.keys(item).length !== names.length || Object.keys(item).some(key => !names.includes(key))) throw malformed();
@@ -69,14 +67,14 @@ export class HistoryImportSession {
     private store: HistoryStore, private signal: AbortSignal, private reader: NativeHistoryReader) {}
 
   static async open(owner: string, snapshot: Snapshot, key: CryptoKey, signal: AbortSignal,
-    reader: NativeHistoryReader = nativeReader) {
+    reader?: NativeHistoryReader) {
     signal.throwIfAborted();
     const saved = structuredClone(snapshot);
     const archive = await unseal(owner, saved, key);
     validateRecoveredArchive(archive);
     if (!archive.sourceSha256 || !saved.epoch) throw new Error("Re-import and save this workspace with a verified source before continuing history.");
     const store = await HistoryStore.open(owner, saved, key, signal);
-    return new HistoryImportSession(owner, saved, archive.sourceSha256, store, signal, reader);
+    return new HistoryImportSession(owner, saved, archive.sourceSha256, store, signal, reader ?? createNativeHistoryReader(signal));
   }
 
   async step(path: string) {
@@ -91,7 +89,10 @@ export class HistoryImportSession {
         previous = await this.store.receipt(current.manifest.pages - 1);
         if (!previous) throw malformed();
         position(previous, current.manifest.nextCursor, this.owner, this.snapshot.epoch!, this.source);
-        if (current.manifest.completed) return {...current, receipt: previous};
+        if (current.manifest.completed) {
+          await this.reader.close?.().catch(() => { /* Completed data is already durable; native EOF retires its lease. */ });
+          return {...current, receipt: previous};
+        }
       }
       const requestCursor = current?.manifest.nextCursor ?? null;
       const input = parseReaderCursor(requestCursor, this.owner, this.snapshot.epoch!, this.source);
@@ -136,6 +137,7 @@ export class HistoryImportSession {
       }
       this.signal.throwIfAborted();
       const committed = await this.store.append(this.source, current?.checkpoint ?? null, records, nextRaw, ownedReceipt);
+      if (committed.manifest.completed) await this.reader.close?.().catch(() => { /* Native EOF already releases its handle. */ });
       return {...committed, receipt: ownedReceipt};
     } finally { this.pending = false; }
   }

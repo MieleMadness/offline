@@ -52,7 +52,7 @@ fn hash(file: &mut File) -> Result<String, String> {
         .map_err(|_| "Could not rewind local source.")?;
     Ok(format!("{:x}", digest.finalize()))
 }
-fn open_locked(path: &str) -> Result<File, String> {
+pub(crate) fn open_locked(path: &str) -> Result<File, String> {
     if !Path::new(path)
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("zip"))

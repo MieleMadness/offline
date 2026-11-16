@@ -2,11 +2,13 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**v0.34.0 cancellable history sources:** The encrypted import coordinator now verifies a source once, retains its read-only Windows handle and ZIP directory order between batches, and sends cancellation to native workers. Nine isolated native WebView2 checks passed, including real IPC/encrypted commits, verification cancellation and handle release. Full-history import controls and page-backed views remain unwired; parsing one bounded document is not immediately interruptible. See [verification and limits](docs/VERIFICATION_0.34.0.md).
+
 Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES.md#repeat-native-model-setup-acceptance) for fresh downloads, damaged-cache repair and reuse after restart. The interactive first-run UI remains pending.
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.33.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.34.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. This service is **not connected to import controls or page-backed views yet**. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 

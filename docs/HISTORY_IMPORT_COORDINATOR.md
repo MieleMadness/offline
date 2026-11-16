@@ -1,4 +1,4 @@
-# Encrypted history import coordinator — v0.33.0
+# Encrypted history import coordinator — v0.34.0
 
 `HistoryImportSession` connects the native batch protocol to encrypted history storage as an explicit one-batch service. It is not called by import controls yet. Existing feed/message/data views and normal ZIP imports still use bounded previews.
 
@@ -7,7 +7,11 @@ const session = await HistoryImportSession.open(owner, snapshot, key, controller
 const progress = await session.step(originalZipPath);
 ```
 
-There is no background loop. A caller must own the abort controller, stop the session on lock/switch/replacement, and request subsequent steps deliberately. The original filesystem path is supplied to each request and is not persisted in receipts or cursors. Native hashing itself remains non-cancellable; an aborted session ignores the eventual result and cannot commit it.
+There is no background loop. A caller must own the abort controller, stop the session on lock/switch/replacement, and request subsequent steps deliberately. Each step receives the original filesystem path; the default transport binds its first path and rejects retargeting. Paths and native tokens are not persisted in receipts or cursors.
+
+The default transport reserves an ephemeral context-bound native source, verifies it once and reuses its locked handle/directory order across windows. Abort signals send native cancellation even during verification; late reservations are released without opening a file. Errors and EOF release the source. A failed encrypted EOF commit can reopen and verify again for retry. Once committed, a completed session closes its transport. Callers must abort abandoned sessions, including after validation/storage failures, before leaving their workspace.
+
+Cancellation is cooperative: checks surround 1 MiB hash reads, native I/O, directory entries, 16 KiB decompressed chunks and record visits. An OS call or one bounded 4 MiB JSON/HTML parse must finish before its next check. Four reservations may exist at once; cancelled busy jobs retain capacity until the worker exits. Context-bound tokens protect routing, not saved-data access: the workspace encryption key is still required.
 
 ## Authentication and retry safety
 
@@ -32,8 +36,8 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 ## Not enabled or verified yet
 
 - Import controls, UI lifecycle ownership, coverage summaries and page-backed browsing/search are not wired.
-- Native cooperative cancellation and efficient verified-source sessions remain necessary; each current native request rehashes the complete ZIP.
-- Actual WebView2 IPC-to-native import/recovery, crash/power-loss recovery, large-archive performance and independent security review remain pending. Edge coordinator tests use a mocked native provider with a Rust-checked contract fixture; native ZIP verification is tested separately on Windows.
+- Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
+- Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.
 
-See [verification](VERIFICATION_0.33.0.md), [native protocol](NATIVE_HISTORY_READER.md), [recovery formats](HISTORY_BACKUPS.md) and [roadmap](ROADMAP.md).
+See [current verification](VERIFICATION_0.34.0.md), [coordinator foundation verification](VERIFICATION_0.33.0.md), [native protocol](NATIVE_HISTORY_READER.md), [recovery formats](HISTORY_BACKUPS.md) and [roadmap](ROADMAP.md).

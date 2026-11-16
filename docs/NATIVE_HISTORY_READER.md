@@ -1,8 +1,21 @@
-# Native history batch reader — v0.33.0 protocol v2
+# Native history batch reader — v0.34.0, protocol v2
 
-The registered `read_history_page` command is a Windows development foundation. The backend coordinator can call it, but import screens do not yet do so. The command itself never writes IndexedDB and does not remove normal preview limits. UI integration and page-backed views remain unfinished.
+The Windows reader is a development foundation. The backend coordinator now uses ephemeral verified-source sessions by default; import screens do not yet call the coordinator. Native commands never write IndexedDB or remove normal preview limits. UI integration and page-backed views remain unfinished.
 
-## Request and source validation
+## Default session transport
+
+1. `reserve_history_source({owner, epoch, expected})` validates context and returns a random ephemeral token.
+2. `open_history_source({token, path, owner, epoch, expected})` runs on a blocking worker. It opens a regular ZIP read-only with Windows deny-write/delete sharing, verifies SHA-256 and caches the validated ZIP/directory order using that same handle.
+3. `read_history_source({token, owner, epoch, expected, cursor})` reads a bounded window from that verified handle. No path or hash rescan is needed for later windows.
+4. `cancel_history_source({token, owner, epoch, expected})` signals a worker or releases an idle handle. EOF/errors retire the session automatically; missing-token cleanup is idempotent.
+
+Tokens are bound to workspace/generation/source and reject overlapping native work. They are routing capabilities for an explicitly opened original file, not encryption keys or proof of workspace authentication. The coordinator still authenticates saved data with its AES key. Tokens and filesystem paths exist only in memory.
+
+At most four reservations exist, including cancelled busy workers until their leases exit. Cancellation is checked around 1 MiB hash reads, native read/seek operations, directory entries, 16 KiB decompressed chunks and record visits. It cannot preempt one OS call or a bounded 4 MiB JSON/HTML parse. Directory sorting and other bounded processing finish before the next check. The ZIP and validated directory order are cached; each window still reparses one bounded document. Large-archive performance and memory are not established.
+
+The renderer transport releases late reservations, signals cancellation during opening/reading and rejects retargeting. It releases EOF before encrypted commit, allowing a failed commit to reopen/verify for retry. UI callers must abort abandoned sessions on lock/switch/replacement before these services are exposed in controls.
+
+## Legacy one-shot request and shared source validation
 
 ```ts
 invoke("read_history_page", {
@@ -16,7 +29,7 @@ invoke("read_history_page", {
 
 Every call validates context/cursor fields, opens the ZIP read-only with Windows deny-write/delete sharing, verifies its entire SHA-256 and reads through that retained handle. It does not reopen the path after hashing. All ZIP member names are checked before any candidate content is decoded, including unsafe names after the selected document. The existing 250,000-entry archive ceiling remains. No members are extracted and imported HTML is never executed or fetched.
 
-The native source-lock guarantee is currently Windows-only. Other platforms refuse this command rather than claim a stable verified source. The implementation rehashes the entire ZIP and rescans metadata on each call. It reparses one bounded source document for each window; it is not a persisted or streaming parser and may be slow on large archives. Cooperative cancellation during hashing and verified-source session reuse remain prerequisites for UI integration.
+The native source-lock guarantee is currently Windows-only. Other platforms refuse verified reading rather than claim a stable source. The legacy `read_history_page` command remains registered for compatibility and rehashes/rescans on every call without cooperative cancellation; the default coordinator uses the new session commands instead. Both retain the same protocol and parser limits.
 
 ## Response and continuation
 
@@ -42,7 +55,7 @@ The producer bypasses preview-only aggregate caps for posts, messages, conversat
 
 1. Wire the implemented [coordinator](HISTORY_IMPORT_COORDINATOR.md) into UI lifecycle: it authenticates the checkpoint, validates context/provenance and ignores late results after its signal is aborted. UI lock/switch/replacement must own that signal.
 2. Expose the coordinator's atomic record/receipt/cursor commits through bounded views and coverage reporting. Retry protection and durable receipts are implemented; never load all pages into one React object.
-3. Add cancellable native source sessions and measure large-archive costs; current hashing has no cooperative cancellation.
-4. Exercise actual Tauri IPC, crash/resume, quota failure, complete recovery and page-backed views in native WebView2. Larger streaming/multipart backups are still needed beyond the bounded version-3 recovery format.
+3. Measure large-archive costs and cancellation latency. Cancellable cached native sources are implemented, but bounded document reparsing remains.
+4. Extend the passing synthetic actual-IPC/encrypted-import checks to crash/resume, quota failure, complete interactive recovery and page-backed views in native WebView2. Larger streaming/multipart backups are still needed beyond the bounded version-3/4 recovery formats.
 
-See [verification](VERIFICATION_0.32.0.md), [incremental history](INCREMENTAL_HISTORY.md) and [roadmap](ROADMAP.md).
+See [current verification](VERIFICATION_0.34.0.md), [original reader verification](VERIFICATION_0.32.0.md), [incremental history](INCREMENTAL_HISTORY.md) and [roadmap](ROADMAP.md).

@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.34.0 — Native source lifecycle
+
+Run `scripts/verify-native-history.ps1` against the current debug executable built with `npx tauri build --debug --no-bundle --config scripts/native-history-qa.tauri.json`. It creates a hidden Offline window, isolated temporary WebView2 profile and fictional ZIP; it never selects an existing vault. Nine actual IPC checks verify wrong-SHA refusal, one source verification across encrypted 500+1 record commits, read-lock retention/release, cross-workspace cancellation refusal, cancellation racing verification, four-slot cleanup and unchanged ZIP bytes. Native unit tests deterministically verify hash cancellation and busy-slot retention. See [commands, results and remaining gates](VERIFICATION_0.34.0.md). UI lifecycle ownership, interactive recovery/crash handling and large-archive performance remain pending; cancellation cannot preempt one OS call or bounded JSON/HTML parse.
+
 ## v0.33.0 — Encrypted batch coordination
 
 Use fictional data only. Verify each committed batch resumes from its authenticated cursor, including within-file continuation, diagnostics and zero-record batches. Reject stale/foreign source, owner, generation, parser, positions and identities; late responses after cancellation must not write. Simulate quota failure and retry without duplicating records. Confirm competing sessions permit only one commit at a checkpoint. Recover receipt-bearing pages through version 4 and preserve diagnostics/resume state; refuse downgrade to version 3. Upgrade a version-2 vault without changing ciphertext and confirm older writers receive VersionError. Tests and isolated Edge storage acceptance pass; actual native IPC, UI lifecycle wiring, crash/power-loss recovery and full-history browsing remain pending.

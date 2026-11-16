@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.34.0 — Cancellable verified history sources
+
+- Add ephemeral Windows source sessions that verify SHA-256 once and retain the same read-only file handle and validated ZIP directory order across batches. Bind tokens to workspace/generation/source and refuse overlapping work.
+- Check cancellation during hashing, file I/O, directory traversal, bounded decompression and record visits. Release idle handles immediately; cancelled busy workers keep their capacity slot until they exit. Limit the registry to four sessions. OS calls and a bounded JSON/HTML parse remain nonpreemptible.
+- Use the session transport by default in the encrypted import coordinator. Clean up late reservations, errors, EOF and aborts; retain quota retry and reject path/workspace retargeting. No source path or token is persisted.
+- Pass 178 frontend tests, 77 reported Rust passes (seven optional generated-fixture cases inactive, two model tests ignored), the Windows release build and nine real native WebView2 checks with fictional data. The harness forwards every transport call to real IPC and checks encrypted 500+1 record commits, source reuse, cancellation and unchanged originals.
+- Keep full-history controls/views disabled pending UI lifecycle ownership, coverage reporting, native recovery/crash acceptance and large-archive measurement. Existing vault schema 3, backup formats, parser protocol and AI selection are unchanged. No GitHub build was triggered.
+
 ## v0.33.0 — Encrypted history import coordination foundation
 
 - Add an explicit one-batch coordinator that authenticates the saved workspace and checkpoint, requests the exact saved cursor, validates canonical native data/provenance, and atomically commits records, encrypted receipts and continuation. Reject replay, stale generation/source/parser, overlapping calls and conflicting writers; ignore late results after cancellation.

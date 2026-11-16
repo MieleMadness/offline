@@ -2,6 +2,13 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+#[path = "history_sources.rs"]
+pub(crate) mod sources;
+
+fn check_stop(stop: Option<&AtomicBool>) -> Result<(), String> {
+    if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) { Err("The history source session was cancelled.".into()) } else { Ok(()) }
+}
 
 const MAX_RECORDS: usize = 500;
 const MAX_RECORD_BYTES: usize = 1024 * 1024;
@@ -62,12 +69,14 @@ fn context(owner: &str, epoch: &str, source: &str, raw: Option<&str>) -> Result<
 struct Pager<'a> {
     cursor: &'a Cursor, entry: usize, path: &'a str,
     records: Vec<HistoryRecord>, bytes: usize, seen: usize, next: Option<usize>,
+    stop: Option<Arc<AtomicBool>>,
 }
 impl<'a> Pager<'a> {
     fn new(cursor: &'a Cursor, entry: usize, path: &'a str) -> Self {
-        Self {cursor, entry, path, records: Vec::new(), bytes: 2, seen: 0, next: None}
+        Self {cursor, entry, path, records: Vec::new(), bytes: 2, seen: 0, next: None, stop: None}
     }
     fn visit(&mut self, index: usize, item: Option<(&'static str, Value)>) -> Result<bool, String> {
+        check_stop(self.stop.as_deref())?;
         self.seen = index + 1;
         if index < self.cursor.offset { return Ok(true); }
         let Some((kind, value)) = item else { return Ok(true); };
@@ -127,10 +136,16 @@ fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), Str
     Ok(())
 }
 
-fn read_page<R: Read + Seek>(mut archive: ZipArchive<R>, mut cursor: Cursor) -> Result<HistoryPage, String> {
+fn read_page<R: Read + Seek>(mut archive: ZipArchive<R>, cursor: Cursor) -> Result<HistoryPage, String> {
     if archive.len() > MAX_ENTRIES { return Err("This ZIP exceeds the 250,000-entry safety limit.".into()); }
     // Validate the entire directory before reading any candidate, including paths after this batch.
     let order = balanced_text_order(&mut archive)?;
+    read_window(&mut archive, &order, cursor, None)
+}
+
+fn read_window<R: Read + Seek>(archive: &mut ZipArchive<R>, order: &[usize], mut cursor: Cursor,
+    stop: Option<Arc<AtomicBool>>) -> Result<HistoryPage, String> {
+    check_stop(stop.as_deref())?;
     if cursor.document > order.len() || cursor.document == order.len() && cursor.offset != 0 {
         return Err("The history cursor is beyond this archive.".into());
     }
@@ -147,10 +162,19 @@ fn read_page<R: Read + Seek>(mut archive: ZipArchive<R>, mut cursor: Cursor) -> 
     let mut bytes = Vec::new();
     if file.size() > MAX_TEXT_FILE_BYTES { result.diagnostic = Some("text-file-too-large"); }
     else {
-        file.by_ref().take(MAX_TEXT_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "Could not safely decode a history file.")?;
+        let mut chunk = [0_u8; 16 * 1024];
+        loop {
+            check_stop(stop.as_deref())?;
+            let count = file.read(&mut chunk).map_err(|_| "Could not safely decode a history file.")?;
+            if count == 0 { break; }
+            bytes.extend_from_slice(&chunk[..count]);
+            if bytes.len() as u64 > MAX_TEXT_FILE_BYTES { return Err("The history file exceeds its declared safety budget.".into()); }
+        }
         if bytes.len() as u64 > MAX_TEXT_FILE_BYTES { return Err("The history file exceeds its declared safety budget.".into()); }
     }
     let mut pager = Pager::new(&cursor, entry, &path);
+    pager.stop = stop.clone();
+    check_stop(stop.as_deref())?;
     if result.diagnostic.is_none() {
         if json {
             match serde_json::from_slice::<Value>(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)) {
@@ -161,6 +185,7 @@ fn read_page<R: Read + Seek>(mut archive: ZipArchive<R>, mut cursor: Cursor) -> 
             html::visit_history(&path, contents, |index, record| pager.visit(index, record))?;
         } else { result.diagnostic = Some("unsupported-html-encoding"); }
     }
+    check_stop(stop.as_deref())?;
     let (records, offset) = pager.finish()?;
     if records.is_empty() && result.diagnostic.is_none() { result.diagnostic = Some("no-recognized-records"); }
     result.records = records;

@@ -11,7 +11,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(faces::FaceSources::default())
-        .invoke_handler(tauri::generate_handler![archive::inspect_archive, social::read_social_archive, social::history::read_history_page, search::ai_text_search, search::ai_image_search, search::ai_embed_texts, search::ai_text_model_revision, search::ai_search_status, ai_pack::inspect_offline_ai_pack, search::ai_install_search_model, backup::read_encrypted_backup_file, backup::save_encrypted_backup_file, media::read_archive_image, media::read_archive_ai_image, media::list_archive_photos, faces::read_profile_archive, faces::open_face_source, faces::close_face_source, faces::read_face_photo, faces::face_models_ready, faces::download_face_models, faces::load_face_model])
+        .manage(social::history::sources::HistorySources::default())
+        .invoke_handler(tauri::generate_handler![archive::inspect_archive, social::read_social_archive, social::history::read_history_page, social::history::sources::reserve_history_source, social::history::sources::open_history_source, social::history::sources::read_history_source, social::history::sources::cancel_history_source, search::ai_text_search, search::ai_image_search, search::ai_embed_texts, search::ai_text_model_revision, search::ai_search_status, ai_pack::inspect_offline_ai_pack, search::ai_install_search_model, backup::read_encrypted_backup_file, backup::save_encrypted_backup_file, media::read_archive_image, media::read_archive_ai_image, media::list_archive_photos, faces::read_profile_archive, faces::open_face_source, faces::close_face_source, faces::read_face_photo, faces::face_models_ready, faces::download_face_models, faces::load_face_model])
         .run(tauri::generate_context!())
         .expect("failed to launch Offline desktop application");
 }
