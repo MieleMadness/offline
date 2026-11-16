@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.31.1 — Authenticated history backup and atomic recovery
+
+- Extend the actual Backup/Restore actions with a version-3 recovery container for workspaces with paginated history. Authenticate the original snapshot, checkpoint, every page, record counts and source consistency before export or persistence. Keep preview-only version-1/2 files compatible.
+- Bind the outer AES-GCM capsule to its protocol, owner, generation, revision and credential metadata. Reject version downgrade, relabelling, missing/duplicate/reordered pages and ciphertext corruption; retain encrypted page bytes and resume checkpoints without exposing page keys.
+- Restore the snapshot, checkpoint and pages in one IndexedDB transaction into an empty owner slot. Reject existing snapshots/orphans and competing restores; preserve all prior data after quota failures or cancellation.
+- Bound single-file recovery to 48 MiB combined snapshot/history ciphertext, 4,096 pages and a 72 MiB encoded inner payload. Oversized recovery fails without truncation. Full-history imports, page-backed browsing and larger streaming/multipart recovery remain unfinished.
+- Verify 135 frontend tests, 15 real Edge checks, restore-component rendering and a local unsigned Windows release build using fictional data only. Interactive native dialogs and installer acceptance remain pending.
+- The planned v0.31.0 TypeScript check caught two unchecked byte-array positions in fictional corruption fixtures. Correct those mutations and advance the patch; no production checks were relaxed.
+
 ## v0.30.1 — Consistent preview backups
 
 - Capture the current persisted snapshot and probe history existence in one read-only IndexedDB transaction. Reject stale/deleted generations and preview exports that would omit either incomplete or completed history. Detect orphaned/mislabelled pages using owner metadata and primary keys without reading record contents.

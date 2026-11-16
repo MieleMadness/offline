@@ -3,6 +3,10 @@ import type { FamilyProfile } from "./profiles";
 import type { Snapshot } from "./vault";
 import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES } from "./vault-db";
 
+export class HistoryBackupRequired extends Error {
+  constructor() { super("This workspace has additional history that preview backups cannot include. Nothing was exported."); }
+}
+
 /** Capture a coherent preview-only backup. This format cannot carry history pages.
  * Read the saved revision and history existence in one transaction so a competing
  * append/replacement cannot make an incomplete export look like a complete copy.
@@ -32,7 +36,7 @@ export async function preparePreviewBackup(profile: FamilyProfile,
           reject(new Error("This workspace changed. Reopen it before creating a backup.")); return;
         }
         if (hasHistory) {
-          reject(new Error("This workspace has additional history that preview backups cannot include. Complete history backup is not available yet. Nothing was exported.")); return;
+          reject(new HistoryBackupRequired()); return;
         }
         resolve(saved);
       };

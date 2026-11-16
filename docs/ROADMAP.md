@@ -1,11 +1,18 @@
 # Offline — Product Roadmap
 
+## v0.31.1 — Bounded complete-history recovery
+
+- [x] Add a separately authenticated version-3 recovery container with the original encrypted snapshot, checkpoint and every history page; preserve old preview formats.
+- [x] Verify all page bindings/counts and commit recovery atomically into an empty workspace; cover corruption, downgrade, competing writers, quota rollback, cancellation and credential rotation.
+- [x] Pass 135 frontend tests, 15 isolated Edge checks, restore-component visual inspection and the local Windows release build. See [verification](VERIFICATION_0.31.1.md).
+- [ ] Native dialog/end-to-end WebView2 recovery acceptance, larger streaming/multipart backup, resumable native import batches and page-backed browsing/search remain pending. The importer still uses bounded previews.
+
 ## v0.30.1 — Backup completeness prerequisite
 
 - [x] Atomically capture a current saved preview and refuse exports that would omit additional history, including incomplete runs and orphaned pages.
 - [x] Preserve owner isolation, old preview backup compatibility and cancellation before native write dispatch; cover concurrency and storage failures with fictional tests.
 - [x] Verify 120 frontend tests, Windows native tests/release build and real Edge IndexedDB acceptance. See [verification details](VERIFICATION_0.30.1.md).
-- [ ] Complete encrypted history backup/restore and resumable native record batches before enabling full-history imports. This release is a guard, not the complete history backup format.
+- [x] Follow with bounded encrypted history recovery in v0.31.1. Larger recovery and resumable native record batches still precede full-history release claims.
 
 ## v0.29.0 — HTML card text compatibility
 

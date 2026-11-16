@@ -3,6 +3,9 @@ import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORE
 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
 export const MAX_HISTORY_PAGE_BYTES = 1024 * 1024;
+// Portable single-file recovery limits, not import/storage record limits.
+export const MAX_HISTORY_BACKUP_BYTES = 48 * 1024 * 1024;
+export const MAX_HISTORY_BACKUP_PAGES = 4096;
 const encoder = new TextEncoder();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const conflict = () => new Error("The workspace or import checkpoint changed. Reopen it before continuing.");
@@ -25,6 +28,24 @@ export interface HistoryManifest {
 interface Box { iv: Uint8Array; ciphertext: ArrayBuffer }
 interface Head extends HistoryCheckpoint { owner: string; epoch: string; box: Box }
 interface Page { owner: string; epoch: string; runId: string; index: number; box: Box }
+export interface HistoryBackup { head: Head; pages: Page[] }
+
+function backupSize(snapshot: Snapshot, history: HistoryBackup): number {
+  if (!(snapshot?.ciphertext instanceof ArrayBuffer) || !Array.isArray(history?.pages) ||
+    history.pages.length < 1 || history.pages.length > MAX_HISTORY_BACKUP_PAGES) {
+    throw new Error("The history recovery bundle is invalid or too large.");
+  }
+  let size = snapshot.ciphertext.byteLength;
+  for (const item of [history.head, ...history.pages]) {
+    if (!(item?.box?.iv instanceof Uint8Array) || item.box.iv.byteLength !== 12 ||
+      !(item.box.ciphertext instanceof ArrayBuffer) || item.box.ciphertext.byteLength < 16) {
+      throw new Error("The history recovery ciphertext is malformed.");
+    }
+    size += item.box.ciphertext.byteLength;
+    if (size > MAX_HISTORY_BACKUP_BYTES) throw new Error("This history backup exceeds the 48 MiB encrypted-data limit. Nothing was omitted.");
+  }
+  return size;
+}
 
 function cancelled(signal?: AbortSignal) { signal?.throwIfAborted(); }
 function sameCheckpoint(head: Head | undefined, expected: HistoryCheckpoint | null) {
@@ -125,7 +146,12 @@ export class HistoryStore {
       const request = tx.objectStore(HISTORY_HEADS).get(this.owner);
       request.onsuccess = () => done(request.result);
     });
-    if (!head) return {};
+    if (head === undefined) return {};
+    return {head, ...await this.decodeHead(head)};
+  }
+
+  private async decodeHead(head: Head): Promise<{manifest: HistoryManifest; keyHex: string}> {
+    if (!head) throw conflict();
     if (head.owner !== this.owner || head.epoch !== this.snapshot.epoch ||
       !uuid.test(head.runId) || !uuid.test(head.revision)) throw conflict();
     const value = await this.decrypt(head.runId, "manifest", head.box, 16 * 1024) as HistoryManifest & { keyHex: string };
@@ -137,13 +163,126 @@ export class HistoryStore {
       throw new Error("The history checkpoint is malformed.");
     }
     // Never expose the wrapped data key through the public checkpoint API.
-    return { head, keyHex: value.keyHex, manifest: {version: 1, sourceSha256: value.sourceSha256,
+    return { keyHex: value.keyHex, manifest: {version: 1, sourceSha256: value.sourceSha256,
       pages: value.pages, records: value.records, nextCursor: value.nextCursor, completed: value.completed} };
   }
 
   async checkpoint(): Promise<{ checkpoint: HistoryCheckpoint; manifest: HistoryManifest } | null> {
     const { head, manifest } = await this.readHead();
     return head && manifest ? { checkpoint: { runId: head.runId, revision: head.revision }, manifest } : null;
+  }
+
+  /** Capture ciphertext at one checkpoint, with bounded memory and no plaintext key export. */
+  async captureBackup(): Promise<{snapshot: Snapshot; history: HistoryBackup | null; manifest?: HistoryManifest}> {
+    const {head} = await this.readHead();
+    const captured = await this.transaction<{snapshot: Snapshot; history: HistoryBackup | null}>("readonly", (tx, done, fail) => {
+      let saved: Snapshot;
+      let count = 0;
+      let bytes = 0;
+      const pages: Page[] = [];
+      const current = tx.objectStore(HISTORY_HEADS).get(this.owner);
+      current.onsuccess = () => {
+        if (!sameCheckpoint(current.result, head ?? null)) { fail(conflict()); return; }
+        const snapshot = tx.objectStore(SNAPSHOTS).get(this.owner);
+        snapshot.onsuccess = () => { saved = snapshot.result; bytes += saved.ciphertext.byteLength; };
+        const table = tx.objectStore(HISTORY_PAGES);
+        const indexed = table.index("owner").count(this.owner);
+        indexed.onsuccess = () => { count = indexed.result; };
+        const request = table.openCursor(IDBKeyRange.bound([this.owner], [this.owner, []], false, true));
+        request.onsuccess = () => {
+          try {
+            const cursor = request.result;
+            if (!cursor) {
+              if (count !== pages.length || !head && pages.length) throw new Error("History pages are missing or orphaned.");
+              done({snapshot: saved, history: head ? {head: current.result, pages} : null}); return;
+            }
+            const page = cursor.value as Page;
+            if (!head || page?.owner !== this.owner || page.epoch !== this.snapshot.epoch || page.runId !== head.runId ||
+              page.index !== pages.length || JSON.stringify(cursor.primaryKey) !== JSON.stringify([this.owner, head.runId, page.index]) ||
+              !(page.box?.ciphertext instanceof ArrayBuffer)) throw new Error("History pages are missing or mismatched.");
+            bytes += page.box.ciphertext.byteLength;
+            if (pages.length >= MAX_HISTORY_BACKUP_PAGES || bytes > MAX_HISTORY_BACKUP_BYTES) {
+              throw new Error("This history backup exceeds its supported size. Nothing was omitted.");
+            }
+            pages.push(page); cursor.continue();
+          } catch (cause) { fail(cause instanceof Error ? cause : conflict()); }
+        };
+      };
+    });
+    const manifest = captured.history
+      ? await HistoryStore.verifyBackup(this.owner, captured.snapshot, this.key, captured.history, this.signal) : undefined;
+    cancelled(this.signal);
+    return {...captured, manifest};
+  }
+
+  /** Authenticate every page and the complete manifest before persistence or export. */
+  static async verifyBackup(owner: string, snapshot: Snapshot, key: CryptoKey, history: HistoryBackup, signal?: AbortSignal) {
+    backupSize(snapshot, history);
+    if (!snapshot.epoch || !uuid.test(snapshot.epoch) || !/^[a-zA-Z0-9-]{1,100}$/.test(owner)) throw conflict();
+    cancelled(signal);
+    const archive = await unseal(owner, snapshot, key);
+    const store = new HistoryStore(owner, snapshot, key, signal);
+    const {manifest, keyHex} = await store.decodeHead(history.head);
+    if (archive?.sourceSha256 !== undefined && archive.sourceSha256 !== manifest.sourceSha256) {
+      throw new Error("The preview and history source fingerprints do not match.");
+    }
+    if (history.pages.length !== manifest.pages) throw new Error("The history backup is incomplete.");
+    const dataKey = await pageKey(keyHex);
+    let total = 0;
+    for (const [index, page] of history.pages.entries()) {
+      if (page.owner !== owner || page.epoch !== snapshot.epoch || page.runId !== history.head.runId || page.index !== index) {
+        throw new Error("History recovery pages are mismatched.");
+      }
+      const records = await store.decrypt(history.head.runId, "page/" + index, page.box, MAX_HISTORY_PAGE_BYTES, dataKey);
+      if (!validRecords(records)) throw new Error("The history recovery records are malformed.");
+      total += records.length;
+    }
+    if (total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
+    cancelled(signal);
+    return manifest;
+  }
+
+  /** Restore only into an empty owner slot, in one all-or-nothing transaction. */
+  static async restoreBackup(owner: string, snapshot: Snapshot, key: CryptoKey, history: HistoryBackup, signal?: AbortSignal) {
+    backupSize(snapshot, history);
+    const copy = structuredClone({snapshot, history});
+    await HistoryStore.verifyBackup(owner, copy.snapshot, key, copy.history, signal);
+    const db = await openVaultDatabase();
+    try {
+      cancelled(signal);
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(VAULT_STORES, "readwrite");
+        let failure: unknown;
+        let pending = 4;
+        const abort = () => { try { tx.abort(); } catch { /* Already completed. */ } };
+        const clean = () => signal?.removeEventListener("abort", abort);
+        tx.oncomplete = () => { clean(); resolve(); };
+        tx.onabort = () => { clean(); reject(failure ?? signal?.reason ?? tx.error ?? conflict()); };
+        signal?.addEventListener("abort", abort, {once: true});
+        if (signal?.aborted) { abort(); return; }
+        const check = (request: IDBRequest<IDBValidKey | undefined>) => {
+          request.onsuccess = () => {
+            if (request.result !== undefined) {
+              failure = new Error("This workspace already has saved data. Nothing was replaced."); abort(); return;
+            }
+            if (--pending !== 0) return;
+            try {
+              tx.objectStore(SNAPSHOTS).add(copy.snapshot, owner);
+              tx.objectStore(HISTORY_HEADS).add(copy.history.head, owner);
+              for (const page of copy.history.pages) {
+                tx.objectStore(HISTORY_PAGES).add(page, [owner, copy.history.head.runId, page.index]);
+              }
+            } catch (cause) { failure = cause; abort(); }
+          };
+        };
+        try {
+          check(tx.objectStore(SNAPSHOTS).getKey(owner));
+          check(tx.objectStore(HISTORY_HEADS).getKey(owner));
+          check(tx.objectStore(HISTORY_PAGES).index("owner").getKey(owner));
+          check(tx.objectStore(HISTORY_PAGES).getKey(IDBKeyRange.bound([owner], [owner, []], false, true)));
+        } catch (cause) { failure = cause; abort(); }
+      });
+    } finally { db.close(); }
   }
 
   /** Encrypt one bounded page, then atomically commit it with its next cursor.

@@ -52,7 +52,7 @@ export default function RestoreBackup({ onCancel, onRestore }: {
         </button>
       </div>
       <h1>Restore a saved memory<span>.</span></h1>
-      <p className="soc-restore-lead">Bring an encrypted Offline preview back to this computer. The original Facebook ZIP is not part of the backup.</p>
+      <p className="soc-restore-lead">Recover an encrypted Offline workspace on this computer. The original Facebook ZIP is not part of the backup.</p>
       <section className="soc-restore-surface" aria-label="Encrypted backup recovery">
         <div className="soc-restore-step">
           <FileLock2 size={25} aria-hidden="true"/>
@@ -63,7 +63,7 @@ export default function RestoreBackup({ onCancel, onRestore }: {
         </button>
         {backup && <form className="soc-restore-form" onSubmit={submit}>
           <div className="soc-restore-owner"><strong>{backup.profile.displayName}</strong>
-            <span>Encrypted preview · {backup.snapshot.credential === "pin" ? "PIN" : "passphrase"} required</span></div>
+            <span>{backup.recovery ? "Encrypted preview and history" : "Encrypted preview"} · {backup.snapshot.credential === "pin" ? "PIN" : "passphrase"} required</span></div>
           <label htmlFor="soc-recovery-secret">{backup.snapshot.credential === "pin" ? "Original PIN" : "Original passphrase"}</label>
           <input id="soc-recovery-secret" autoFocus type="password" required autoComplete="off"
             inputMode={backup.snapshot.credential === "pin" ? "numeric" : "text"}
@@ -71,7 +71,7 @@ export default function RestoreBackup({ onCancel, onRestore }: {
           <button type="submit" className="soc-primary" disabled={busy || !secret}>
             <LockKeyhole size={17} aria-hidden="true"/>{busy ? "Verifying…" : "Verify and restore profile"}
           </button>
-          <p>Existing saved copies are never replaced. If this profile already exists without a saved copy, Offline can recover its preview.</p>
+          <p>Existing saved copies are never replaced. If this profile already exists without a saved copy, Offline can recover its saved archive.</p>
         </form>}
         {error && <div className="soc-restore-error" role="alert"><Info size={17} aria-hidden="true"/>{error}</div>}
       </section>

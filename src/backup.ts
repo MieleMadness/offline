@@ -13,9 +13,11 @@ const CHUNK = 24_576; // divisible by 3 and 4, so chunked base64 is seamless
 export interface PortableBackup {
   profile: FamilyProfile;
   snapshot: Snapshot;
+  /** Version 3 uses a separately authenticated recovery capsule, not a vault snapshot. */
+  recovery?: true;
 }
 
-function encode64(bytes: Uint8Array): string {
+export function encode64(bytes: Uint8Array): string {
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += CHUNK) {
     const part = bytes.subarray(offset, offset + CHUNK);
@@ -26,7 +28,7 @@ function encode64(bytes: Uint8Array): string {
   return chunks.join("");
 }
 
-function decode64(raw: unknown, maxBytes: number): Uint8Array {
+export function decode64(raw: unknown, maxBytes: number): Uint8Array {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > Math.ceil(maxBytes / 3) * 4 + 4
     || raw.length % 4 !== 0 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(raw)) {
     throw new Error("This backup contains invalid encrypted data.");
@@ -72,7 +74,7 @@ export function parseBackup(contents: string): PortableBackup {
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2)) {
+  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3)) {
     throw new Error("This backup version or file type is unsupported.");
   }
   const owner = record(root.profile);
@@ -84,7 +86,7 @@ export function parseBackup(contents: string): PortableBackup {
     throw new Error("This backup has invalid profile information.");
   }
   const meta = record(root.snapshot);
-  if ((root.version === 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
+  if ((root.version >= 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
     throw new Error("This backup has unsupported encryption metadata.");
   }
   if (typeof meta.revision !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(meta.revision)
@@ -99,6 +101,7 @@ export function parseBackup(contents: string): PortableBackup {
   const cipher = decode64(meta.ciphertext, MAX_CIPHER_BYTES);
   if (cipher.byteLength < 16) throw new Error("This backup has no authenticated encrypted content.");
   return {
+    ...(root.version === 3 ? {recovery: true as const} : {}),
     profile: {
       id: owner.id, displayName: cleanProfileName(owner.displayName),
       accent: owner.accent as ProfileColor, createdAt: owner.createdAt,

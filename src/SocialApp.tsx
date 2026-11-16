@@ -27,7 +27,7 @@ import { sameInventory, photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
 import { recoveredProfileName, validateRecoveredArchive, type PortableBackup } from "./backup";
-import { preparePreviewBackup } from "./preview-backup";
+import { openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace } from "./history-backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
@@ -101,10 +101,9 @@ export default function SocialApp() {
     if (!known && profiles.length >= 20) throw new Error("This library already has 20 profiles.");
     // Verify owner-bound decryption and the decoded schema BEFORE a persistent write.
     const key = await deriveKey(secret, backup.snapshot.salt);
-    let decoded: ImportedArchive;
-    try { decoded = await unseal(owner.id, backup.snapshot, key); }
+    let recovered;
+    try { recovered = await openWorkspaceBackup(backup, key); }
     catch { throw new Error("Incorrect PIN or passphrase, or the backup is damaged."); }
-    validateRecoveredArchive(decoded);
     if (await loadSnapshot(owner.id)) {
       throw new Error("This profile already has an encrypted saved preview. Nothing was replaced.");
     }
@@ -115,7 +114,7 @@ export default function SocialApp() {
     // snapshot cannot be saved, restore the previous family catalog.
     await commitCatalogBackedChange(profiles, activeProfileId,
       recoveredProfiles, owner.id,
-      () => saveSnapshot(owner.id, backup.snapshot, null));
+      () => restoreRecoveredWorkspace(owner.id, recovered, key));
     if (!known) setProfiles(recoveredProfiles);
     setArchivesByProfile(current => {
       const next = { ...current };
@@ -368,7 +367,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.signal.throwIfAborted();
       if (typeof target !== "string") return;
-      const content = await preparePreviewBackup(activeProfile, snapshot, operation.signal);
+      const content = await prepareWorkspaceBackup(activeProfile, snapshot, unlocked.key, operation.signal);
       operation.signal.throwIfAborted();
       await invoke("save_encrypted_backup_file", { path: target, content });
       if (!operation.signal.aborted) {
@@ -463,7 +462,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.30.1 · Development preview</span>
+        <span className="soc-version">Offline v0.31.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">

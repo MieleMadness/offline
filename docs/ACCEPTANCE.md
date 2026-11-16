@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.31.1 — Complete history recovery
+
+Use fictional data only. Export a workspace with multiple encrypted history pages and a paused checkpoint. Verify version 3 is shown as preview and history, restore into an empty workspace, compare every page/checkpoint and resume without duplicating earlier pages. Repeat with a completed run and after a credential change. Reject the wrong secret/owner, modified metadata/ciphertext, downgrade, missing/reordered/duplicate pages and occupied/orphaned destinations. Force a later page-write failure and verify the snapshot, head and earlier pages all roll back. Other family workspaces must remain intact. Oversized export must refuse the whole backup without omitting pages. Verify legacy preview recovery still works. Real Edge storage and a component with mocked native reads pass; actual native dialogs, complete interactive WebView2 recovery and large-bundle memory acceptance remain pending.
+
 ## v0.30.1 — Preview backup completeness
 
 With fictional data, export and restore a preview-only encrypted workspace. Verify that a concurrent saved-revision change refuses a stale export, and additional history (including a paused run) refuses preview-only export without changing records or creating a backup file. Another workspace's history must not block this workspace. Closing/switching the workspace while the save dialog or storage check is pending must prevent later native write dispatch; a write already dispatched may finish. Confirm the existing error alert is readable and announced, cancellation is quiet, and no success message appears after leaving the workspace. Actual native-dialog/visual acceptance remains pending; unit and isolated Edge storage acceptance do not establish it.

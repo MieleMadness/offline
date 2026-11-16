@@ -16,10 +16,15 @@ await fs.access(edgeExecutable);
 const bundle = await build({stdin: {resolveDir: root, contents: `
   export {preparePreviewBackup} from './src/preview-backup';
   export {parseBackup} from './src/backup';
-  export {seal,unseal,saveSnapshot,loadSnapshot} from './src/vault';
+  export {seal,unseal,saveSnapshot,loadSnapshot,deleteSnapshot} from './src/vault';
+  export {prepareWorkspaceBackup,openWorkspaceBackup,restoreRecoveredWorkspace} from './src/history-backup';
+  export {default as React} from 'react';
+  export {createRoot} from 'react-dom/client';
+  export {default as RestoreBackup} from './src/components/RestoreBackup';
   export {HistoryStore} from './src/history-store';
   export * from './src/vault-db';
-`}, bundle: true, write: false, format: 'iife', globalName: 'OfflineBackupQA', platform: 'browser'});
+`}, bundle: true, write: false, format: 'iife', globalName: 'OfflineBackupQA', platform: 'browser', jsx: 'automatic',
+  define: {'process.env.NODE_ENV': '"production"'}});
 const server = http.createServer((_req, res) => {
   res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Offline fictional backup acceptance</title>');
 });
@@ -79,10 +84,13 @@ try {
   assert.ok(context.url === url && context.state === 'complete' && context.secure, JSON.stringify(context));
   const loaded = await command('Runtime.evaluate', {expression: bundle.outputFiles[0].text + '\n;true', returnByValue: true});
   if (loaded.exceptionDetails) throw Error(loaded.exceptionDetails.exception?.description ?? loaded.exceptionDetails.text);
+  await command('Emulation.setDeviceMetricsOverride', {width: 1320, height: 820, deviceScaleFactor: 1, mobile: false});
+  const css = await fs.readFile(path.join(root, 'src/social.css'), 'utf8');
+  await command('Runtime.evaluate', {expression: `(()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(css)};document.head.append(s)})()`});
   const result = await command('Runtime.evaluate', {awaitPromise: true, returnByValue: true, expression: `(async()=>{
     const q=OfflineBackupQA, checks=[];
     function ok(value,label){if(!value)throw Error(label);checks.push(label)}
-    async function blocked(action,match){try{await action()}catch(e){if(match.test(e.message))return;throw e}throw Error('Expected rejection')}
+    async function blocked(action,match){try{await action()}catch(e){if(match.test(e.message||e.name||''))return;throw e}throw Error('Expected rejection')}
     const profile={id:'fictional-browser-owner',displayName:'Fictional',accent:'#3B748B',createdAt:1};
     const archive={report:{archiveName:'fictional.zip',formatHint:'JSON',totalFiles:0,totalUncompressedBytes:0,displayedFiles:0,entries:[],sections:[]},social:{posts:[],conversations:[],dataCategories:[],filesRead:0,jsonFilesRead:0,htmlFilesRead:0,formatHint:'JSON',filesSkipped:0,warnings:['Private fictional acceptance text']}};
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -108,10 +116,49 @@ try {
     const db=await q.openVaultDatabase();
     await new Promise((resolve,reject)=>{const tx=db.transaction(q.HISTORY_PAGES,'readwrite');tx.objectStore(q.HISTORY_PAGES).put({owner:'fictional-wrong-owner'},[profile.id,crypto.randomUUID(),0]);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});db.close();
     await blocked(()=>q.preparePreviewBackup(profile,next),/additional history/);ok(true,'Primary-key probe detects a mislabelled orphan page');
+    const fullProfile={...profile,id:'fictional-full-history-owner'};
+    const fullSnapshot=await q.seal(fullProfile.id,archive,key,snapshot.salt);
+    await q.saveSnapshot(fullProfile.id,fullSnapshot,null);
+    const fullStore=await q.HistoryStore.open(fullProfile.id,fullSnapshot,key);
+    const row=[{kind:'message',id:'fictional-history-message',value:{text:'Private fictional page'}}];
+    const first=await fullStore.append('c'.repeat(64),null,row,'part-1');
+    const checkpoint=await fullStore.append('c'.repeat(64),first.checkpoint,row,'resume-after-recovery');
+    const fullContent=await q.prepareWorkspaceBackup(fullProfile,fullSnapshot,key);
+    ok(JSON.parse(fullContent).version===3&&!fullContent.includes('Private fictional page'),'Version-3 complete history container contains no plaintext records');
+    const downgraded=JSON.parse(fullContent);downgraded.version=2;
+    await blocked(()=>q.openWorkspaceBackup(q.parseBackup(JSON.stringify(downgraded)),key),/OperationError/i);ok(true,'History container downgrade cannot discard pages');
+    const fullRecovery=await q.openWorkspaceBackup(q.parseBackup(fullContent),key);
+    await q.deleteSnapshot(fullProfile.id,fullSnapshot.revision);
+    const add=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(value,...args){if(this.name===q.HISTORY_PAGES&&value.index===1)throw new DOMException('Fictional quota failure','QuotaExceededError');return add.call(this,value,...args)};
+    try{await blocked(()=>q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key),/Fictional quota/)}finally{IDBObjectStore.prototype.add=add}
+    ok(await q.loadSnapshot(fullProfile.id)===null,'Real IndexedDB transaction rolls the snapshot back on a later page failure');
+    await q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key);
+    const restored=await q.HistoryStore.open(fullProfile.id,fullRecovery.snapshot,key);
+    ok(JSON.stringify(await restored.checkpoint())===JSON.stringify(checkpoint)&&JSON.stringify(await restored.page(1))===JSON.stringify(row),'Complete encrypted history and resume cursor recover in real IndexedDB');
+    ok((await restored.append('c'.repeat(64),checkpoint.checkpoint,row,null)).manifest.records===3,'Recovered history can resume without losing earlier pages');
+    await blocked(()=>q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key),/already has saved data/);ok(true,'Complete recovery cannot replace an occupied workspace');
+    // Component smoke only: native dialog/file reads are mocked to the generated fictional backup.
+    window.__TAURI_INTERNALS__={invoke:async command=>{
+      if(command==='plugin:dialog|open')return 'fictional.offlinevault';
+      if(command==='read_encrypted_backup_file')return fullContent;
+      throw Error('Unexpected native command in fictional component test: '+command);
+    }};
+    const host=document.createElement('div');document.body.append(host);
+    q.createRoot(host).render(q.React.createElement(q.RestoreBackup,{onCancel:()=>{},onRestore:async()=>{throw Error('Native restore was not requested by this test')}}));
+    let choose;
+    for(let i=0;i<80&&!choose;i++){await new Promise(resolve=>setTimeout(resolve,20));choose=[...document.querySelectorAll('button')].find(button=>button.textContent==='Choose backup file')}
+    if(!choose)throw Error('Restore component did not render');choose.click();
+    for(let i=0;i<80&&!document.querySelector('#soc-recovery-secret');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    ok(!!document.querySelector('#soc-recovery-secret')&&document.body.textContent.includes('Encrypted preview and history'),'Restore component identifies a history backup using mocked native reads');
     return {checks,browser:navigator.userAgent,origin:location.origin,fictionalDataOnly:true};
   })()`});
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  assert.equal(result.result.value.checks.length, 8);
+  assert.equal(result.result.value.checks.length, 15);
+  if (process.env.OFFLINE_BACKUP_SCREENSHOT) {
+    const capture = await command('Page.captureScreenshot', {format: 'png'});
+    await fs.writeFile(process.env.OFFLINE_BACKUP_SCREENSHOT, Buffer.from(capture.data, 'base64'));
+  }
   console.log(JSON.stringify(result.result.value, null, 2));
 } finally {
   if (socket?.readyState === WebSocket.OPEN) {
