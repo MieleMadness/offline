@@ -3,24 +3,127 @@
 
 use std::collections::BTreeMap;
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
-use scraper::{ElementRef, Html, Selector};
+use scraper::{ElementRef, Html, Node, Selector};
 
 use super::{
-    category_for, clipped, image_reference, Conversation, DataCategory, DataRecord, Message, Post,
-    MAX_CONVERSATIONS, MAX_DATA_RECORDS, MAX_MESSAGES, MAX_POSTS,
+    category_for, image_reference, Conversation, DataCategory, DataRecord, Message, Post,
+    MAX_CONVERSATIONS, MAX_DATA_RECORDS, MAX_MESSAGES, MAX_POSTS, MAX_TEXT_CHARS,
 };
 
 fn select(css: &str) -> Selector {
     Selector::parse(css).expect("static internal CSS selector should parse")
 }
 
+#[derive(Default)]
+struct CardText {
+    value: String,
+    chars: usize,
+    separator: Option<char>,
+    truncated: bool,
+}
+
+impl CardText {
+    fn line_break(&mut self) { self.separator = Some('\n'); }
+
+    fn push(&mut self, ch: char) {
+        if self.chars == MAX_TEXT_CHARS { self.truncated = true; }
+        else { self.value.push(ch); self.chars += 1; }
+    }
+
+    fn append(&mut self, raw: &str) {
+        for ch in raw.chars() {
+            if self.truncated { break; }
+            // Collapse HTML source whitespace, preserving non-breaking spaces.
+            if ch.is_ascii_whitespace() {
+                if self.separator.is_none() { self.separator = Some(' '); }
+            } else {
+                if let Some(separator) = self.separator.take() {
+                    if !self.value.is_empty() { self.push(separator); }
+                }
+                self.push(ch);
+            }
+        }
+    }
+
+    fn finish(mut self) -> String {
+        if self.truncated {
+            self.value.truncate(self.value.trim_end().len());
+            self.value.push('…');
+        }
+        self.value
+    }
+}
+
+fn block_separator(tag: &str) -> bool {
+    matches!(tag, "address" | "article" | "aside" | "blockquote" | "div" | "dl" | "dt" | "dd"
+        | "figcaption" | "figure" | "footer" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+        | "header" | "hr" | "li" | "main" | "nav" | "ol" | "p" | "pre" | "section" | "tr" | "ul")
+}
+
+fn non_content(tag: &str) -> bool {
+    matches!(tag, "script" | "style" | "template" | "noscript" | "iframe" | "object")
+}
+
+/// Walk iteratively so deeply nested, untrusted HTML cannot recurse on the Rust stack.
+/// Extract text only: no HTML execution, CSS evaluation, URL resolution or remote loads.
+fn append_text(node: ElementRef<'_>, out: &mut CardText) {
+    // Selectors can find a body/heading inside an excluded subtree directly.
+    if node.ancestors().any(|ancestor|
+        ancestor.value().as_element().is_some_and(|element| non_content(element.name()))) { return; }
+    let root = *node;
+    let mut current = root;
+    loop {
+        let mut descend = true;
+        match current.value() {
+            Node::Text(text) => out.append(text),
+            Node::Element(element) => {
+                let tag = element.name();
+                descend = !non_content(tag);
+                if descend && (tag == "br" || block_separator(tag)) { out.line_break(); }
+                if descend && matches!(tag, "td" | "th") && out.separator.is_none() {
+                    out.separator = Some(' ');
+                }
+            }
+            _ => {}
+        }
+        if out.truncated { return; }
+        if descend {
+            if let Some(child) = current.first_child() { current = child; continue; }
+        }
+        loop {
+            if current.value().as_element().is_some_and(|element| block_separator(element.name())) {
+                out.line_break();
+            }
+            if current.id() == root.id() { return; }
+            if let Some(sibling) = current.next_sibling() { current = sibling; break; }
+            let Some(parent) = current.parent() else { return; };
+            current = parent;
+        }
+    }
+}
+
 fn text(node: ElementRef<'_>) -> String {
-    clipped(&node.text().map(str::trim).filter(|t| !t.is_empty())
-        .collect::<Vec<_>>().join(" ").trim().to_owned())
+    let mut out = CardText::default();
+    append_text(node, &mut out);
+    out.finish()
 }
 
 fn first_text(node: ElementRef<'_>, selector: &Selector) -> String {
     node.select(selector).next().map(text).unwrap_or_default()
+}
+
+fn body_text(node: ElementRef<'_>, selector: &Selector) -> String {
+    let mut out = CardText::default();
+    let mut last_root = None;
+    for part in node.select(selector) {
+        // A matching nested body is already included in its outer body's text.
+        if last_root.is_some_and(|id| part.ancestors().any(|ancestor| ancestor.id() == id)) { continue; }
+        last_root = Some(part.id());
+        out.line_break();
+        append_text(part, &mut out);
+        if out.truncated { break; }
+    }
+    out.finish()
 }
 
 /// Some exports use human-readable local time without a zone.
@@ -115,7 +218,7 @@ pub(super) fn ingest_html(
         for (index, block) in dom.select(&blocks).enumerate() {
             if *message_total >= MAX_MESSAGES { break; }
             let sender = first_text(block, &heading);
-            let message = first_text(block, &body);
+            let message = body_text(block, &body);
             let attachments = block.select(&media).count();
             if message.is_empty() && attachments == 0 { continue; }
             let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
@@ -139,7 +242,7 @@ pub(super) fn ingest_html(
         for (index, block) in dom.select(&blocks).enumerate() {
             if posts.len() >= MAX_POSTS { break; }
             let heading_text = first_text(block, &heading);
-            let content = first_text(block, &body);
+            let content = body_text(block, &body);
             let attachments = block.select(&media).count();
             if content.is_empty() && attachments == 0 { continue; }
             posts.push(Post {
@@ -165,7 +268,7 @@ pub(super) fn ingest_html(
     for block in dom.select(&blocks).take(50) {
         if *record_total >= MAX_DATA_RECORDS { break; }
         let title = first_text(block, &heading);
-        let detail = first_text(block, &body);
+        let detail = body_text(block, &body);
         if title.is_empty() && detail.is_empty() { continue; }
         cat.records.push(DataRecord {
             title: if title.is_empty() { "Exported entry".into() } else { title },
@@ -179,6 +282,38 @@ pub(super) fn ingest_html(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_keeps_inline_words_breaks_and_sibling_blocks_without_nested_duplicates() {
+        let dom = Html::parse_fragment(r#"<article>
+            <div class="_a6-p">Hel<strong>lo</strong>, <em>Zoë</em> &amp; 李!<br>Next line.
+                <p>New paragraph.</p><div class="_a6-p">Nested text.</div>
+            </div><div class="_a6-p">Last block.</div>
+        </article>"#);
+        let article = dom.select(&select("article")).next().unwrap();
+        assert_eq!(body_text(article, &select("._a6-p")),
+            "Hello, Zoë & 李!\nNext line.\nNew paragraph.\nNested text.\nLast block.");
+    }
+
+    #[test]
+    fn card_text_excludes_non_content_subtrees_and_remains_plain_text() {
+        let dom = Html::parse_fragment(r#"<div>Safe<script>script payload</script><style>style payload</style><template>template payload</template><iframe src="https://example.invalid/">frame payload</iframe><object>object payload</object> text &lt;script&gt;quoted&lt;/script&gt;.</div>"#);
+        assert_eq!(text(dom.select(&select("div")).next().unwrap()),
+            "Safe text <script>quoted</script>.");
+        let nested = Html::parse_fragment(r#"<article><object><div class="_a6-p">excluded body</div></object><template><div class="_a6-p">excluded template</div></template><div class="_a6-p">Real body.</div></article>"#);
+        assert_eq!(body_text(nested.select(&select("article")).next().unwrap(), &select("._a6-p")), "Real body.");
+    }
+
+    #[test]
+    fn deeply_nested_and_multiblock_text_stays_within_one_unicode_budget() {
+        let contents = format!("<article><div class='_a6-p'>{}{}{}<br></div><div class='_a6-p'>omitted</div></article>",
+            "<span>".repeat(2_000), "🦊".repeat(MAX_TEXT_CHARS), "</span>".repeat(2_000));
+        let dom = Html::parse_fragment(&contents);
+        let article = dom.select(&select("article")).next().unwrap();
+        assert_eq!(body_text(article, &select("._a6-p")), format!("{}…", "🦊".repeat(MAX_TEXT_CHARS)));
+        let exact = Html::parse_fragment(&format!("<p>{}</p>", "🦊".repeat(MAX_TEXT_CHARS)));
+        assert_eq!(text(exact.select(&select("p")).next().unwrap()), "🦊".repeat(MAX_TEXT_CHARS));
+    }
 
     #[test]
     fn accepts_common_explicit_html_dates_but_not_ambiguous_strings() {

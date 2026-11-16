@@ -1,5 +1,18 @@
 # Offline — Product Roadmap
 
+## v0.29.0 — HTML card text compatibility
+
+- [x] Preserve sibling body blocks, inline words and paragraph/line breaks for recognized post, message and account-data cards without duplicating nested matches.
+- [x] Keep extraction iterative, plain-text-only and bounded across the entire card body; add synthetic HTML/JSON agreement and adversarial input tests.
+- [x] Pass local TypeScript/frontend checks, new Windows native parser regressions and the Windows release executable build. See [verification details and exclusions](VERIFICATION_0.29.0.md).
+- [ ] Interactive Windows import/re-import acceptance. Full-history import, encrypted full-library face indexing and unsupported export layouts remain unfinished.
+
+### Next Offline work
+
+- Wire resumable native import batches into encrypted history storage, with cancellation, recovery, credential rotation and complete backup/restore before claiming full-history support.
+- Integrate the encrypted face-index foundation with transactional storage and a resumable scanner before expanding face search beyond the current page.
+- Keep shared AI compatibility work scoped to Offline's adapters and acceptance tests. Open Photo development is outside this repository's delivery scope.
+
 ## v0.28.0 — Shared face-asset verification
 
 - [x] Adopt the shared pinned-size/SHA verifier for readiness and exact face-model bytes sent to inference; preserve source/input/privacy boundaries and strengthen corrupt-cache regressions.

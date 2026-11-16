@@ -954,6 +954,27 @@ mod tests {
     }
 
     #[test]
+    fn html_card_text_agrees_with_json_for_posts_messages_and_account_records() {
+        let result = scan(fixture(&[
+            ("posts/your_posts_1.html", r#"<div class="_a6-g"><div class="_a6-p">Hel<b>lo</b>, Zoë!<br>Second line.</div><div class="_a6-p">Last block.</div></div>"#),
+            ("posts/your_posts_2.json", r#"{"posts":[{"text":"Hello, Zoë!\nSecond line.\nLast block."}]}"#),
+            ("messages/inbox/fictional/message_1.html", r#"<div class="_a6-g"><div class="_a6-h">Zo<span>ë</span></div><div class="_a6-p">Hel<b>lo</b>, Zoë!<br>Second line.</div><div class="_a6-p">Last block.</div></div>"#),
+            ("messages/inbox/fictional/message_2.json", r#"{"messages":[{"sender_name":"Zoë","content":"Hello, Zoë!\nSecond line.\nLast block."}]}"#),
+            ("personal_information/profile.html", r#"<div class="_a6-g"><div class="_a6-h">Fictional account</div><div class="_a6-p"><p>First paragraph.</p><p>Second paragraph.</p></div><div class="_a6-p">Last block.</div></div>"#),
+        ])).unwrap();
+        assert_eq!(result.files_skipped, 0);
+        assert_eq!(result.posts.len(), 2);
+        assert_eq!(result.posts[0].text, result.posts[1].text);
+        let messages = &result.conversations[0].messages;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text, result.posts[0].text);
+        assert_eq!(messages[0].text, messages[1].text);
+        assert_eq!(messages[0].sender, messages[1].sender);
+        assert_eq!(result.data_categories[0].records[0].detail,
+            "First paragraph.\nSecond paragraph.\nLast block.");
+    }
+
+    #[test]
     fn archived_message_parts_agree_on_sender_and_date_across_formats() {
         let archive = fixture(&[
             ("messages/archived_threads/example/message_1.json",

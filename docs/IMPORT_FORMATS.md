@@ -1,5 +1,11 @@
 # Importing Facebook HTML and JSON exports
 
+## v0.29.0 — Text fidelity in recognized HTML cards
+
+The inert HTML adapter combines sibling `._a6-p` body blocks in document order, preserving inline word boundaries, explicit line breaks and paragraph boundaries. Nested matching bodies are included once. Posts, messages and account-data details share this extraction; each complete body retains the existing 8,000-character budget and truncation marker. Script, style, template, frame and object subtrees are not extracted as body text. This is structural text extraction, not a browser rendering/CSS visibility engine; unsupported layouts and localized dates remain limitations.
+
+Only new imports receive the fix. Re-import the original, unchanged ZIP and use the existing explicit replacement flow to recover text missing from an older saved preview. The app does not silently rewrite saved encrypted data or merge imports.
+
 Meta's Export/Download Your Information options include **HTML** and **JSON**. Their contents vary with account, selected categories, date range, media quality, export date and ongoing platform changes. The same app views must work for supported data from either format.
 
 ## Sources and evidence

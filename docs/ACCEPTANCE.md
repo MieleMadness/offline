@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.29.0 — HTML card text fidelity
+
+Use fictional HTML and JSON ZIPs containing equivalent text. Confirm post and message bodies preserve words split by inline formatting, Unicode, `<br>` lines, paragraphs and multiple sibling body blocks. Nested body matches must appear once; account-data details must retain all body blocks too. Script/style/template/frame/object contents must not become card text or execute. Long multi-block bodies must share one 8,000-character limit and show a truncation marker. Re-importing through the existing replacement flow must update an older preview; cancelling replacement must keep it intact. Automated native parser coverage does not replace this interactive Windows acceptance, which is still pending.
+
 ## v0.26.0 — Rename a saved person
 
 Rename a fictional person with multiple examples, including an older-model reference, and verify every example receives the new display name while identifiers, vectors, provenance and other people remain unchanged. Exercise case-only corrections. Reject another person's name after NFC normalization, trimming and lowercasing; never silently combine people. Cancel must leave stored labels unchanged and restore focus. Simulate a rejected encrypted write and retain both the draft and stored references. Verify renamed labels reopen through an encrypted backup without plaintext leakage and unchanged evidence. Reject invalid names, stale person keys and mixed-source lists. Keep individual-example correction available, without additional ZIP reads or inference.

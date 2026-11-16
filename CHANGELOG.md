@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.29.0 — Preserve HTML archive card text
+
+- Preserve all recognized body blocks in posts, messages and account-data cards, without duplicating nested body matches. Keep inline words intact and retain paragraph/line breaks.
+- Extract plain text iteratively, skip script/style/template/frame/object subtrees and bound each complete card body to the existing 8,000-character limit with a visible truncation marker.
+- Add fictional ZIP-level HTML/JSON agreement tests and regressions for Unicode, nested bodies, deep markup, excluded content and shared clipping budgets. Existing saved previews require re-import to recover previously omitted text.
+- Scope remains the bounded preview importer; no full-history indexing, new HTML layout support or model/runtime change.
+
 ## v0.28.0 — Shared asset checks in face-model loading
 
 - Follow-up acceptance: verify actual WebView2 inference through the shared loader using cached pinned models and a public NASA fixture. Check in a reusable opt-in harness for binary IPC, wrong-source rejection, repeat consistency, cancellation and source-lock release. No release executable/version change.
