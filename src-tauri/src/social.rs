@@ -4,6 +4,8 @@
 
 #[path = "social_html.rs"]
 mod html;
+#[path = "social_history.rs"]
+pub(crate) mod history;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -235,19 +237,32 @@ fn ingest_posts(value: &Value, path: &str, posts: &mut Vec<Post>) {
         .into_iter().enumerate()
     {
         if posts.len() >= MAX_POSTS { break; }
-        let text = post_text(entry);
-        let media = media_count(entry);
-        if text.is_empty() && media == 0 { continue; }
-        posts.push(Post {
+        if let Some(post) = json_post(entry, path, index) { posts.push(post); }
+    }
+}
+
+fn json_post(entry: &Value, path: &str, index: usize) -> Option<Post> {
+    let text = post_text(entry);
+    let media = media_count(entry);
+    if text.is_empty() && media == 0 { return None; }
+    Some(Post {
             id: format!("{path}#{index}"),
             timestamp: time_at(entry),
-            author: string_at(entry, &["author"]),
+            author: string_at(entry, &["author"]).map(|name| clipped(&name)),
             text,
             media_count: media,
             media_paths: media_image_paths(entry, path),
             source_path: path.to_owned(),
-        });
-    }
+    })
+}
+
+fn json_message(entry: &Value, path: &str, index: usize) -> Option<Message> {
+    let sender = string_at(entry, &["sender_name", "sender"]).unwrap_or_else(|| "Unknown sender".into());
+    let body = string_at(entry, &["content", "text"]).unwrap_or_default();
+    let attachments = media_count(entry);
+    if body.trim().is_empty() && attachments == 0 { return None; }
+    Some(Message {id: format!("{path}#{index}"), sender: clipped(&sender), timestamp: time_at(entry),
+        text: clipped(&body), attachments, media_paths: media_image_paths(entry, path)})
 }
 
 fn is_message_file(lower: &str) -> bool {
@@ -332,10 +347,7 @@ fn ingest_messages(
     }).unwrap_or(fallback);
     for (index, entry) in entries_under(value, &["messages"]).into_iter().enumerate() {
         if *message_total >= MAX_MESSAGES { break; }
-        let sender = string_at(entry, &["sender_name", "sender"]).unwrap_or_else(|| "Unknown sender".into());
-        let body = string_at(entry, &["content", "text"]).unwrap_or_default();
-        let attachments = media_count(entry);
-        if body.trim().is_empty() && attachments == 0 { continue; }
+        let Some(message) = json_message(entry, path, index) else { continue; };
         // Unrecognized or empty pages must not consume conversation slots.
         let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
             id: folder.to_owned(), title: title.clone(), participants: participants.clone(),
@@ -344,15 +356,7 @@ fn ingest_messages(
         if thread.participants.is_empty() && !participants.is_empty() {
             thread.participants = participants.clone();
         }
-        let timestamp = time_at(entry);
-        thread.messages.push(Message {
-            id: format!("{path}#{index}"),
-            sender: clipped(&sender),
-            timestamp,
-            text: clipped(&body),
-            attachments,
-            media_paths: media_image_paths(entry, path),
-        });
+        thread.messages.push(message);
         *message_total += 1;
     }
 }

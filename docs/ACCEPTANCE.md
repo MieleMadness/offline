@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.32.0 — Native batch-reader integration gates
+
+Use fictional ZIPs only. Exercise the native command over IPC, verify owner/generation/source/revision fields and every continuation, and compare concatenated batches with expected post/message/account data. Preserve diagnostics for invalid or oversized files instead of presenting cursor exhaustion as complete compatibility. Reject wrong SHA, stale/cross-workspace cursors and unsafe later directory entries. Verify no source modifications and lock release after success/failure. Direct Windows helper tests pass; actual IPC/session cancellation and an encrypted import/recovery/browsing workflow remain pending. The import coordinator must authenticate the saved checkpoint, bind responses to the still-unlocked workspace and deduplicate retries before committing pages.
+
 ## v0.31.1 — Complete history recovery
 
 Use fictional data only. Export a workspace with multiple encrypted history pages and a paused checkpoint. Verify version 3 is shown as preview and history, restore into an empty workspace, compare every page/checkpoint and resume without duplicating earlier pages. Repeat with a completed run and after a credential change. Reject the wrong secret/owner, modified metadata/ciphertext, downgrade, missing/reordered/duplicate pages and occupied/orphaned destinations. Force a later page-write failure and verify the snapshot, head and earlier pages all roll back. Other family workspaces must remain intact. Oversized export must refuse the whole backup without omitting pages. Verify legacy preview recovery still works. Real Edge storage and a component with mocked native reads pass; actual native dialogs, complete interactive WebView2 recovery and large-bundle memory acceptance remain pending.

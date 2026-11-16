@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.32.0 — Native history reader foundation
+
+- [x] Register a read-only Windows record-batch command with whole-ZIP SHA verification, a retained source lock and within-document continuation for JSON/inert HTML.
+- [x] Bound response count/bytes, identify records stably and report malformed/unsupported/oversized candidate files explicitly; share existing preview adapters.
+- [x] Pass 12 new native reader regressions, the complete existing suites and local Windows release build. See [verification](VERIFICATION_0.32.0.md).
+- [ ] Connect batches to authenticated workspace checkpoints and encrypted writes, deduplicate retries, preserve diagnostics, add cooperative source cancellation/session reuse and page-backed views. No full-history import control is enabled yet. See [protocol/gates](NATIVE_HISTORY_READER.md).
+
 ## v0.31.1 — Bounded complete-history recovery
 
 - [x] Add a separately authenticated version-3 recovery container with the original encrypted snapshot, checkpoint and every history page; preserve old preview formats.

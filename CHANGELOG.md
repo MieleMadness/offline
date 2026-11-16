@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.32.0 — Verified native history batch reader
+
+- Register the Windows `read_history_page` command: verify the expected whole-ZIP SHA-256, retain the same deny-write/delete file handle through reading, and return one bounded document window per call without extracting or modifying files.
+- Add workspace/generation/source-bound cursor validation, within-document continuation, stable source-position record IDs, explicit skipped-file diagnostics and 500-record / 1 MiB encoded-record response limits.
+- Share JSON post/message and inert HTML card adapters with the existing preview. The new reader can traverse eligible files and records beyond preview-only aggregate caps while retaining 4 MiB text-file, text-clipping and known-layout limits.
+- Add 12 fictional native regressions for large post/message sets, account cards/arrays, HTML/JSON agreement, Unicode byte limits, oversized records, cursor mismatch, stable IDs, unsafe paths, diagnostics and real Windows source verification/lock release.
+- Pass 135 frontend tests, 69 reported native passes (seven optional generated-fixture cases inactive, two model tests ignored), and a local Windows release build. Import coordination, native cancellation during hashing, page-backed browsing and end-to-end IPC/import acceptance remain pending. No full-history UI feature is enabled.
+
 ## v0.31.1 — Authenticated history backup and atomic recovery
 
 - Extend the actual Backup/Restore actions with a version-3 recovery container for workspaces with paginated history. Authenticate the original snapshot, checkpoint, every page, record counts and source consistency before export or persistence. Keep preview-only version-1/2 files compatible.

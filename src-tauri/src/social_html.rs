@@ -186,6 +186,66 @@ fn local_image_paths(block: ElementRef<'_>, selector: &Selector, source: &str) -
     result
 }
 
+fn post_card(block: ElementRef<'_>, path: &str, index: usize, heading: &Selector,
+    body: &Selector, timestamp: &Selector, media: &Selector) -> Option<Post> {
+    let author = first_text(block, heading);
+    let content = body_text(block, body);
+    let attachments = block.select(media).count();
+    if content.is_empty() && attachments == 0 { return None; }
+    Some(Post {id: format!("{path}#{index}"), timestamp: card_time(block, timestamp),
+        author: (!author.is_empty()).then_some(author), text: content, media_count: attachments,
+        media_paths: local_image_paths(block, media, path), source_path: path.into()})
+}
+
+fn message_card(block: ElementRef<'_>, path: &str, index: usize, heading: &Selector,
+    body: &Selector, timestamp: &Selector, media: &Selector) -> Option<Message> {
+    let sender = first_text(block, heading);
+    let content = body_text(block, body);
+    let attachments = block.select(media).count();
+    if content.is_empty() && attachments == 0 { return None; }
+    Some(Message {id: format!("{path}#{index}"), sender: if sender.is_empty() {"Unknown sender".into()} else {sender},
+        timestamp: card_time(block, timestamp), text: content, attachments,
+        media_paths: local_image_paths(block, media, path)})
+}
+
+fn data_card(block: ElementRef<'_>, path: &str, heading: &Selector,
+    body: &Selector, timestamp: &Selector) -> Option<DataRecord> {
+    let title = first_text(block, heading);
+    let detail = body_text(block, body);
+    if title.is_empty() && detail.is_empty() { return None; }
+    Some(DataRecord {title: if title.is_empty() {"Exported entry".into()} else {title}, detail,
+        timestamp: card_time(block, timestamp), source_path: path.into()})
+}
+
+/// The paged reader and preview share the same inert card-to-record adapters.
+pub(super) fn visit_history(path: &str, contents: &str,
+    mut visit: impl FnMut(usize, Option<(&'static str, serde_json::Value)>) -> Result<bool, String>) -> Result<(), String> {
+    let dom = Html::parse_document(contents);
+    let blocks = select("div._a6-g, article._a6-g");
+    let (heading, body, timestamp, media) = (select("._a6-h"), select("._a6-p"), select("._a72d, time"), select("img, video"));
+    let lower = path.to_ascii_lowercase();
+    let basename = lower.rsplit('/').next().unwrap_or("");
+    if basename == "index.html" || basename == "index.htm" { return Ok(()); }
+    let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
+    let title = dom.select(&select("h1")).next().map(text).filter(|s| !s.is_empty())
+        .unwrap_or_else(|| folder.rsplit('/').next().unwrap_or("Conversation").into());
+    let (category, label) = category_for(path);
+    for (index, block) in dom.select(&blocks).enumerate() {
+        let record = if lower.contains("messages/") && basename.starts_with("message") {
+            message_card(block, path, index, &heading, &body, &timestamp, &media).map(|message|
+                ("message", serde_json::json!({"conversationId":folder,"title":title,"participants":[],"sourcePath":path,"message":message})))
+        } else if super::is_post_file(&lower) {
+            post_card(block, path, index, &heading, &body, &timestamp, &media)
+                .map(|post| ("post", serde_json::json!(post)))
+        } else {
+            data_card(block, path, &heading, &body, &timestamp).map(|record|
+                ("data", serde_json::json!({"categoryId":category,"categoryLabel":label,"record":record})))
+        };
+        if !visit(index, record)? { break; }
+    }
+    Ok(())
+}
+
 pub(super) fn ingest_html(
     path: &str, contents: &str,
     posts: &mut Vec<Post>,
@@ -217,22 +277,12 @@ pub(super) fn ingest_html(
             });
         for (index, block) in dom.select(&blocks).enumerate() {
             if *message_total >= MAX_MESSAGES { break; }
-            let sender = first_text(block, &heading);
-            let message = body_text(block, &body);
-            let attachments = block.select(&media).count();
-            if message.is_empty() && attachments == 0 { continue; }
+            let Some(message) = message_card(block, path, index, &heading, &body, &timestamp, &media) else { continue; };
             let thread = conversations.entry(folder.to_owned()).or_insert_with(|| Conversation {
                 id: folder.to_owned(), title: thread_title.clone(),
                 participants: Vec::new(), last_timestamp: None, messages: Vec::new(),
             });
-            thread.messages.push(Message {
-                id: format!("{path}#{index}"),
-                sender: if sender.is_empty() { "Unknown sender".into() } else { sender },
-                timestamp: card_time(block, &timestamp),
-                text: message,
-                attachments,
-                media_paths: local_image_paths(block, &media, path),
-            });
+            thread.messages.push(message);
             *message_total += 1;
         }
         return;
@@ -241,19 +291,7 @@ pub(super) fn ingest_html(
     if lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update") {
         for (index, block) in dom.select(&blocks).enumerate() {
             if posts.len() >= MAX_POSTS { break; }
-            let heading_text = first_text(block, &heading);
-            let content = body_text(block, &body);
-            let attachments = block.select(&media).count();
-            if content.is_empty() && attachments == 0 { continue; }
-            posts.push(Post {
-                id: format!("{path}#{index}"),
-                timestamp: card_time(block, &timestamp),
-                author: if heading_text.is_empty() { None } else { Some(heading_text) },
-                text: content,
-                media_count: attachments,
-                media_paths: local_image_paths(block, &media, path),
-                source_path: path.to_owned(),
-            });
+            if let Some(post) = post_card(block, path, index, &heading, &body, &timestamp, &media) { posts.push(post); }
         }
         return;
     }
@@ -267,14 +305,8 @@ pub(super) fn ingest_html(
     cat.file_count += 1;
     for block in dom.select(&blocks).take(50) {
         if *record_total >= MAX_DATA_RECORDS { break; }
-        let title = first_text(block, &heading);
-        let detail = body_text(block, &body);
-        if title.is_empty() && detail.is_empty() { continue; }
-        cat.records.push(DataRecord {
-            title: if title.is_empty() { "Exported entry".into() } else { title },
-            detail, timestamp: card_time(block, &timestamp),
-            source_path: path.into(),
-        });
+        let Some(record) = data_card(block, path, &heading, &body, &timestamp) else { continue; };
+        cat.records.push(record);
         *record_total += 1;
     }
 }

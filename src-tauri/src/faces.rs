@@ -70,7 +70,7 @@ fn open_locked(path: &str) -> Result<File, String> {
         "The ZIP could not be opened read-only. Close programs modifying it and retry.".into()
     })
 }
-fn bound_source(path: &str, expected: &str) -> Result<File, String> {
+pub(crate) fn bound_source(path: &str, expected: &str) -> Result<File, String> {
     let mut file = open_locked(path)?;
     if hash(&mut file)? != expected {
         return Err("This ZIP does not match the workspace's verified original.".to_owned());
