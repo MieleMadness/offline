@@ -26,7 +26,8 @@ import Photos from "./components/Photos";
 import { sameInventory, photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
-import { recoveredProfileName, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
+import { recoveredProfileName, validateRecoveredArchive, type PortableBackup } from "./backup";
+import { preparePreviewBackup } from "./preview-backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
@@ -159,6 +160,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive } | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const pending = useRef(false);
+  const backupOperation = useRef<AbortController | null>(null);
   const locked = !!snapshot && !unlocked;
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
   const [view, setView] = useState<View>("feed");
@@ -176,6 +178,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [menuOpen, setMenuOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => () => { backupOperation.current?.abort(); }, []);
 
   useEffect(() => {
     let current = true;
@@ -197,6 +200,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   }
   function finish() { pending.current = false; setBusy(false); }
   function lock() {
+    backupOperation.current?.abort();
     setPendingImport(null);
     setSourceZip(null);
     setUnlocked(null);
@@ -353,6 +357,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   async function exportBackup() {
     if (!snapshot || !unlocked || !activeProfile || enrolling) return;
     if (!begin()) return;
+    const operation = new AbortController();
+    backupOperation.current = operation;
     try {
       const suggested = activeProfile.displayName.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 40) || "family";
       const target = await save({
@@ -360,14 +366,23 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         defaultPath: suggested + "-offline-backup.offlinevault",
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
+      operation.signal.throwIfAborted();
       if (typeof target !== "string") return;
-      const content = serializeBackup(activeProfile, snapshot);
+      const content = await preparePreviewBackup(activeProfile, snapshot, operation.signal);
+      operation.signal.throwIfAborted();
       await invoke("save_encrypted_backup_file", { path: target, content });
-      setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
+      if (!operation.signal.aborted) {
+        setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
+      }
     } catch (cause) {
-      setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message :
-        "Could not create this backup. Your saved preview was not changed.");
-    } finally { finish(); }
+      if (!operation.signal.aborted) {
+        setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message :
+          "Could not create this backup. Your saved preview was not changed.");
+      }
+    } finally {
+      if (backupOperation.current === operation) backupOperation.current = null;
+      finish();
+    }
   }
 
   async function saveTextIndex(index: TextIndex): Promise<void> {
@@ -448,7 +463,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.29.0 · Development preview</span>
+        <span className="soc-version">Offline v0.30.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">

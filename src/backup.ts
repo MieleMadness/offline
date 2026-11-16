@@ -49,6 +49,8 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** Format codec only. Live workspace exports must use preparePreviewBackup to
+ * check the persisted revision and refuse omission of paginated history. */
 export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot): string {
   if (snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES) throw new Error("The saved preview is too large for portable backup.");
   const content = JSON.stringify({

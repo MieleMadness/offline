@@ -1,11 +1,15 @@
 param(
     [switch] $SkipRust,
     [switch] $BuildDesktop,
-    [switch] $InstallDependencies
+    [switch] $InstallDependencies,
+    [switch] $OfflineRust
 )
-# Run from anywhere: powershell -ExecutionPolicy Bypass -File scripts/verify-local.ps1 -BuildDesktop
+# Add -OfflineRust to use cached native dependencies without registry access.
+# Run from anywhere: powershell -ExecutionPolicy Bypass -File scripts/verify-local.ps1 -BuildDesktop -OfflineRust
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$previousCargoOffline = $env:CARGO_NET_OFFLINE
+if ($OfflineRust) { $env:CARGO_NET_OFFLINE = "true" }
 Push-Location $root
 try {
     function Invoke-Checked {
@@ -30,7 +34,7 @@ try {
         if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
             throw "Rust cargo was not found. Install the Tauri Windows prerequisites, or run -SkipRust for frontend-only checks."
         }
-        Invoke-Checked "Rust archive/parser tests" { cargo test --manifest-path src-tauri/Cargo.toml }
+        Invoke-Checked "Rust archive/parser tests" { cargo test --locked --manifest-path src-tauri/Cargo.toml }
     }
     if ($BuildDesktop) {
         Invoke-Checked "Build local Windows executable (no installer)" { npx tauri build --no-bundle }
@@ -40,4 +44,5 @@ try {
 }
 finally {
     Pop-Location
+    $env:CARGO_NET_OFFLINE = $previousCargoOffline
 }

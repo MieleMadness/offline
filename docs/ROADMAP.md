@@ -1,5 +1,12 @@
 # Offline — Product Roadmap
 
+## v0.30.1 — Backup completeness prerequisite
+
+- [x] Atomically capture a current saved preview and refuse exports that would omit additional history, including incomplete runs and orphaned pages.
+- [x] Preserve owner isolation, old preview backup compatibility and cancellation before native write dispatch; cover concurrency and storage failures with fictional tests.
+- [x] Verify 120 frontend tests, Windows native tests/release build and real Edge IndexedDB acceptance. See [verification details](VERIFICATION_0.30.1.md).
+- [ ] Complete encrypted history backup/restore and resumable native record batches before enabling full-history imports. This release is a guard, not the complete history backup format.
+
 ## v0.29.0 — HTML card text compatibility
 
 - [x] Preserve sibling body blocks, inline words and paragraph/line breaks for recognized post, message and account-data cards without duplicating nested matches.

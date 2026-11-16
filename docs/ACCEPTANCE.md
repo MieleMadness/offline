@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.30.1 — Preview backup completeness
+
+With fictional data, export and restore a preview-only encrypted workspace. Verify that a concurrent saved-revision change refuses a stale export, and additional history (including a paused run) refuses preview-only export without changing records or creating a backup file. Another workspace's history must not block this workspace. Closing/switching the workspace while the save dialog or storage check is pending must prevent later native write dispatch; a write already dispatched may finish. Confirm the existing error alert is readable and announced, cancellation is quiet, and no success message appears after leaving the workspace. Actual native-dialog/visual acceptance remains pending; unit and isolated Edge storage acceptance do not establish it.
+
 ## v0.29.0 — HTML card text fidelity
 
 Use fictional HTML and JSON ZIPs containing equivalent text. Confirm post and message bodies preserve words split by inline formatting, Unicode, `<br>` lines, paragraphs and multiple sibling body blocks. Nested body matches must appear once; account-data details must retain all body blocks too. Script/style/template/frame/object contents must not become card text or execute. Long multi-block bodies must share one 8,000-character limit and show a truncation marker. Re-importing through the existing replacement flow must update an older preview; cancelling replacement must keep it intact. Automated native parser coverage does not replace this interactive Windows acceptance, which is still pending.

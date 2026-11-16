@@ -17,7 +17,7 @@ A page and its next checkpoint commit in one IndexedDB transaction. Stale revisi
 - The existing database name remains `offline.profile-vaults.v1`; its IndexedDB schema upgrades from version 1 to 2. Existing ciphertext is not rewritten merely by opening it.
 - Legacy snapshots retain their original AES-GCM additional data and still decrypt. New snapshots also authenticate a random archive generation (`epoch`). A legacy snapshot must be saved in the new format before a history run can begin.
 - New-generation preview backups use backup format version 2, including the authenticated generation. Legacy version-1 backups remain readable. **Older Offline executables cannot open the upgraded IndexedDB database or new version-2 backups.** Preserve an earlier backup before testing an upgrade if downgrade access matters.
-- Current portable backups include the saved preview and optional text index only. **They do not include paginated history.** Full paginated backup/restore must be implemented before exposing full-history imports to users.
+- Current portable backups include the saved preview and optional text index only. **They do not include paginated history.** Since v0.30.1, live export checks the saved revision, checkpoint and page existence in one read-only transaction and refuses a preview-only backup when additional history exists. This prevents silent omission; it does not implement history backup/restore. Full paginated backup/restore must be implemented before exposing full-history imports to users.
 - The source digest is supplied by the future native reader. This storage module validates its format and prevents mixing different digests within a run; it does not hash or authenticate an original ZIP itself.
 
 ## Remaining integration
@@ -29,6 +29,8 @@ A page and its next checkpoint commit in one IndexedDB transaction. Stale revisi
 5. Exercise interrupted imports, large real-world layouts, quota exhaustion and migration in native Windows WebView2. Complete independent security review before production claims.
 
 ## Verification
+
+- v0.30.1 adds 10 preview export guard tests and opt-in real Edge IndexedDB acceptance: `node scripts/check-preview-backup-browser.mjs`. The script creates an isolated temporary browser profile containing fictional data only, uses a localhost test origin and never selects an existing user profile. Set `OFFLINE_EDGE_PATH` if Edge is installed elsewhere. This verifies storage operations, not native dialog/visual acceptance. See [current verification](VERIFICATION_0.30.1.md).
 
 - TypeScript and 78 frontend tests pass, including 13 history-store tests using pinned `fake-indexeddb` 6.2.8.
 - Tests cover concurrent writers, checkpoint replay/source mismatch, failed-write rollback, cancellation during encryption, per-page UTF-8 bounds, ciphertext relabelling across owners/generations/runs/pages, credential rotation and rollback, owner deletion, same-generation saves and legacy database/backup compatibility.

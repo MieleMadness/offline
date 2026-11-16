@@ -22,6 +22,7 @@ local-data/
 node_modules/
 dist/
 target/
+/src-tauri/gen/
 out/
 *.exe
 *.msi

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.30.1 — Consistent preview backups
+
+- Capture the current persisted snapshot and probe history existence in one read-only IndexedDB transaction. Reject stale/deleted generations and preview exports that would omit either incomplete or completed history. Detect orphaned/mislabelled pages using owner metadata and primary keys without reading record contents.
+- Keep successful backups owner-scoped and compatible with legacy version-1 and current version-2 preview files. Cancel pending preparation on lock/unmount; an encrypted native file write already dispatched may still finish.
+- Add 10 synthetic regressions for concurrency, isolation, corruption, cancellation, storage failure and legacy migration, plus a repeatable isolated Windows Edge acceptance script. Full-history backup/restore and import remain pending.
+- The planned v0.30.0 local native check failed on an unavailable Cargo registry lookup, after frontend checks passed. Advance the patch, retain the resolved native dependency lockfile, require locked native tests and add `-OfflineRust` to local verification for cached dependencies. Ignore generated Tauri schemas. No GitHub build was triggered.
+
 ## v0.29.0 — Preserve HTML archive card text
 
 - Preserve all recognized body blocks in posts, messages and account-data cards, without duplicating nested body matches. Keep inline words intact and retain paragraph/line breaks.
