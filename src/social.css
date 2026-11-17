@@ -443,7 +443,7 @@ button:disabled { cursor: not-allowed; }
   font-size: 12px; font-weight: 700; text-align: left; }
 .soc-restore-nav:not(:disabled):hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
 .soc-restore-nav:disabled { opacity: .6; }
-.soc-vault-action { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.soc-vault-action { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--ink); }
 .soc-success { display: flex; align-items: center; gap: 10px; padding: 12px 28px;
   background: var(--accent-soft); border-bottom: 1px solid var(--border);
   color: var(--ink); font-size: 12px; line-height: 1.6; }

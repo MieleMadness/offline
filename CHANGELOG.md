@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.35.0 — Workspace operation cancellation
+
+- Give unlock, preview import/replacement, ZIP reconnection, backup, credential changes and text/face-reference saves one active workspace lease. Abort it on lock/unmount and reject late results, stale callbacks and overlapping calls. Late completion cannot clear a newer operation's busy state.
+- Keep Lock preview available during pending work and credential entry; show Cancel unlock while deriving/opening a saved workspace. Clear decrypted content, source association, staged replacements and notices on lock, then reload the actual saved revision before another unlock.
+- Check the saved revision before deriving an unlock key. Add optional snapshot-write cancellation, aborting the same transaction that writes a replacement and removes its old history. A transaction already committed cannot be undone; the refreshed revision remains authoritative.
+- Add focused operation/storage regressions and opt-in actual packaged-UI acceptance using an isolated fictional WebView2 profile. No vault/backup schema, AI model selection or full-history UI activation changes.
+- Correct vault-action text contrast in dark mode using the existing theme token. Pass 185 frontend tests, 77 reported native passes (seven optional cases inactive, two model tests ignored), Windows release/debug builds and 15 real native/UI checks, including PIN rotation and family switching. No GitHub build was triggered.
+
 ## v0.34.0 — Cancellable verified history sources
 
 - Add ephemeral Windows source sessions that verify SHA-256 once and retain the same read-only file handle and validated ZIP directory order across batches. Bind tokens to workspace/generation/source and refuse overlapping work.

@@ -6,7 +6,8 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
-const [port, fixture] = process.argv.slice(2);
+const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
+assert.ok(['history','workspace'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
 const fingerprint = async () => {
@@ -30,11 +31,14 @@ socket.onmessage=event=>{
   requests.delete(message.id);clearTimeout(entry.timer);message.error?entry.reject(Error(message.error.message)):entry.resolve(message.result);
 };
 socket.onclose=()=>{for(const entry of requests.values()){clearTimeout(entry.timer);entry.reject(Error('Owned WebView closed'))}requests.clear()};
-async function evaluate(expression) {
-  const result=await new Promise((resolve,reject)=>{
+function command(method,params) {
+  return new Promise((resolve,reject)=>{
     const id=++sequence,timer=setTimeout(()=>{requests.delete(id);reject(Error('Native history acceptance timed out'))},30000);
-    requests.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
+    requests.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
   });
+}
+async function evaluate(expression) {
+  const result=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
   if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.exception?.value??result.exceptionDetails.text);
   return result.result.value;
 }
@@ -60,7 +64,8 @@ try {
   const bundle=await build({stdin:{resolveDir:root,contents:`
     export {HistoryImportSession} from './src/history-import';
     export {HistoryStore} from './src/history-store';
-    export {seal,saveSnapshot} from './src/vault';
+    export {seal,unseal,saveSnapshot,loadSnapshot,deriveKey} from './src/vault';
+    export {persistProfileCatalog,createProfile} from './src/profiles';
     export {createNativeHistoryReader} from './src/history-source';
     export {invoke} from '@tauri-apps/api/core';
   `},bundle:true,write:false,format:'iife',globalName:'OfflineNativeHistoryQA',platform:'browser'});
@@ -107,5 +112,9 @@ try {
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
   assert.equal(checks.length,9);
+  if(mode==='workspace') {
+    const {checkWorkspaceLifecycle}=await import('./check-workspace-lifecycle.mjs');
+    await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+  }
   console.log(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
 } finally {socket.close()}

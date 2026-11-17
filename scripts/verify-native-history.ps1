@@ -1,6 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
-    [string]$NodeExe='node'
+    [string]$NodeExe='node',
+    [switch]$WorkspaceLifecycle,
+    [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
 $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
@@ -41,7 +43,8 @@ try {
     $env:OFFLINE_FACE_TEST_CACHE=Join-Path $qaRoot 'unused-model-cache'
     $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden
     try {
-        & $NodeExe (Join-Path $PSScriptRoot 'check-native-history.mjs') $port $fixture
+        $mode=if($WorkspaceLifecycle) { 'workspace' } else { 'history' }
+        & $NodeExe (Join-Path $PSScriptRoot 'check-native-history.mjs') $port $fixture $mode $ScreenshotDirectory
         if($LASTEXITCODE -ne 0) { throw 'Native history acceptance failed.' }
     } finally {
         if(!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }

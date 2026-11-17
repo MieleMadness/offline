@@ -1,5 +1,13 @@
 # Offline security boundaries — development
 
+## v0.35.0 — Workspace operation cancellation
+
+Workspace actions now have an owner-local operation lease. Lock/unmount aborts the lease; checks after asynchronous boundaries prevent stale unlock/import/save results from reopening content or changing another active operation's state. Callbacks retained from before lock or archive replacement cannot begin new work. Lock preview remains available while work/credential entry is pending; Cancel unlock invalidates an outstanding attempt.
+
+Snapshot writes accept an abort signal and cancel their complete IndexedDB transaction, including replacement history cleanup. Credential rotation and backups use the same lease signal through their existing transactional guards. A committed transaction cannot be rolled back by a later lock; the UI reloads the actual saved revision before another unlock. An unlock also checks its expected saved revision before deriving a key.
+
+Web Crypto key derivation/encryption and legacy native preview calls already dispatched may finish in memory; their cancelled results cannot publish UI state or dispatch later writes. A native encrypted backup write already dispatched may finish. This does not provide OS process/memory isolation, protect unencrypted original ZIPs, or make the profile selector an authentication mechanism. Saved content still requires its owner-bound AES-GCM key. Full-history controls remain unwired; future code must explicitly own and abort its coordinator signal.
+
 ## Current version v0.4.1
 Offline is an offline-first Windows app that opens user-owned ZIP exports read-only. It never requests Facebook credentials or intentionally sends archive contents to any server. **Do not put private exports in Git, GitHub Actions, automated logs or screenshots.**
 

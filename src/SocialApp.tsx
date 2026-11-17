@@ -21,6 +21,7 @@ import ImportReview from "./components/ImportReview";
 import { requireUsableImport, type ImportHealth } from "./import-health";
 import type { TextIndex } from "./text-index";
 import { HistoryStore } from "./history-store";
+import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operations";
 import QuickSearch from "./components/QuickSearch";
 import Photos from "./components/Photos";
 import { sameInventory, photoEntries } from "./archive-images";
@@ -158,8 +159,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [ready, setReady] = useState(false);
   const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive } | null>(null);
   const [enrolling, setEnrolling] = useState(false);
-  const pending = useRef(false);
-  const backupOperation = useRef<AbortController | null>(null);
+  const operations = useRef(new WorkspaceOperations()).current;
+  const workspaceLifetime = useRef({});
+  const renderedLifetime = workspaceLifetime.current;
+  const [vaultRefresh, setVaultRefresh] = useState(0);
   const locked = !!snapshot && !unlocked;
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
   const [view, setView] = useState<View>("feed");
@@ -177,43 +180,68 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [menuOpen, setMenuOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => () => { backupOperation.current?.abort(); }, []);
+  useEffect(() => {
+    operations.activate();
+    return () => operations.dispose();
+  }, [operations]);
 
   useEffect(() => {
     let current = true;
     if (!activeProfileId) { setReady(true); return; }
+    setReady(false);
     loadSnapshot(activeProfileId).then(saved => {
       if (current) { setSnapshot(saved); setReady(true); }
     }).catch(() => {
       if (current) setError("Saved previews could not be opened. Reopen this profile to retry.");
     });
     return () => { current = false; };
-  }, [activeProfileId]);
+  }, [activeProfileId, vaultRefresh]);
 
   function begin() {
-    if (pending.current) return false;
-    pending.current = true;
+    // Async children can retain callbacks from before a lock or replacement.
+    if (renderedLifetime !== workspaceLifetime.current) return null;
+    const operation = operations.begin();
+    if (!operation) return null;
     setBusy(true);
     setError("");
-    return true;
+    return operation;
   }
-  function finish() { pending.current = false; setBusy(false); }
+  function finish(operation: WorkspaceOperation) {
+    if (operations.finish(operation)) setBusy(false);
+  }
   function lock() {
-    backupOperation.current?.abort();
+    workspaceLifetime.current = {};
+    operations.cancel();
+    setBusy(false);
+    setEnrolling(false);
     setPendingImport(null);
     setSourceZip(null);
     setUnlocked(null);
     setQuery("");
     setView("feed");
     setError("");
+    setNotice("");
+    // A transaction may have committed just before cancellation. Reload its
+    // actual revision before another unlock; never retain a stale credential.
+    setReady(false);
+    setVaultRefresh(value => value + 1);
   }
 
   async function submitPassphrase(password: string, credential: "passphrase" | "pin") {
-    if (!begin()) return false;
+    const operation = begin();
+    if (!operation) return false;
     try {
       if (snapshot && !enrolling) {
+        const current = await loadSnapshot(activeProfileId);
+        operation.check();
+        if (current?.revision !== snapshot.revision) {
+          setSnapshot(current);
+          throw new Error("The saved workspace changed. Retry with its current secret.");
+        }
         const key = await deriveKey(password, snapshot.salt);
+        operation.check();
         const decoded = await unseal(activeProfileId, snapshot, key);
+        operation.check();
         validateRecoveredArchive(decoded);
         setUnlocked({ key, archive: decoded });
       } else {
@@ -222,14 +250,18 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         }
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const key = await deriveKey(password, salt);
+        operation.check();
         let next: Snapshot;
         if (snapshot?.epoch && unlocked) {
-          const history = await HistoryStore.open(activeProfileId, snapshot, unlocked.key);
+          const history = await HistoryStore.open(activeProfileId, snapshot, unlocked.key, operation.signal);
+          operation.check();
           next = await history.rotateCredentials(key, salt, credential);
         } else {
           next = { ...await seal(activeProfileId, archive, key, salt), credential };
-          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null);
+          operation.check();
+          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null, operation.signal);
         }
+        operation.check();
         setSnapshot(next);
         onSessionArchive(null);
         setEnrolling(false);
@@ -237,10 +269,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       }
       return true;
     } catch {
-      setError(snapshot && !enrolling ? "Could not unlock this preview. Check the PIN or passphrase. A damaged copy also cannot be opened." :
+      if (!operation.signal.aborted) setError(snapshot && !enrolling ? "Could not unlock this preview. Check the PIN or passphrase. A damaged copy also cannot be opened." :
         "The encrypted preview could not be saved. Your session preview is still open.");
       return false;
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   useEffect(() => {
@@ -272,20 +304,24 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     }
     // This Library is keyed by owner ID. An unfinished selection is discarded
     // when the user switches family profiles; no parsed data is shared.
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const selected = await open({
         multiple: false,
         directory: false,
         filters: [{ name: "ZIP archives", extensions: ["zip"] }],
       });
+      operation.check();
       if (!selected || typeof selected !== "string") return;
       const imported = await invoke<ImportedArchive>("read_profile_archive", { path: selected });
+      operation.check();
       const health = requireUsableImport(imported);
       if (archive) {
         // A second import must never silently overwrite a preview or encrypted vault.
         setPendingImport({path: selected, archive: imported, health});
       } else {
+        workspaceLifetime.current = {};
         onSessionArchive(imported);
         setSourceZip(selected);
         setView("feed");
@@ -295,17 +331,18 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         }
       }
     } catch (cause) {
-      setError(typeof cause === "string" ? cause :
+      if (!operation.signal.aborted) setError(typeof cause === "string" ? cause :
         cause instanceof Error ? cause.message :
         "Offline couldn't open this ZIP. Check the file and try again.");
     } finally {
-      finish();
+      finish(operation);
     }
   }
 
   async function confirmReplacement() {
     if (!pendingImport || !archive || locked || enrolling || !activeProfile) return;
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const staged = pendingImport;
       if (snapshot) {
@@ -313,12 +350,15 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         const next = { ...await seal(activeProfileId, staged.archive, unlocked.key, snapshot.salt),
           credential: snapshot.credential };
         // Compare the previous revision in the same IndexedDB transaction.
-        await saveSnapshot(activeProfileId, next, snapshot.revision);
+        operation.check();
+        await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+        operation.check();
         setSnapshot(next);
         setUnlocked({ key: unlocked.key, archive: staged.archive });
       } else {
         onSessionArchive(staged.archive);
       }
+      workspaceLifetime.current = {};
       setSourceZip(staged.path);
       setView("feed");
       setQuery("");
@@ -327,37 +367,39 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         ? "Preview replaced with a media-only inventory. The previous preview is no longer available here."
         : "Preview replaced. Your original ZIP files were not changed.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message :
+      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message :
         "The import could not be saved. Your original preview was not changed.");
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   async function connectOriginalZip() {
     if (!archive || locked || enrolling) return;
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const selected = await open({
         multiple: false, directory: false,
         filters: [{ name: "Original ZIP archive", extensions: ["zip"] }],
       });
+      operation.check();
       if (typeof selected !== "string") return;
       const candidate = await invoke<ArchiveReport>("inspect_archive", { path: selected });
+      operation.check();
       if (!sameInventory(archive.report, candidate)) {
         throw new Error("This ZIP does not match the current profile's imported file inventory. Choose the same original download.");
       }
       setSourceZip(selected);
       setNotice("Original archive connected for this session. Photos can now be previewed locally.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause :
+      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause :
         "The selected ZIP could not be connected.");
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   async function exportBackup() {
     if (!snapshot || !unlocked || !activeProfile || enrolling) return;
-    if (!begin()) return;
-    const operation = new AbortController();
-    backupOperation.current = operation;
+    const operation = begin();
+    if (!operation) return;
     try {
       const suggested = activeProfile.displayName.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 40) || "family";
       const target = await save({
@@ -365,10 +407,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         defaultPath: suggested + "-offline-backup.offlinevault",
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
-      operation.signal.throwIfAborted();
+      operation.check();
       if (typeof target !== "string") return;
       const content = await prepareWorkspaceBackup(activeProfile, snapshot, unlocked.key, operation.signal);
-      operation.signal.throwIfAborted();
+      operation.check();
       await invoke("save_encrypted_backup_file", { path: target, content });
       if (!operation.signal.aborted) {
         setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
@@ -379,15 +421,16 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           "Could not create this backup. Your saved preview was not changed.");
       }
     } finally {
-      if (backupOperation.current === operation) backupOperation.current = null;
-      finish();
+      finish(operation);
     }
   }
 
   async function saveTextIndex(index: TextIndex): Promise<void> {
-    if (!archive || !activeProfile || locked || enrolling || !begin()) {
+    if (!archive || !activeProfile || locked || enrolling) {
       throw new Error("Finish the current profile operation before saving a text index.");
     }
+    const operation = begin();
+    if (!operation) throw new Error("Finish the current profile operation before saving a text index.");
     try {
       const nextArchive: ImportedArchive = { ...archive, textIndex: index };
       if (snapshot) {
@@ -398,7 +441,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         };
         // The index is committed within the same authenticated owner-bound
         // snapshot as all other social records, with optimistic revision checks.
-        await saveSnapshot(activeProfileId, next, snapshot.revision);
+        operation.check();
+        await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+        operation.check();
         setSnapshot(next);
         setUnlocked({ key: unlocked.key, archive: nextArchive });
       } else {
@@ -406,22 +451,26 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         onSessionArchive(nextArchive);
       }
     } finally {
-      finish();
+      finish(operation);
     }
   }
 
   async function saveFaceReferences(references: FaceReference[]) {
-    if (!archive || !snapshot || !unlocked || locked || enrolling || !begin()) {
+    if (!archive || !snapshot || !unlocked || locked || enrolling) {
       throw new Error("Unlock this workspace before saving a face reference.");
     }
+    const operation = begin();
+    if (!operation) throw new Error("Finish the current profile operation before saving a face reference.");
     try {
       validateFaceReferences(references, archive.sourceSha256);
       const nextArchive = {...archive, faceReferences: references};
       const next = {...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
         credential: snapshot.credential};
-      await saveSnapshot(activeProfileId, next, snapshot.revision);
+      operation.check();
+      await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+      operation.check();
       setSnapshot(next); setUnlocked({key: unlocked.key, archive: nextArchive});
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   const counts: Record<View, number> = {
@@ -439,8 +488,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <span><strong>offline<span>.</span></strong><small>YOUR DIGITAL HISTORY</small></span>
       </div>
       <ProfilePicker profiles={profiles} activeId={activeProfileId} disabled={busy}
-        onChoose={id => { if (!pending.current) onChoose(id); }} onCreate={name => { if (!pending.current) onCreate(name); }}
-        onManage={() => { if (!pending.current) onOpenManage(); }}/>
+        onChoose={id => { if (!operations.busy) onChoose(id); }} onCreate={name => { if (!operations.busy) onCreate(name); }}
+        onManage={() => { if (!operations.busy) onOpenManage(); }}/>
       <div className="soc-side-label">YOUR LIBRARY</div>
       <nav className="soc-nav" aria-label="Archive sections">
         {navigation.map(({ id, name, icon: Icon }) => <button key={id}
@@ -462,7 +511,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.34.0 · Development preview</span>
+        <span className="soc-version">Offline v0.35.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -486,8 +535,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
-          {archive && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
-            onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? "Lock preview" : "Save encrypted copy"}</button>}
+          {(archive || snapshot && busy) && <button type="button" className="soc-vault-action" disabled={!snapshot && (busy || enrolling)}
+            onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? unlocked ? "Lock preview" : "Cancel unlock" : "Save encrypted copy"}</button>}
           <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
             <span>{busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" : activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}</span>

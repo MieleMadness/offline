@@ -1,5 +1,13 @@
 # Offline — Product Roadmap
 
+## v0.35.0 — Workspace operation lifetime
+
+- [x] Replace the preview UI's shared busy flag guard with cancellable workspace leases; check after async boundaries and pass signals into snapshot writes, credential rotation and backups.
+- [x] Enable locking during pending actions, cancel a pending unlock, invalidate callbacks from before lock/replacement, and reload the committed revision after cancellation.
+- [x] Cover lease ownership, effect replay, independent owners, atomic snapshot/history rollback and already-committed writes with fictional tests.
+- [x] Pass 185 frontend tests, 77 reported native passes, Windows release/debug builds and 15 real native/UI checks; inspect desktop light and narrow dark cancellation controls. See [verification and exclusions](VERIFICATION_0.35.0.md).
+- [ ] Connect these lifecycle boundaries to full-history controls, progress/coverage and bounded page-backed browsing. Existing normal imports still create bounded previews; native recovery/crash and large-archive gates remain.
+
 ## v0.34.0 — Cancellable verified history sources
 
 - [x] Verify a Windows source once, retain its read-only handle and validated directory order, and bind ephemeral tokens to workspace/generation/source.

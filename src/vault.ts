@@ -56,14 +56,23 @@ export async function loadSnapshot(owner: string): Promise<Snapshot | null> {
   } finally { db.close(); }
 }
 
-export async function saveSnapshot(owner: string, next: Snapshot, previousRevision: string | null): Promise<void> {
+export async function saveSnapshot(owner: string, next: Snapshot, previousRevision: string | null, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   const db = await openDatabase();
   try {
+    signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(VAULT_STORES, "readwrite");
+      const abort = () => { try { tx.abort(); } catch { /* A committed transaction cannot be undone. */ } };
+      const clean = () => signal?.removeEventListener("abort", abort);
+      tx.oncomplete = () => { clean(); resolve(); };
+      tx.onabort = () => { clean(); reject(signal?.reason ?? tx.error ?? new Error("The saved preview changed. Reopen this profile and try again.")); };
+      signal?.addEventListener("abort", abort, {once: true});
+      if (signal?.aborted) { abort(); return; }
       const store = tx.objectStore(STORE);
       const existing = store.get(owner);
       existing.onsuccess = () => {
+        if (signal?.aborted) return;
         if ((existing.result?.revision ?? null) !== previousRevision) { tx.abort(); return; }
         if (existing.result?.epoch && existing.result.epoch === next.epoch &&
           (existing.result.salt.length !== next.salt.length ||
@@ -73,8 +82,6 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
         if (!existing.result || existing.result.epoch !== next.epoch) deleteOwnerHistory(tx, owner);
         store.put(next, owner);
       };
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error ?? new Error("The saved preview changed. Reopen this profile and try again."));
     });
   } finally { db.close(); }
 }
