@@ -35,7 +35,7 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 
 ## Not enabled or verified yet
 
-- Import controls, UI lifecycle ownership, coverage summaries and page-backed browsing/search are not wired.
+- Import controls, coordinator UI lifecycle ownership and aggregate coverage summaries remain unwired. v0.36.1 adds a read-only Saved history viewer with bounded records and per-batch receipts; timeline, conversations and search still use previews.
 - Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
 - Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.

@@ -59,7 +59,7 @@ function position(receipt: HistoryReceipt, nextRaw: string | null, owner: string
 }
 
 /** Explicit one-batch steps only. The caller owns the session signal and must
- * abort it on lock/switch/replacement. Native hashing itself is not cancellable yet.
+ * abort it on lock/switch/replacement. The default native transport cancels cooperatively.
  */
 export class HistoryImportSession {
   private pending = false;

@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.36.1 — Saved history browsing
+
+The `-WorkspaceLifecycle` native harness now also imports 501 fictional records into its encrypted UI profile before PIN rotation. Verify keyboard opening of Saved history, a 25-row DOM limit, within-batch navigation, the final one-record batch, direct batch selection and retained source receipts. Hold a real decryption result, lock, then release it; rows must remain absent. Another encrypted owner must see only its own empty state. Separate manually encrypted consumer fixtures exercise concealed account details, escaped markup, cleared reveal consent and a zero-record invalid-JSON diagnostic. Inspect desktop light and 600-pixel dark renders. No real vault or private fixture is permitted. See [verification and limitations](VERIFICATION_0.36.1.md).
+
 ## v0.35.0 — Workspace lock and pending operations
 
 Run the hidden debug acceptance helper with `-WorkspaceLifecycle` in addition to the executable/Node paths below. Add `-ScreenshotDirectory <owned-output-directory>` for fictional desktop and narrow dark screenshots. This runs the nine native history checks first, then drives the actual packaged Offline UI with fictional encrypted profiles. Gate real Web Crypto derivation to cancel an unlock, start another attempt and release the old result; the old attempt must neither reveal records nor clear the newer busy state. Lock during credential derivation must preserve the saved revision. A successful PIN change must lock, reopen with its new PIN, and require another unlock after switching family members. Unit tests also force an in-flight snapshot replacement to abort, preserving its original history and another owner. Native dialogs, OS/memory isolation and full-history controls remain outside this acceptance. See [verification](VERIFICATION_0.35.0.md).

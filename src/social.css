@@ -1012,3 +1012,37 @@ button:disabled { cursor: not-allowed; }
 .soc-face-group input { min-height: 44px; background: var(--panel); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; font: inherit; width: 100%; box-sizing: border-box; }
 
 .soc-face-panel[open] > summary > svg:last-child { transform: rotate(180deg); }
+
+/* Bounded encrypted history review uses the existing archive reading surface. */
+.soc-history-page { max-width: 1120px; color: var(--ink); }
+.soc-history-page .soc-page-heading h1 { letter-spacing: -.03em; }
+.soc-history-status, .soc-history-batches, .soc-history-windows { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; }
+.soc-history-status { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.soc-history-status span, .soc-history-scope, .soc-history-record-meta { color: var(--subtle); }
+.soc-history-scope { max-width: 72ch; font-size: 14px; line-height: 1.65; margin: 14px 0 24px; }
+.soc-history-page button, .soc-history-page input { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; min-height: 40px; padding: 8px 12px; }
+.soc-history-page button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.soc-history-page button:disabled { opacity: .5; }
+.soc-history-page button:not(:disabled):hover { background: var(--accent-soft); }
+.soc-history-page button:not(:disabled):active { opacity: .8; }
+.soc-history-batches { justify-content: space-between; font-size: 14px; }
+.soc-history-batches form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.soc-history-batches input { width: 6.5em; font-variant-numeric: tabular-nums; }
+.soc-history-source { margin: 24px 0; padding: 18px 0; border-block: 1px solid var(--border); }
+.soc-history-source h2 { font-size: 16px; margin: 0 0 8px; }
+.soc-history-source p { font-size: 14px; line-height: 1.65; margin: 6px 0; overflow-wrap: anywhere; }
+.soc-history-records { list-style: none; margin: 0; padding: 0; }
+.soc-history-records > li { padding: 24px 0; border-bottom: 1px solid var(--border); }
+.soc-history-record-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 13px; }
+.soc-history-records h3 { font-size: 18px; line-height: 1.4; margin: 10px 0; overflow-wrap: anywhere; }
+.soc-history-body { white-space: pre-wrap; max-width: 72ch; overflow-wrap: anywhere; line-height: 1.65; }
+.soc-history-records details { margin-top: 14px; font-size: 13px; color: var(--subtle); }
+.soc-history-records summary { cursor: pointer; width: fit-content; padding: 4px 0; }
+.soc-history-records details p { overflow-wrap: anywhere; }
+.soc-history-windows { justify-content: space-between; padding-top: 24px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.soc-history-error { color: var(--ink); line-height: 1.65; }
+@media (max-width: 680px) {
+  .soc-history-batches { justify-content: flex-start; }
+  .soc-history-batches form { order: -1; width: 100%; }
+  .soc-history-windows span { order: -1; width: 100%; }
+}

@@ -42,6 +42,20 @@ async function raw<T>(store: string, key?: IDBValidKey, value?: unknown): Promis
 }
 
 describe("incremental encrypted history storage", () => {
+  it("reads records, receipt and manifest from one checkpoint without exposing its data key", async () => {
+    const {store} = await setup();
+    const receipt = {version: 1 as const, parserRevision: "offline.facebook-records.v2", requestCursor: null,
+      documentIndex: 0, candidateFiles: 1, document: {entryIndex: 0, sourcePath: "posts/fictional.json", format: "JSON" as const}, diagnostic: null};
+    const committed = await store.append(digest, null, records, null, receipt);
+    const batch = await store.batch(0);
+    expect(batch).toEqual({...committed, records, receipt});
+    expect(Object.keys(batch).sort()).toEqual(["checkpoint", "manifest", "receipt", "records"]);
+    expect(JSON.stringify(batch)).not.toContain("keyHex");
+    await expect(store.batch(1)).rejects.toThrow("does not exist");
+    const legacy = await setup("fictional-legacy-reader");
+    await legacy.store.append(digest, null, records, null);
+    expect(await legacy.store.batch(0)).toMatchObject({records, receipt: null});
+  });
   it("resumes across handles, reads one page, and encrypts records, digest and cursor", async () => {
     const {key, snapshot, store} = await setup();
     const first = await store.append(digest, null, records, "private-cursor-1");

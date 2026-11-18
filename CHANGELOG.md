@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.36.1 — Bounded saved-history review
+
+- Add a read-only Saved history section for unlocked encrypted workspaces. Read one authenticated batch, show at most 25 records at once, support previous/next records, previous/next batches and direct batch selection, and keep preview-only search separate.
+- Present post text, message sender/conversation and account-data records as escaped plain text with dates/source provenance. Require explicit reveal for account-data details and clear that consent when paging. Tolerate legacy record shapes and missing receipts without rendering arbitrary objects.
+- Show saved totals, paused/ended candidate-scan status and the current batch's source/diagnostic. Retain zero-record diagnostic batches; a finished scan never claims lossless export compatibility. Full-history importing, integrated timeline/message/search and aggregate coverage remain unfinished.
+- Add a bounded storage API returning records, receipt and manifest from the same authenticated checkpoint without exposing its data key. Abort view reads on unmount and discard late results; hide stale batches while another request loads.
+- The planned v0.36.0 native check refused a changed Cargo.lock under `--locked`: an overly broad version replacement had also touched dependency entries. Restore those entries, update only Offline's package version and advance the patch. No dependency update or relaxed check was needed.
+- Pass 190 frontend tests, the locked native suite (77 reported passes, seven optional cases inactive, two model tests ignored), Windows release/debug builds and 21 real native/UI checks. Inspect desktop light and narrow dark renders, verify batch-change focus and retain Backup/Lock in the history toolbar. No GitHub build was triggered.
+
 ## v0.35.0 — Workspace operation cancellation
 
 - Give unlock, preview import/replacement, ZIP reconnection, backup, credential changes and text/face-reference saves one active workspace lease. Abort it on lock/unmount and reject late results, stale callbacks and overlapping calls. Late completion cannot clear a newer operation's busy state.

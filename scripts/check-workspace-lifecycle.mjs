@@ -10,7 +10,7 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
     for(let i=0;i<160;i++) { if(await evaluate(expression))return; await new Promise(resolve=>setTimeout(resolve,50)); }
     throw Error('Workspace acceptance did not reach: '+expression);
   };
-  const click=label=>evaluate(`(()=>{const target=${button(label)};if(!target||target.disabled)throw Error('Unavailable button: '+${JSON.stringify(label)});target.click();return true})()`);
+  const click=label=>evaluate(`(()=>{const target=${button(label)};if(!target||target.disabled)throw Error('Unavailable button: '+${JSON.stringify(label)});target.scrollIntoView({block:'nearest'});target.click();return true})()`);
   const fill=values=>evaluate(`(()=>{const fields=[...document.querySelectorAll('.soc-vault-form input')],values=${JSON.stringify(values)};if(fields.length!==values.length)throw Error('Unexpected credential fields');fields.forEach((field,index)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,values[index]);field.dispatchEvent(new Event('input',{bubbles:true}))});return true})()`);
   const submit=()=>evaluate("document.querySelector('.soc-vault-form').requestSubmit();true");
   const locked=()=>wait(`!!${button('Unlock')}&&!${button('Unlock')}.disabled`);
@@ -27,6 +27,9 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
     const q=OfflineNativeHistoryQA,s=window.__offlineNativeSession,archive=await q.unseal(s.owner,s.snapshot,s.key);
     const salt=crypto.getRandomValues(new Uint8Array(16)),key=await q.deriveKey(${JSON.stringify(secret)},salt);
     const snapshot=await q.seal(${JSON.stringify(owner)},archive,key,salt);await q.saveSnapshot(${JSON.stringify(owner)},snapshot,null);
+    const history=await q.HistoryImportSession.open(${JSON.stringify(owner)},snapshot,key,new AbortController().signal);
+    await history.step(s.sourcePath);const imported=await history.step(s.sourcePath);
+    if(imported.manifest.records!==501||!imported.manifest.completed)throw Error('Fictional UI history fixture did not finish');
     const first=q.createProfile([],'Fictional Alex',()=>${JSON.stringify(owner)},Date.now());
     const second=q.createProfile([first],'Fictional Robin',()=>${JSON.stringify(other)},Date.now());
     q.persistProfileCatalog([first,second],first.id);return snapshot.revision;
@@ -89,4 +92,5 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await evaluate(`(()=>{const select=document.querySelector('[aria-label="Current family profile"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(owner)});select.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
   await locked();assert.equal(await evaluate(visible),false);
   checks.push('Switching family members hides records and returning requires another unlock');
+  return {owner,other,secret,button,wait,click,fill,submit,locked,visible};
 }

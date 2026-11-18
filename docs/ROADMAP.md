@@ -1,5 +1,13 @@
 # Offline — Product Roadmap
 
+## v0.36.1 — Read-only saved-history review
+
+- [x] Add a protected workspace view that reads one encrypted batch, displays 25 records at a time and supports within-batch and direct batch navigation.
+- [x] Show authenticated source receipts and document warnings, including zero-record batches; conceal account-data records until explicitly revealed and keep markup inert.
+- [x] Bind reads to workspace/revision/key, abort on unmount/lock and reject late results. Preserve legacy receipt-free batches and PIN-rotation compatibility.
+- [x] Pass 190 frontend tests, the locked native suite, Windows release/debug builds and 21 real native/UI checks; inspect desktop/narrow themes and keyboard focus. See [verification and exclusions](VERIFICATION_0.36.1.md).
+- [ ] Wire full-history import lifecycle, progress and aggregate coverage. Integrate sorted timeline, conversation browsing and search over pages; complete native recovery/crash and large-archive acceptance before enabling full-history imports.
+
 ## v0.35.0 — Workspace operation lifetime
 
 - [x] Replace the preview UI's shared busy flag guard with cancellable workspace leases; check after async boundaries and pass signals into snapshot writes, credential rotation and backups.

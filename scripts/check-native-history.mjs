@@ -114,7 +114,18 @@ try {
   assert.equal(checks.length,9);
   if(mode==='workspace') {
     const {checkWorkspaceLifecycle}=await import('./check-workspace-lifecycle.mjs');
-    await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+    const lifecycle=await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+    const {checkHistoryBrowser}=await import('./check-history-browser.mjs');
+    try { await checkHistoryBrowser({evaluate,command,checks,screenshotDirectory,...lifecycle}); }
+    catch(error) {
+      console.error(await evaluate("JSON.stringify({heading:document.querySelector('.soc-crumb strong')?.textContent,historyError:document.querySelector('.soc-history-error')?.textContent,focused:document.activeElement?.textContent?.slice(0,100),historySelected:document.querySelector('.soc-nav-item[aria-current]')?.textContent,rows:document.querySelectorAll('[data-history-row]').length})"));
+      if(screenshotDirectory) {
+        const screenshot=await command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(screenshotDirectory,'saved-history-failure.png'),Buffer.from(screenshot.data,'base64'));
+      }
+      throw error;
+    }
   }
+  assert.equal(await fingerprint(),expected,'UI acceptance must also preserve the original fictional ZIP');
   console.log(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
 } finally {socket.close()}

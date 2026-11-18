@@ -13,6 +13,7 @@ import Feed from "./components/Feed";
 import Messages from "./components/Messages";
 import Data from "./components/Data";
 import Files from "./components/Files";
+import HistoryBrowser from "./components/HistoryBrowser";
 import { commitCatalogBackedChange, createProfile, persistProfileCatalog, profileOwnedValue, renameFamilyProfile, withoutFamilyProfile, safeActiveId, safeLoadProfiles, saveProfiles, setProfileOwnedValue, type FamilyProfile } from "./profiles";
 import ProfilePicker from "./components/ProfilePicker";
 import ManageProfiles from "./components/ManageProfiles";
@@ -33,7 +34,7 @@ import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
 
-type View = "feed" | "messages" | "photos" | "data" | "files" | "search";
+type View = "feed" | "messages" | "photos" | "data" | "files" | "search" | "history";
 const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "feed", name: "My timeline", icon: CalendarDays },
   { id: "messages", name: "Messages", icon: MessagesSquare },
@@ -41,13 +42,14 @@ const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "data", name: "Your data", icon: ShieldCheck },
   { id: "files", name: "Archive files", icon: FileArchive },
   { id: "search", name: "Search library", icon: Search },
+  { id: "history", name: "Saved history", icon: Archive },
 ];
 const labels: Record<View, string> = {
-  feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library",
+  feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
 };
 const placeholders: Record<View, string> = {
   feed: "Search posts", messages: "Search people or messages", photos: "Search photographs",
-  data: "Search collected data", files: "Search filenames", search: "Search this profile",
+  data: "Search collected data", files: "Search filenames", search: "Search this profile", history: "Saved history",
 };
 
 export default function SocialApp() {
@@ -277,7 +279,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (archive && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (archive && searchRef.current && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         searchRef.current?.focus();
       }
@@ -480,6 +482,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     data: archive?.social.dataCategories.length ?? 0,
     files: archive?.report.totalFiles ?? 0,
     search: archive ? meaningfulCount(archive.social) : 0,
+    history: 0,
   };
 
   return <div className="soc-shell">
@@ -494,10 +497,11 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       <nav className="soc-nav" aria-label="Archive sections">
         {navigation.map(({ id, name, icon: Icon }) => <button key={id}
           type="button" className={"soc-nav-item " + (view === id ? "active" : "")}
-          disabled={!archive} onClick={() => navigate(id)}
+          disabled={!archive || id === "history" && (!snapshot || !unlocked)} onClick={() => navigate(id)}
+          title={id === "history" && (!snapshot || !unlocked) ? "Unlock an encrypted saved workspace to browse its history" : undefined}
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
-          {archive && <small>{formatNumber(counts[id])}</small>}
+          {archive && id !== "history" && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
       <div className="soc-sidebar-bottom">
@@ -511,7 +515,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.35.0 · Development preview</span>
+        <span className="soc-version">Offline v0.36.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -523,24 +527,24 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           <strong>{activeProfile ? activeProfile.displayName + " · " + labels[view] : "Family library"}</strong>
         </div>
         <div className="soc-top-controls">
-          {archive && <label className="soc-top-search">
+          {archive && view !== "history" && <label className="soc-top-search">
             <Search size={17} aria-hidden="true"/><span className="sr-only">{placeholders[view]}</span>
             <input ref={searchRef} type="search" placeholder={placeholders[view]}
               value={query} onChange={(event) => setQuery(event.target.value)}/>
             <kbd>Ctrl K</kbd>
           </label>}
-          {archive && !sourceZip && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {archive && view !== "history" && !sourceZip && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect photos</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
-          {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {unlocked && view !== "history" && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
           {(archive || snapshot && busy) && <button type="button" className="soc-vault-action" disabled={!snapshot && (busy || enrolling)}
             onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? unlocked ? "Lock preview" : "Cancel unlock" : "Save encrypted copy"}</button>}
-          <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
+          {view !== "history" && <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
             <span>{busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" : activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}</span>
-          </button>
+          </button>}
         </div>
       </header>
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
@@ -591,6 +595,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
           {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} onSaveIndex={saveTextIndex}/>}
+          {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
+            owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
           </footer>

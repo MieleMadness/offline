@@ -29,6 +29,12 @@ export interface HistoryManifest {
   completed: boolean;
   readerRevision?: string;
 }
+export interface HistoryBatch {
+  checkpoint: HistoryCheckpoint;
+  manifest: HistoryManifest;
+  records: HistoryRecord[];
+  receipt: HistoryReceipt | null;
+}
 interface Box { iv: Uint8Array; ciphertext: ArrayBuffer }
 interface Head extends HistoryCheckpoint { owner: string; epoch: string; box: Box }
 interface Page { owner: string; epoch: string; runId: string; index: number; box: Box }
@@ -386,8 +392,10 @@ export class HistoryStore {
       page.runId !== head.runId || page.index !== index) throw new Error("The history page is missing or mismatched.");
     const decoded = decodedPage(await this.decrypt(head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, await pageKey(keyHex!)));
     if (decoded.receipt?.parserRevision !== manifest.readerRevision) throw new Error("The history receipt is mismatched.");
-    return decoded;
+    return {...decoded, checkpoint: {runId: head.runId, revision: head.revision}, manifest};
   }
+  /** One authenticated bounded page and its receipt from the same checkpoint. */
+  async batch(index: number): Promise<HistoryBatch> { return this.readPage(index); }
   async page(index: number): Promise<HistoryRecord[]> { return (await this.readPage(index)).records; }
   async receipt(index: number): Promise<HistoryReceipt | null> { return (await this.readPage(index)).receipt; }
 
