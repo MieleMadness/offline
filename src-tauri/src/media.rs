@@ -2,13 +2,17 @@
 //! No extraction, temp files, source HTML execution or network requests.
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
-use std::{collections::HashSet, fs::File, io::{Read, Seek}, path::Path};
+use std::{
+    collections::HashSet, fs::File, io::{Read, Seek}, path::Path,
+    sync::{Arc, Mutex}, time::SystemTime,
+};
 use zip::ZipArchive;
 
 const MAX_ZIP_ENTRIES: usize = 250_000;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PAGE_ITEMS: usize = 100;
 const MAX_PHOTO_QUERY_BYTES: usize = 256;
+const MAX_INDEX_PATH_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,23 +44,23 @@ fn preview_extension(name: &str) -> Option<&'static str> {
     }
 }
 
-fn list_photo_members<R: Read + Seek>(
-    mut zip: ZipArchive<R>, offset: usize, limit: usize, query: &str
-) -> Result<PhotoPage, String> {
-    if zip.len() > MAX_ZIP_ENTRIES {
-        return Err("The ZIP exceeds the supported directory limit.".into());
-    }
+fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), String> {
     if limit == 0 || limit > MAX_PAGE_ITEMS || offset > MAX_ZIP_ENTRIES {
         return Err("Invalid photograph page bounds.".into());
     }
     if query.len() > MAX_PHOTO_QUERY_BYTES || query.chars().any(char::is_control) {
         return Err("The photo search text is too long or invalid.".into());
     }
+    Ok(())
+}
 
-    let needle = query.trim().to_lowercase();
+fn scan_photo_members<R: Read + Seek>(
+    mut zip: ZipArchive<R>, mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+) -> Result<(), String> {
+    if zip.len() > MAX_ZIP_ENTRIES {
+        return Err("The ZIP exceeds the supported directory limit.".into());
+    }
     let mut seen = HashSet::new();
-    let mut entries = Vec::with_capacity(limit);
-    let mut total = 0_usize;
     for index in 0..zip.len() {
         // Directory metadata only: no images are decompressed by this command.
         let item = zip.by_index(index)
@@ -69,21 +73,171 @@ fn list_photo_members<R: Read + Seek>(
         if !seen.insert(item.name().to_owned()) {
             return Err("The archive has ambiguous duplicate photo names.".into());
         }
-        if item.size() > MAX_IMAGE_BYTES || !item.name().to_lowercase().contains(&needle) {
-            continue;
+        if item.size() <= MAX_IMAGE_BYTES && !visit(item.name(), item.size(), kind, index) {
+            break;
         }
-        if total >= offset && entries.len() < limit {
-            entries.push(PhotoMember {
-                path: item.name().to_owned(),
-                section: "photos",
-                bytes: item.size(),
-                kind: kind.to_owned(),
-                zip_index: index,
-            });
-        }
-        total += 1;
     }
-    Ok(PhotoPage { total, offset, entries })
+    Ok(())
+}
+
+impl PhotoPage {
+    fn new(offset: usize, limit: usize) -> Self {
+        Self { total: 0, offset, entries: Vec::with_capacity(limit) }
+    }
+
+    fn add(&mut self, limit: usize, path: &str, bytes: u64, kind: &'static str, zip_index: usize) {
+        if self.total >= self.offset && self.entries.len() < limit {
+            self.entries.push(PhotoMember { path: path.to_owned(), section: "photos",
+                bytes, kind: kind.to_owned(), zip_index });
+        }
+        self.total += 1;
+    }
+}
+
+fn list_photo_members<R: Read + Seek>(
+    zip: ZipArchive<R>, offset: usize, limit: usize, query: &str,
+) -> Result<PhotoPage, String> {
+    validate_photo_page(offset, limit, query)?;
+    let needle = query.trim().to_lowercase();
+    let mut page = PhotoPage::new(offset, limit);
+    scan_photo_members(zip, |path, bytes, kind, index| {
+        if needle.is_empty() || path.to_lowercase().contains(&needle) {
+            page.add(limit, path, bytes, kind, index);
+        }
+        true
+    })?;
+    Ok(page)
+}
+
+struct IndexedPhoto {
+    path: String,
+    search_path: String,
+    bytes: u64,
+    kind: &'static str,
+    index: usize,
+}
+
+struct PhotoDirectory(Vec<IndexedPhoto>);
+
+impl PhotoDirectory {
+    fn build<R: Read + Seek>(zip: ZipArchive<R>, path_budget: usize) -> Result<Option<Self>, String> {
+        let mut photos = Vec::new();
+        let mut path_bytes = 0;
+        let mut fits = true;
+        scan_photo_members(zip, |path, bytes, kind, index| {
+            let search_path = path.to_lowercase();
+            path_bytes += path.len() + search_path.len();
+            fits = path_bytes <= path_budget;
+            if fits {
+                photos.push(IndexedPhoto { path: path.to_owned(), search_path, bytes, kind, index });
+            }
+            fits
+        })?;
+        Ok(fits.then_some(Self(photos)))
+    }
+
+    fn page(&self, offset: usize, limit: usize, query: &str) -> PhotoPage {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            let mut page = PhotoPage::new(offset, limit);
+            page.total = self.0.len();
+            page.entries.extend(self.0.iter().skip(offset).take(limit).map(|photo| PhotoMember {
+                path: photo.path.clone(), section: "photos", bytes: photo.bytes,
+                kind: photo.kind.to_owned(), zip_index: photo.index,
+            }));
+            return page;
+        }
+        let mut page = PhotoPage::new(offset, limit);
+        for photo in &self.0 {
+            if photo.search_path.contains(&needle) {
+                page.add(limit, &photo.path, photo.bytes, photo.kind, photo.index);
+            }
+        }
+        page
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct ArchiveStamp { bytes: u64, modified: SystemTime }
+
+impl ArchiveStamp {
+    fn read(path: &str) -> Result<Self, String> {
+        let meta = std::fs::metadata(path)
+            .map_err(|_| "The original ZIP could not be opened.".to_string())?;
+        if !meta.is_file() {
+            return Err("Connect the original ZIP archive to view photos.".into());
+        }
+        Ok(Self {
+            bytes: meta.len(),
+            modified: meta.modified().map_err(|_| "The original ZIP could not be inspected.".to_string())?,
+        })
+    }
+}
+
+struct CachedDirectory {
+    stamp: ArchiveStamp,
+    // Very large sets of paths keep the original bounded-memory paging behavior.
+    directory: Option<PhotoDirectory>,
+}
+
+struct GallerySession {
+    id: String,
+    path: String,
+    cache: Mutex<Option<CachedDirectory>>,
+}
+
+impl GallerySession {
+    fn page(&self, offset: usize, limit: usize, query: &str) -> Result<PhotoPage, String> {
+        validate_photo_page(offset, limit, query)?;
+        let mut cache = self.cache.lock().map_err(|_| "The photo directory is unavailable.".to_string())?;
+        let stamp = ArchiveStamp::read(&self.path)?;
+        if cache.as_ref().map_or(true, |cached| cached.stamp != stamp) {
+            // Drop old filenames before opening a replacement archive.
+            *cache = None;
+            let directory = PhotoDirectory::build(open_original_zip(&self.path)?, MAX_INDEX_PATH_BYTES)?;
+            if ArchiveStamp::read(&self.path)? != stamp {
+                return Err("The original ZIP changed while the photo directory was being read. Try again.".into());
+            }
+            *cache = Some(CachedDirectory { stamp, directory });
+        }
+        if let Some(directory) = cache.as_ref().and_then(|cached| cached.directory.as_ref()) {
+            return Ok(directory.page(offset, limit, query));
+        }
+        list_photo_members(open_original_zip(&self.path)?, offset, limit, query)
+    }
+}
+
+#[derive(Default)]
+pub struct PhotoGalleryState(Mutex<Option<Arc<GallerySession>>>);
+
+#[tauri::command]
+pub fn begin_photo_gallery(
+    state: tauri::State<'_, PhotoGalleryState>, session_id: String, path: String,
+) -> Result<(), String> {
+    let mut current = state.0.lock().map_err(|_| "The photo gallery is unavailable.".to_string())?;
+    *current = Some(Arc::new(GallerySession { id: session_id, path, cache: Mutex::new(None) }));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn end_photo_gallery(state: tauri::State<'_, PhotoGalleryState>, session_id: String) {
+    if let Ok(mut current) = state.0.lock() {
+        if current.as_ref().is_some_and(|session| session.id == session_id) {
+            *current = None;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn page_photo_gallery(
+    state: tauri::State<'_, PhotoGalleryState>, session_id: String, offset: usize, limit: usize, query: String,
+) -> Result<PhotoPage, String> {
+    let session = state.0.lock()
+        .map_err(|_| "The photo gallery is unavailable.".to_string())?
+        .as_ref().filter(|session| session.id == session_id).cloned()
+        .ok_or_else(|| "This photo gallery is no longer open.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || session.page(offset, limit, &query))
+        .await.map_err(|_| "The photo directory scan was interrupted.".to_string())?
 }
 
 fn open_original_zip(path: &str) -> Result<ZipArchive<File>, String> {
@@ -280,9 +434,14 @@ mod tests {
             ZipArchive::new(file).expect("generated ZIP should be valid")
         };
 
+        let gallery = GallerySession {
+            id: "synthetic-gallery".into(),
+            path: path.to_str().expect("fixture path must be Unicode").into(),
+            cache: Mutex::new(None),
+        };
         // The first ZIP member is index.html; member 5,101 is photo #5,100.
-        // This asserts the native service, not a mocked list or in-memory ZIP.
-        let page = list_photo_members(open(), 5_100, 24, "synthetic")
+        // Exercise the session index against a generated ZIP on disk.
+        let page = gallery.page(5_100, 24, "synthetic")
             .expect("list images past the old 5,000-path inventory cutoff");
         assert_eq!(page.total, 5_125);
         assert_eq!(page.offset, 5_100);
@@ -298,7 +457,8 @@ mod tests {
         assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G', 13, 10, 26, 10]));
         assert!(bytes.windows(4).any(|part| part == b"IDAT".as_slice()));
 
-        let last_page = list_photo_members(open(), 5_124, 24, "").unwrap();
+        assert!(gallery.cache.lock().unwrap().as_ref().unwrap().directory.is_some());
+        let last_page = gallery.page(5_124, 24, "").unwrap();
         assert_eq!(last_page.total, 5_125);
         assert_eq!(last_page.entries.len(), 1);
         assert_eq!(last_page.entries[0].path, "photos/synthetic_005124.png");
@@ -347,6 +507,24 @@ mod tests {
             ZipArchive::new(Cursor::new(bytes)).unwrap(),
             "photos/synthetic_05101.png", Some(page.entries[0].zip_index)
         ).is_err());
+    }
+
+    #[test]
+    fn reuses_an_index_for_search_and_pagination() {
+        let files = [("index.html", PNG), ("photos/Fleur.PNG", PNG), ("photos/Blue.png", PNG),
+            ("photos/fleur_2.gif", PNG)];
+        let directory = PhotoDirectory::build(fixture(&files), MAX_INDEX_PATH_BYTES)
+            .expect("valid directory").expect("small directory fits");
+        let filtered = directory.page(1, 1, " FLEUR ");
+        assert_eq!(filtered.total, 2);
+        assert_eq!(filtered.entries[0].path, "photos/fleur_2.gif");
+        assert_eq!(filtered.entries[0].zip_index, 3);
+        let unfiltered = directory.page(1, 1, "");
+        assert_eq!(unfiltered.total, 3);
+        assert_eq!(unfiltered.entries[0].path, "photos/Blue.png");
+        let streamed = list_photo_members(fixture(&files), 1, 1, " FLEUR ").unwrap();
+        assert_eq!(streamed.entries[0].zip_index, filtered.entries[0].zip_index);
+        assert!(PhotoDirectory::build(fixture(&files), 1).unwrap().is_none());
     }
 
     #[test]

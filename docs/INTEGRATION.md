@@ -77,3 +77,7 @@ Built after the **green v0.17.1 full Windows artifact** at https://github.com/Mi
 ### v0.18.1 verification checkpoint
 
 The initial v0.18.0 frontend check reported a missing JSX closing brace in the photo comparison stop control. The v0.18.1 patch fixed this and synchronized npm/Cargo/Tauri/UI/workflow labels. The subsequent [v0.18.1 TypeScript, frontend tests, fictional Facebook ZIP checks, Apache model compliance and production bundle](https://github.com/MieleMadness/offline/actions/runs/43140996160) are all **green**. A single full Windows Rust/native executable milestone is requested on PR #32; until it completes, native photo validation cannot be marked green. Even a successful native build **does not establish real MediaPipe inference** without independently approved model assets and air-gapped Windows testing.
+
+### v0.18.2 audit integration
+
+[PR #41](https://github.com/MieleMadness/offline/pull/41) combines PRs #33–#40 on the v0.18.1 preview branch. The initial integrated run passed frontend and Windows Rust checks. The executable build stopped because the floating npm API resolved to 2.13 while the Rust crate resolved to 2.12. The patch pins the API, CLI, and Rust crate to compatible 2.12 releases for the next Windows build.

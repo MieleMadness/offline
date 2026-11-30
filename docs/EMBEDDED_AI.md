@@ -1,8 +1,8 @@
-# Embedded MediaPipe / EmbeddingGemma 2 staging — v0.17.1
+# Embedded MediaPipe / EmbeddingGemma 2 staging — v0.18.2 preview
 
 ## What is implemented
 
-Offline's optional semantic text search can select a **packaged MediaPipe Universal Embedder** before the existing Ollama bridge. A separately reviewed, immutable Google DeepMind EmbeddingGemma 2 (440M, text-and-vision) model and fixed MediaPipe WASM runtime are required. This bridge implements **text embeddings only**; the source-ZIP photo search still uses the bounded local Ollama path until the embedded image path receives equivalent safety acceptance.
+Offline's optional AI search selects the **packaged MediaPipe Universal Embedder** when approved assets are available. It supports text embeddings and bounded photo comparison. A separately reviewed Google DeepMind EmbeddingGemma 2 (440M, text and vision) model and pinned MediaPipe WASM runtime are required. Ordinary development builds use the optional local Ollama fallback for AI search.
 
 The app does **not** fetch AI files from the public Internet. The bundled adapter only loads the same-origin `ai/embedded-bundle.json`, `ai/model/embeddinggemma-2-text-vision-440m.litertlm`, and `ai/wasm/` files. It initializes the task through the Google MediaPipe `@mediapipe/tasks-retrieval` SDK version `1.2.2`. The browser request URL is resolved against Offline's packaged application origin; no CDN URL or arbitrary user-selected path is accepted by this adapter. The pinned 1.2.2 JavaScript package does not expose the documented delegate option in its published type. **CPU/GPU fallback is unverified** until real Windows WebView2 tests; the implementation does not bypass SDK type safety.
 
@@ -34,7 +34,8 @@ npm run build
 - [ ] Confirm exact SDK/WASM package behavior in a real Windows WebView2 session with an approved local model; text and image inference quality are not yet measured.
 - [ ] Pin a model checkpoint with trusted upstream SHA-256 and runtime licenses, verify package-file integrity and independently audit redistribution/NOTICE dependencies.
 - [ ] Embed model assets in an installer, sign the executable and installer, and test on Windows with Ollama absent and **all network interfaces disconnected**.
-- [ ] Support image embeddings through the same backend with media-size/pixel validation and full family isolation, then CPU/GPU/NPU fallback choices.
+- [x] Add bounded image embeddings through the same backend with native byte and pixel limits.
+- [ ] Verify family-profile isolation and CPU/GPU/NPU fallback behavior during Windows model acceptance.
 
 Links: [MediaPipe Universal Embedder](https://developers.google.com/edge/mediapipe/solutions/retrieval/universal_embedder), [model provenance](https://huggingface.co/litert-community/embeddinggemma-2-text-vision-440m-litert-lm), [licensing and distribution](AI_MODEL_DISTRIBUTION.md).
 

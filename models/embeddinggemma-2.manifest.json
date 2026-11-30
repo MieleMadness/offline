@@ -32,7 +32,7 @@
     "specification": "docs/OFFLINE_AI_PACK.md"
   },
   "embeddedRuntimeStage": {
-    "version": "0.18.1",
+    "version": "0.18.2",
     "sdk": "@mediapipe/tasks-retrieval",
     "sdkVersion": "1.2.2",
     "status": "blocked-until-model-pinned-and-tested",

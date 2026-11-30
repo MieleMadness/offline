@@ -1,26 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Eye, EyeOff, LockKeyhole } from "lucide-react";
+import { isPrivateDataCategory } from "../data-privacy";
 import type { ImportedArchive } from "../social-model";
 import { sameInventory } from "../archive-images";
 import OfflineModelPack from "./OfflineModelPack";
+import AiResultDetails, { type AiResultTarget } from "./AiResultDetails";
 import { detectEmbeddedBundle, embeddedModelRevision, embedWithBundledModel, type EmbeddedBundle } from "../embedded-ai";
 import { MAX_EMBEDDED_PHOTOS, searchBundledPhotos } from "../embedded-photo-search";
 import type { ArchiveReport } from "../archive";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
 
-interface Match { id: string; reason: string }
+interface Match { id: string; reason: string; categoryId?: string; target?: AiResultTarget }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
-export default function LocalSearch({ archive, onSaveIndex }: {
-  archive: ImportedArchive; onSaveIndex: (index: TextIndex) => Promise<void>;
+export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
+  archive: ImportedArchive; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
+  const [showPrivate, setShowPrivate] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
+  const [skippedPhotos, setSkippedPhotos] = useState(0);
   const [embedded, setEmbedded] = useState<EmbeddedBundle | null>(null);
   const prepared = useMemo(() => {
     try { return { chunks: textChunks(archive), error: "" }; }
@@ -42,11 +47,14 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     return () => { alive.current = false; cancelled.current = true; };
   }, []);
 
+  useEffect(() => { setSkippedPhotos(0); }, [query]);
+
   function start(message: string) {
     if (pending.current) return false;
     pending.current = true;
     cancelled.current = false;
     setBusy(message);
+    setSkippedPhotos(0);
     setError("");
     return true;
   }
@@ -96,9 +104,14 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     } finally { finish(); }
   }
 
+  function clearResults() {
+    setResults([]);
+    setShowPrivate(false);
+  }
+
   async function buildIndex() {
     if (!start("Indexing text…")) return;
-    setResults([]);
+    clearResults();
     try {
       const revision = await modelRevision();
       const hash = await fingerprint(chunks);
@@ -132,9 +145,11 @@ export default function LocalSearch({ archive, onSaveIndex }: {
 
   async function search(images: boolean) {
     if (!query.trim() || !start("Searching on this computer…")) return;
-    setResults([]);
+    clearResults();
     try {
+      let resultZip: string | null = null;
       let matches: Match[];
+      let skipped = 0;
       if (images) {
         const path = await open({ multiple: false, filters: [{ name: "Workspace archive", extensions: ["zip"] }] });
         if (typeof path !== "string" || stopped()) return;
@@ -145,13 +160,16 @@ export default function LocalSearch({ archive, onSaveIndex }: {
           throw new Error("Choose the original ZIP for this family profile. This file's inventory does not match.");
         }
         if (stopped()) return;
-        matches = embedded
-          ? await searchBundledPhotos(embedded, path, query, stopped, (done, total) => {
-              if (alive.current && !cancelled.current) {
-                setBusy("Comparing local photos " + done + " of " + total + "…");
-              }
-            })
-          : await invoke<Match[]>("ai_image_search", { query, path });
+        if (embedded) {
+          const comparison = await searchBundledPhotos(embedded, path, query, stopped, (done, total) => {
+            if (!stopped()) setBusy("Comparing local photos " + done + " of " + total + "…");
+          });
+          matches = comparison.matches;
+          skipped = comparison.skipped;
+        } else {
+          matches = await invoke<Match[]>("ai_image_search", { query, path });
+        }
+        resultZip = path;
       } else {
         const revision = await modelRevision();
         const hash = await fingerprint(chunks);
@@ -167,7 +185,11 @@ export default function LocalSearch({ archive, onSaveIndex }: {
         matches = await searchIndex(cache.current!, chunks, batch.vectors[0]!, stopped);
       }
       if (!stopped()) {
-        setResults(matches);
+        const zipPath = resultZip;
+        setResults(zipPath ? matches.map<Match>(match => ({
+          ...match, target: { kind: "photo", member: match.id, zipPath },
+        })) : matches);
+        setSkippedPhotos(skipped);
         if (!matches.length) setError("No readable text or supported images were found.");
       }
     } catch (cause) {
@@ -207,7 +229,10 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     {prepared.error && <p className="soc-search-index-warning" role="alert">{prepared.error}</p>}
     <p role="status">{completed} of {chunks.length} text sections indexed.</p>
     <label>Describe what to find
-      <input value={query} maxLength={250} disabled={disabled} onChange={e => setQuery(e.target.value)}/>
+      <input value={query} maxLength={250} disabled={disabled} onChange={event => {
+        setQuery(event.target.value);
+        clearResults();
+      }}/>
     </label>
     <div className="soc-search-actions">
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || completed !== chunks.length}
@@ -222,8 +247,37 @@ export default function LocalSearch({ archive, onSaveIndex }: {
         setBusy("Stopping after the current local photo…");
       }}>Stop photo comparison</button>}
     {error && <p role="status">{error}</p>}
+    {skippedPhotos > 0 && <p role="status">Skipped {skippedPhotos} unsupported or unreadable {skippedPhotos === 1 ? "photo" : "photos"}.</p>}
     <OfflineModelPack/>
-    <ol className="soc-search-results">{results.map((match, i) =>
-      <li key={i}><strong>{match.id}</strong><p>{match.reason}</p></li>)}</ol>
+    <LocalSearchResults archive={archive} sourceZip={sourceZip} matches={results} showPrivate={showPrivate}
+      onTogglePrivate={() => setShowPrivate(value => !value)}/>
   </details>;
+}
+
+export function LocalSearchResults({ archive, sourceZip, matches, showPrivate, onTogglePrivate }: {
+  archive: ImportedArchive; sourceZip: string | null;
+  matches: Match[]; showPrivate: boolean; onTogglePrivate: () => void;
+}) {
+  if (!matches.length) return null;
+  const hasPrivateMatches = matches.some(match => isPrivateDataCategory(match.categoryId));
+  return <>
+    {hasPrivateMatches && <div className="soc-search-private">
+      <LockKeyhole size={17} aria-hidden="true"/>
+      <span role="status">{showPrivate
+        ? "Private account data is visible in these AI results."
+        : "Private account data is hidden in these AI results."}</span>
+      <button type="button" onClick={onTogglePrivate}>
+        {showPrivate ? <EyeOff size={15} aria-hidden="true"/> : <Eye size={15} aria-hidden="true"/>}
+        {showPrivate ? "Hide private values" : "Show private values"}
+      </button>
+    </div>}
+    <ol className="soc-search-results">{matches.map((match, index) => {
+      const concealed = isPrivateDataCategory(match.categoryId) && !showPrivate;
+      return <li key={index}>
+        <strong>{concealed ? "Private data record" : match.id}</strong>
+        <p>{concealed ? "Content and source hidden." : match.reason}</p>
+        {!concealed && match.target && <AiResultDetails archive={archive} target={match.target} sourceZip={sourceZip}/>}
+      </li>;
+    })}</ol>
+  </>;
 }
