@@ -18,10 +18,10 @@ export default function LocalSearch({ archive, onSaveIndex }: {
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
-  const [skippedPhotos, setSkippedPhotos] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
+  const [skippedPhotos, setSkippedPhotos] = useState(0);
   const [embedded, setEmbedded] = useState<EmbeddedBundle | null>(null);
   const prepared = useMemo(() => {
     try { return { chunks: textChunks(archive), error: "" }; }
