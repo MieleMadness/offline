@@ -73,7 +73,8 @@ describe("workspace text indexing", () => {
       dimensions: 2, vectors: [packVector([1, 0])] };
     expect(validIndex(index, await fingerprint(chunks), "synthetic", 1)).toBe(true);
     expect(await searchIndex(index, chunks, [1, 0], () => false)).toEqual([
-      { id: "security.json", reason: "Similarity 1.000 · Fictional login\nDevice A", categoryId: "security" },
+      { id: "security.json", reason: "Similarity 1.000 · Fictional login\nDevice A", categoryId: "security",
+        target: { kind: "data", category: 0, index: 0 } },
     ]);
   });
 
