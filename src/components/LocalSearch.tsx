@@ -18,6 +18,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
+  const [skippedPhotos, setSkippedPhotos] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
@@ -42,11 +43,14 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     return () => { alive.current = false; cancelled.current = true; };
   }, []);
 
+  useEffect(() => { setSkippedPhotos(0); }, [query]);
+
   function start(message: string) {
     if (pending.current) return false;
     pending.current = true;
     cancelled.current = false;
     setBusy(message);
+    setSkippedPhotos(0);
     setError("");
     return true;
   }
@@ -135,6 +139,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     setResults([]);
     try {
       let matches: Match[];
+      let skipped = 0;
       if (images) {
         const path = await open({ multiple: false, filters: [{ name: "Workspace archive", extensions: ["zip"] }] });
         if (typeof path !== "string" || stopped()) return;
@@ -145,13 +150,15 @@ export default function LocalSearch({ archive, onSaveIndex }: {
           throw new Error("Choose the original ZIP for this family profile. This file's inventory does not match.");
         }
         if (stopped()) return;
-        matches = embedded
-          ? await searchBundledPhotos(embedded, path, query, stopped, (done, total) => {
-              if (alive.current && !cancelled.current) {
-                setBusy("Comparing local photos " + done + " of " + total + "…");
-              }
-            })
-          : await invoke<Match[]>("ai_image_search", { query, path });
+        if (embedded) {
+          const comparison = await searchBundledPhotos(embedded, path, query, stopped, (done, total) => {
+            if (!stopped()) setBusy("Comparing local photos " + done + " of " + total + "…");
+          });
+          matches = comparison.matches;
+          skipped = comparison.skipped;
+        } else {
+          matches = await invoke<Match[]>("ai_image_search", { query, path });
+        }
       } else {
         const revision = await modelRevision();
         const hash = await fingerprint(chunks);
@@ -168,6 +175,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
       }
       if (!stopped()) {
         setResults(matches);
+        setSkippedPhotos(skipped);
         if (!matches.length) setError("No readable text or supported images were found.");
       }
     } catch (cause) {
@@ -222,6 +230,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
         setBusy("Stopping after the current local photo…");
       }}>Stop photo comparison</button>}
     {error && <p role="status">{error}</p>}
+    {skippedPhotos > 0 && <p role="status">Skipped {skippedPhotos} unsupported or unreadable {skippedPhotos === 1 ? "photo" : "photos"}.</p>}
     <OfflineModelPack/>
     <ol className="soc-search-results">{results.map((match, i) =>
       <li key={i}><strong>{match.id}</strong><p>{match.reason}</p></li>)}</ol>
