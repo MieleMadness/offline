@@ -56,16 +56,16 @@ export interface TextChunk {
 
 export function textChunks(archive: ImportedArchive): TextChunk[] {
   const records: TextChunk[] = [
-    ...archive.social.posts.map((post, i) => ({
+    ...archive.social.posts.map<TextChunk>((post, i) => ({
       id: "post-" + i, source: post.sourcePath, text: post.text,
       target: { kind: "post", index: i },
     })),
-    ...archive.social.conversations.flatMap((conversation, c) => conversation.messages.map((message, m) => ({
+    ...archive.social.conversations.flatMap((conversation, c) => conversation.messages.map<TextChunk>((message, m) => ({
       id: "message-" + c + "-" + m, source: conversation.title + " · " + message.sender,
       text: message.sender + "\n" + message.text,
       target: { kind: "message", thread: c, index: m },
     }))),
-    ...archive.social.dataCategories.flatMap((category, c) => category.records.map((record, r) => ({
+    ...archive.social.dataCategories.flatMap((category, c) => category.records.map<TextChunk>((record, r) => ({
       id: "data-" + c + "-" + r, source: record.sourcePath, text: record.title + "\n" + record.detail,
       categoryId: category.id,
       target: { kind: "data", category: c, index: r },
