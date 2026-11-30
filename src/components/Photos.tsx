@@ -9,6 +9,8 @@ import { ArchivePhoto } from "./ArchivePhoto";
 import PhotoViewer from "./PhotoViewer";
 import { EmptyState } from "./Shared";
 
+const PHOTO_SEARCH_DELAY_MS = 200;
+
 interface LoadedPage {
   requestKey: string;
   galleryKey: string;
@@ -28,6 +30,29 @@ export default function Photos({ report, query, zipPath, onConnect, busy }: {
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [retry, setRetry] = useState(0);
   const galleryRef = useRef<HTMLDivElement>(null);
+  const gallerySession = useRef<Promise<string> | null>(null);
+  const requestedQuery = query.trim();
+  const [settledQuery, setSettledQuery] = useState(requestedQuery);
+  const waitingForQuery = !!zipPath && requestedQuery !== settledQuery;
+
+  useEffect(() => {
+    if (requestedQuery === settledQuery) return;
+    const timer = window.setTimeout(() => setSettledQuery(requestedQuery), PHOTO_SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [requestedQuery, settledQuery]);
+
+  useEffect(() => {
+    if (!zipPath) return;
+    const sessionId = crypto.randomUUID();
+    const ready = invoke("begin_photo_gallery", { path: zipPath, sessionId }).then(() => sessionId);
+    // The first page may be delayed while the user is typing.
+    void ready.catch(() => {});
+    gallerySession.current = ready;
+    return () => {
+      gallerySession.current = null;
+      void ready.then(() => invoke("end_photo_gallery", { sessionId })).catch(() => {});
+    };
+  }, [zipPath, report, retry]);
 
   const foundInSavedInventory = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -44,20 +69,23 @@ export default function Photos({ report, query, zipPath, onConnect, busy }: {
   const viewerIndex = viewer?.key === galleryKey ? viewer.index : null;
   const requestedPage = viewerIndex !== null ? Math.floor(viewerIndex / GALLERY_PAGE_SIZE) :
     position.key === galleryKey ? position.page : 0;
-  const requestKey = JSON.stringify([galleryKey, requestedPage]);
+  const requestKey = JSON.stringify([galleryKey, requestedPage, retry]);
 
   // Without the original ZIP, only the bounded saved directory is available.
   const savedPage = galleryPage(foundInSavedInventory, requestedPage);
 
   useEffect(() => {
-    if (!zipPath) return;
+    const ready = gallerySession.current;
+    if (!ready || waitingForQuery) return;
     let cancelled = false;
     const offset = requestedPage * GALLERY_PAGE_SIZE;
     setFailed(null);
 
-    void invoke<NativePhotoPage>("list_archive_photos", {
-      path: zipPath, offset, limit: GALLERY_PAGE_SIZE, query: query.trim(),
-    }).then(value => {
+    void ready.then(async sessionId => {
+      if (cancelled) return;
+      const value = await invoke<NativePhotoPage>("page_photo_gallery", {
+        sessionId, offset, limit: GALLERY_PAGE_SIZE, query: requestedQuery,
+      });
       if (cancelled) return;
       const page = validateNativePhotoPage(value, offset, GALLERY_PAGE_SIZE);
       setLoaded({ requestKey, galleryKey, page });
@@ -71,7 +99,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy }: {
     });
 
     return () => { cancelled = true; };
-  }, [zipPath, galleryKey, requestedPage, requestKey, query, retry]);
+  }, [zipPath, report, galleryKey, requestedPage, requestKey, requestedQuery, waitingForQuery]);
 
   useEffect(() => {
     // Changing source or query must close the old photo even if its filename
@@ -189,7 +217,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy }: {
       entry={selected} index={viewerIndex} total={total} loading={loading}
       zipPath={zipPath} onClose={closeViewer} onNavigate={navigatePhoto}/>}
     <p className="soc-soft-caption"><Info size={15} aria-hidden="true"/>
-      ZIP filenames are scanned on demand. Each page returns up to {GALLERY_PAGE_SIZE} photo
+      Photo filenames are indexed in memory while the gallery is open. Each page shows up to {GALLERY_PAGE_SIZE} photo
       records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP files up to 4 MiB
       can be previewed. Listing an archive does not cryptographically verify its identity.
     </p>

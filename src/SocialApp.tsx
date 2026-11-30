@@ -25,7 +25,7 @@ import Photos from "./components/Photos";
 import { sameInventory, photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
-import { recoveredProfileName, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
+import { recoveredProfileName, requireSessionPreviewConfirmation, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 
@@ -92,7 +92,9 @@ export default function SocialApp() {
     setRestoreNotice("");
   }
 
-  async function recoverBackup(backup: PortableBackup, secret: string): Promise<void> {
+  async function recoverBackup(
+    backup: PortableBackup, secret: string, confirmedPreview: ImportedArchive | null,
+  ): Promise<void> {
     const owner = backup.profile;
     const known = profiles.find(p => p.id === owner.id);
     if (!known && profiles.length >= 20) throw new Error("This library already has 20 profiles.");
@@ -105,6 +107,7 @@ export default function SocialApp() {
     if (await loadSnapshot(owner.id)) {
       throw new Error("This profile already has an encrypted saved preview. Nothing was replaced.");
     }
+    requireSessionPreviewConfirmation(profileOwnedValue(archivesByProfile, owner.id), confirmedPreview);
     const recoveredProfiles = known ? profiles : [...profiles, {
       ...owner, displayName: recoveredProfileName(owner, profiles),
     }];
@@ -127,7 +130,8 @@ export default function SocialApp() {
 
   if (managing) return <ManageProfiles profiles={profiles} activeId={activeProfileId}
     onDone={() => setManaging(false)} onRename={renameProfile} onDelete={removeProfile}/>;
-  if (restoring) return <RestoreBackup onCancel={() => setRestoring(false)} onRestore={recoverBackup}/>;
+  if (restoring) return <RestoreBackup onCancel={() => setRestoring(false)} onRestore={recoverBackup}
+    getSessionPreview={id => profileOwnedValue(archivesByProfile, id)}/>;
 
   return <Library key={activeProfileId + ":" + generation} profiles={profiles} activeProfile={activeProfile}
     sessionArchive={profileOwnedValue(archivesByProfile, activeProfileId)}
@@ -209,6 +213,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       if (snapshot && !enrolling) {
         const key = await deriveKey(password, snapshot.salt);
         const decoded = await unseal(activeProfileId, snapshot, key);
+        validateRecoveredArchive(decoded);
         setUnlocked({ key, archive: decoded });
       } else {
         if (!archive || !safeLoadProfiles().some(p => p.id === activeProfileId)) {
@@ -504,7 +509,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onConnect={connectOriginalZip} busy={busy}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
-          {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} onSaveIndex={saveTextIndex}/>}
+          {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} sourceZip={sourceZip} onSaveIndex={saveTextIndex}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
           </footer>
