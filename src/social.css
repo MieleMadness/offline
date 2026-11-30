@@ -472,10 +472,14 @@ button:disabled { cursor: not-allowed; }
 .soc-restore-owner strong { font-size: 15px; }
 .soc-restore-owner span { color: var(--subtle); font-size: 11px; }
 .soc-restore-form label { color: var(--ink); font-size: 13px; font-weight: 720; }
-.soc-restore-form input { width: 100%; min-height: 44px; border: 1px solid var(--border);
+.soc-restore-form input:not([type="checkbox"]) { width: 100%; min-height: 44px; border: 1px solid var(--border);
   border-radius: 9px; padding: 0 12px; background: var(--canvas); color: var(--ink); }
 .soc-restore-form > p { margin: 0; font-size: 11px; line-height: 1.65; color: var(--subtle); }
 .soc-restore-form .soc-primary { justify-self: start; }
+.soc-restore-replacement { margin: 0; overflow-wrap: anywhere; }
+.soc-restore-confirm { display: flex; align-items: center; gap: 9px; min-height: 44px; }
+.soc-restore-confirm input { width: 18px; height: 18px; flex: 0 0 auto; accent-color: var(--accent); }
+.soc-restore-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .soc-restore-error { display: flex; align-items: center; gap: 9px; margin-top: 15px;
   padding: 12px; border-radius: 9px; background: #fff0eb; color: #77352f; font-size: 12px; }
 .soc-restore-wrap > .soc-soft-caption { display: flex; align-items: flex-start; gap: 8px;

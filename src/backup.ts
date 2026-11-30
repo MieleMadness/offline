@@ -170,3 +170,12 @@ export function recoveredProfileName(owner: FamilyProfile, existing: readonly Fa
   }
   throw new Error("Too many profiles share this name.");
 }
+
+/** Replacement approval applies only to the session preview shown during restore. */
+export function requireSessionPreviewConfirmation(
+  current: ImportedArchive | null, confirmed: ImportedArchive | null,
+): void {
+  if (current && current !== confirmed) {
+    throw new Error("Confirm replacement of the current session preview before restoring.");
+  }
+}
