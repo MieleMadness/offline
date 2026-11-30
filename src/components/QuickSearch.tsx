@@ -106,7 +106,7 @@ export default function QuickSearch({ archive, query, onSaveIndex }: {
     </>}
     <section className="soc-search-ai" aria-label="Optional AI search">
       <h2>Explore with local AI</h2>
-      <p>AI search can help find related ideas or images, but requires a compatible Ollama model installed on this device. The regular search above works without one.</p>
+      <p>Search by meaning with a verified packaged model or a compatible model running locally in Ollama. Keyword search works without either.</p>
       <LocalSearch archive={archive} onSaveIndex={onSaveIndex}/>
     </section>
     <p className="soc-soft-caption">Search covers this profile’s currently parsed preview, not every file in Facebook’s export. Imported originals remain unchanged.</p>
