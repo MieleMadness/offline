@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cosineScore, decodeLocalPhoto, MAX_EMBEDDED_PHOTOS, rankLocalPhotoMatches } from "./embedded-photo-search";
 import { embedImageWithBundledModel, type EmbeddedBundle } from "./embedded-ai";
 
@@ -25,7 +25,7 @@ const entries = [
 describe("bounded embedded photo similarity", () => {
   it("sorts supported photos by text-image similarity without sending data off device", async () => {
     const seen: string[] = [];
-    const matches = await rankLocalPhotoMatches({
+    const { matches } = await rankLocalPhotoMatches({
       path: "/synthetic-family.zip", query: "red birthday hat",
       shouldStop: () => false, progress: () => {},
       list: async <T>(_cmd: string, args: Record<string, unknown>) => {
@@ -49,7 +49,7 @@ describe("bounded embedded photo similarity", () => {
     const many = Array.from({length:50}, (_, i) =>
       ({ path: "photos/fake-" + i + ".png", kind:"png", zipIndex:i }));
     let count = 0;
-    const matches = await rankLocalPhotoMatches({
+    const { matches } = await rankLocalPhotoMatches({
       path:"/fictional.zip", query:"beach", shouldStop:() => false,
       progress:() => {},
       list: async <T>() => ({entries:many,total:5125,offset:0} as T),
@@ -71,7 +71,7 @@ describe("bounded embedded photo similarity", () => {
       embedText: async () => {called=true; return vector(1,0);},
       embedImage: async () => {called=true; return vector(1,0);},
     });
-    expect(result).toEqual([]);
+    expect(result).toEqual({ matches: [], skipped: 0 });
     expect(called).toBe(false);
   });
 
@@ -83,7 +83,7 @@ describe("bounded embedded photo similarity", () => {
       embedText: async () => vector(1,0),
       embedImage: async () => vector(1,0),
     };
-    const matches = await rankLocalPhotoMatches({...common,
+    const { matches } = await rankLocalPhotoMatches({...common,
       read: async <T>() => {
         readCount++;
         if(readCount === 1) throw new Error("above the 4 MiB preview safety limit");
@@ -94,6 +94,61 @@ describe("bounded embedded photo similarity", () => {
     await expect(rankLocalPhotoMatches({...common,
       read: async <T>() => ({mime:"image/svg+xml",data:encoded} as T),
     })).rejects.toThrow(/unsupported format/);
+  });
+
+  it("continues after a decoder rejection and counts the skipped photo", async () => {
+    let attempts = 0;
+    const progress: number[] = [];
+    const result = await rankLocalPhotoMatches({
+      path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: done => progress.push(done),
+      list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
+      read: async <T>() => ({ mime: "image/png", data: encoded } as T),
+      embedText: async () => vector(1, 0),
+      embedImage: async () => {
+        if (++attempts === 1) throw new Error("INVALID_ARGUMENT: Failed to decode image");
+        return vector(1, 0);
+      },
+    });
+    expect(result.matches.map(match => match.id)).toEqual(["photos/red.png"]);
+    expect(result.skipped).toBe(1);
+    expect(progress.at(-1)).toBe(2);
+  });
+
+  it("checks a failed input locally when the model gives no decode detail", async () => {
+    const decode = vi.fn().mockRejectedValue(new DOMException("Cannot decode", "InvalidStateError"));
+    vi.stubGlobal("createImageBitmap", decode);
+    try {
+      let attempts = 0;
+      const result = await rankLocalPhotoMatches({
+        path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: () => {},
+        list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
+        read: async <T>() => ({ mime: "image/png", data: encoded } as T),
+        embedText: async () => vector(1, 0),
+        embedImage: async () => {
+          if (++attempts === 1) throw new Error("Embedding failed");
+          return vector(1, 0);
+        },
+      });
+      expect(decode).toHaveBeenCalledTimes(1);
+      expect(result.skipped).toBe(1);
+      expect(result.matches).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("surfaces archive identity and model errors", async () => {
+    const options = {
+      path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: () => {},
+      list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
+      read: async <T>() => ({ mime: "image/png", data: encoded } as T),
+      embedText: async () => vector(1, 0),
+      embedImage: async () => { throw new Error("Vision model is unavailable"); },
+    };
+    await expect(rankLocalPhotoMatches(options)).rejects.toThrow("Vision model is unavailable");
+    await expect(rankLocalPhotoMatches({ ...options, read: async () => {
+      throw new Error("This image index does not match the chosen photo.");
+    } })).rejects.toThrow("does not match the chosen photo");
   });
 
   it("rejects malformed vectors and over-limit decoded base64", () => {
