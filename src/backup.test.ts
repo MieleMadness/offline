@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBackup, recoveredProfileName, serializeBackup, validateRecoveredArchive } from "./backup";
+import { parseBackup, recoveredProfileName, requireSessionPreviewConfirmation, serializeBackup, validateRecoveredArchive } from "./backup";
 import { deriveKey, seal, unseal } from "./vault";
 import { PROFILE_COLORS, type FamilyProfile } from "./profiles";
 import type { ImportedArchive } from "./social-model";
@@ -30,6 +30,14 @@ describe("portable encrypted backup recovery", () => {
     validateRecoveredArchive(decoded);
     expect(decoded).toEqual(archive);
     await expect(unseal("other-profile-123", restored.snapshot, restoredKey)).rejects.toThrow();
+  });
+
+  it("requires confirmation for the exact session preview that would be replaced", () => {
+    expect(() => requireSessionPreviewConfirmation(null, null)).not.toThrow();
+    expect(() => requireSessionPreviewConfirmation(archive, archive)).not.toThrow();
+    expect(() => requireSessionPreviewConfirmation(archive, null)).toThrow(/confirm replacement/i);
+    const differentPreview = { ...archive };
+    expect(() => requireSessionPreviewConfirmation(differentPreview, archive)).toThrow(/confirm replacement/i);
   });
 
   it("rejects corrupt fields, malformed encoding and unsupported versions", async () => {
