@@ -504,7 +504,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onConnect={connectOriginalZip} busy={busy}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
-          {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} onSaveIndex={saveTextIndex}/>}
+          {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} sourceZip={sourceZip} onSaveIndex={saveTextIndex}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
           </footer>
