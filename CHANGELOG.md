@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.18.2 — Integrated audit fixes and Windows build repair
+
+- Combine the eight audit repairs from PRs #33–#40 on the v0.18.1 preview.
+- Pin the Tauri JavaScript API, CLI, and Rust crate to their compatible 2.12 releases after a Windows build resolved mismatched minor versions.
+
 ## v0.18.1 — Photo search cancellation JSX fix (development patch)
 
 - Repair a missing JSX closing brace in the photo comparison stop control caught by the initial v0.18.0 TypeScript CI gate.

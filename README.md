@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.18.1.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.18.2.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **Development acceptance:** See the [Windows, privacy and archive smoke-test checklist](docs/ACCEPTANCE.md) before using private archives or releasing an installer.
 
@@ -117,17 +117,17 @@ Individual archives remain read-only. Offline never requests Facebook credential
 
 Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites.
 
-Clone the [v0.18.1 preview branch](https://github.com/MieleMadness/offline/tree/feature/embedded-photo-ai-0.18.0) and check the package version before starting the app.
+Clone the [v0.18.2 integration preview branch](https://github.com/MieleMadness/offline/tree/codex/integrate-v0.18.1-audit-fixes) and check the package version before starting the app.
 
 ```powershell
-git clone --branch feature/embedded-photo-ai-0.18.0 https://github.com/MieleMadness/offline.git
+git clone --branch codex/integrate-v0.18.1-audit-fixes https://github.com/MieleMadness/offline.git
 cd offline
 npm pkg get version
 npm install
 npm run tauri dev
 ```
 
-The version check should print `"0.18.1"` for this preview.
+The version check should print `"0.18.2"` for this preview.
 
 Local validation (recommended after each cohesive change):
 

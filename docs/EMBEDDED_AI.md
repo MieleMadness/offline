@@ -1,4 +1,4 @@
-# Embedded MediaPipe / EmbeddingGemma 2 staging — v0.18.1 preview
+# Embedded MediaPipe / EmbeddingGemma 2 staging — v0.18.2 preview
 
 ## What is implemented
 

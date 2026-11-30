@@ -1,4 +1,4 @@
-# Offline — Optional local AI search (v0.18.1 preview)
+# Offline — Optional local AI search (v0.18.2 preview)
 
 ## Start with keyword search
 
