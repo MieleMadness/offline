@@ -1,21 +1,26 @@
 import { useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { ArchiveRestore, ArrowLeft, FileLock2, FolderOpen, Info, LockKeyhole } from "lucide-react";
+import { AlertTriangle, ArchiveRestore, ArrowLeft, FileLock2, FolderOpen, Info, LockKeyhole } from "lucide-react";
 import { parseBackup, type PortableBackup } from "../backup";
+import type { ImportedArchive } from "../social-model";
 
-export default function RestoreBackup({ onCancel, onRestore }: {
+export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }: {
   onCancel: () => void;
-  onRestore: (backup: PortableBackup, secret: string) => Promise<void>;
+  onRestore: (backup: PortableBackup, secret: string, confirmedPreview: ImportedArchive | null) => Promise<void>;
+  getSessionPreview: (profileId: string) => ImportedArchive | null;
 }) {
   const [backup, setBackup] = useState<PortableBackup | null>(null);
   const [secret, setSecret] = useState("");
+  const [confirmedPreview, setConfirmedPreview] = useState<ImportedArchive | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const currentPreview = backup ? getSessionPreview(backup.profile.id) : null;
+  const canReplace = !currentPreview || confirmedPreview === currentPreview;
 
   async function chooseFile() {
     if (busy) return;
-    setBusy(true); setError(""); setBackup(null); setSecret("");
+    setBusy(true); setError(""); setBackup(null); setSecret(""); setConfirmedPreview(null);
     try {
       const path = await open({
         multiple: false, directory: false,
@@ -32,10 +37,10 @@ export default function RestoreBackup({ onCancel, onRestore }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!backup || !secret || busy) return;
+    if (!backup || !secret || busy || !canReplace) return;
     setBusy(true); setError("");
     try {
-      await onRestore(backup, secret);
+      await onRestore(backup, secret, confirmedPreview);
       setSecret("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The backup could not be restored.");
@@ -68,9 +73,30 @@ export default function RestoreBackup({ onCancel, onRestore }: {
           <input id="soc-recovery-secret" autoFocus type="password" required autoComplete="off"
             inputMode={backup.snapshot.credential === "pin" ? "numeric" : "text"}
             value={secret} disabled={busy} onChange={event => setSecret(event.target.value)}/>
-          <button type="submit" className="soc-primary" disabled={busy || !secret}>
-            <LockKeyhole size={17} aria-hidden="true"/>{busy ? "Verifying…" : "Verify and restore profile"}
-          </button>
+          {currentPreview && <>
+            <div className="soc-import-review-safety soc-restore-replacement">
+              <AlertTriangle size={20} aria-hidden="true"/>
+              <div>
+                <strong>This profile has an unsaved preview</strong>
+                <p>Restoring this backup will replace the preview from <bdi>{currentPreview.report.archiveName}</bdi>
+                  {" "}and discard its session data. The original ZIP will stay as it is.</p>
+              </div>
+            </div>
+            <label className="soc-restore-confirm">
+              <input type="checkbox" required checked={confirmedPreview === currentPreview} disabled={busy}
+                onChange={event => setConfirmedPreview(event.target.checked ? currentPreview : null)}/>
+              Replace the current session preview
+            </label>
+          </>}
+          <div className="soc-restore-actions">
+            {currentPreview && <button type="button" className="soc-restore-back" disabled={busy} onClick={onCancel}>
+              Keep current preview
+            </button>}
+            <button type="submit" className="soc-primary" disabled={busy || !secret || !canReplace}>
+              <LockKeyhole size={17} aria-hidden="true"/>
+              {busy ? "Verifying…" : currentPreview ? "Replace preview and restore" : "Verify and restore profile"}
+            </button>
+          </div>
           <p>Existing saved copies are never replaced. If this profile already exists without a saved copy, Offline can recover its preview.</p>
         </form>}
         {error && <div className="soc-restore-error" role="alert"><Info size={17} aria-hidden="true"/>{error}</div>}
