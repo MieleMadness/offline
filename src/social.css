@@ -973,3 +973,8 @@ button:disabled { cursor: not-allowed; }
   font-size: 12px; font-weight: 740; cursor: pointer; }
 .soc-local-search > .soc-ai-stop:hover { background: var(--panel); }
 .soc-local-search > .soc-ai-stop:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.soc-ai-result-detail { margin-top: 10px; }
+.soc-ai-result-detail > div:not([hidden]) { margin-top: 10px; }
+.soc-ai-result-detail .soc-record { margin: 0; overflow-wrap: anywhere; }
+.soc-ai-result-detail .soc-record p { white-space: pre-wrap; }
