@@ -6,17 +6,18 @@ import { isPrivateDataCategory } from "../data-privacy";
 import type { ImportedArchive } from "../social-model";
 import { sameInventory } from "../archive-images";
 import OfflineModelPack from "./OfflineModelPack";
+import AiResultDetails, { type AiResultTarget } from "./AiResultDetails";
 import { detectEmbeddedBundle, embeddedModelRevision, embedWithBundledModel, type EmbeddedBundle } from "../embedded-ai";
 import { MAX_EMBEDDED_PHOTOS, searchBundledPhotos } from "../embedded-photo-search";
 import type { ArchiveReport } from "../archive";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
 
-interface Match { id: string; reason: string; categoryId?: string }
+interface Match { id: string; reason: string; categoryId?: string; target?: AiResultTarget }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
-export default function LocalSearch({ archive, onSaveIndex }: {
-  archive: ImportedArchive; onSaveIndex: (index: TextIndex) => Promise<void>;
+export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
+  archive: ImportedArchive; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
@@ -142,6 +143,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
     if (!query.trim() || !start("Searching on this computer…")) return;
     clearResults();
     try {
+      let resultZip: string | null = null;
       let matches: Match[];
       if (images) {
         const path = await open({ multiple: false, filters: [{ name: "Workspace archive", extensions: ["zip"] }] });
@@ -160,6 +162,7 @@ export default function LocalSearch({ archive, onSaveIndex }: {
               }
             })
           : await invoke<Match[]>("ai_image_search", { query, path });
+        resultZip = path;
       } else {
         const revision = await modelRevision();
         const hash = await fingerprint(chunks);
@@ -175,7 +178,10 @@ export default function LocalSearch({ archive, onSaveIndex }: {
         matches = await searchIndex(cache.current!, chunks, batch.vectors[0]!, stopped);
       }
       if (!stopped()) {
-        setResults(matches);
+        const zipPath = resultZip;
+        setResults(zipPath ? matches.map<Match>(match => ({
+          ...match, target: { kind: "photo", member: match.id, zipPath },
+        })) : matches);
         if (!matches.length) setError("No readable text or supported images were found.");
       }
     } catch (cause) {
@@ -234,12 +240,13 @@ export default function LocalSearch({ archive, onSaveIndex }: {
       }}>Stop photo comparison</button>}
     {error && <p role="status">{error}</p>}
     <OfflineModelPack/>
-    <LocalSearchResults matches={results} showPrivate={showPrivate}
+    <LocalSearchResults archive={archive} sourceZip={sourceZip} matches={results} showPrivate={showPrivate}
       onTogglePrivate={() => setShowPrivate(value => !value)}/>
   </details>;
 }
 
-export function LocalSearchResults({ matches, showPrivate, onTogglePrivate }: {
+export function LocalSearchResults({ archive, sourceZip, matches, showPrivate, onTogglePrivate }: {
+  archive: ImportedArchive; sourceZip: string | null;
   matches: Match[]; showPrivate: boolean; onTogglePrivate: () => void;
 }) {
   if (!matches.length) return null;
@@ -260,6 +267,7 @@ export function LocalSearchResults({ matches, showPrivate, onTogglePrivate }: {
       return <li key={index}>
         <strong>{concealed ? "Private data record" : match.id}</strong>
         <p>{concealed ? "Content and source hidden." : match.reason}</p>
+        {!concealed && match.target && <AiResultDetails archive={archive} target={match.target} sourceZip={sourceZip}/>}
       </li>;
     })}</ol>
   </>;
