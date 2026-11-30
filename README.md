@@ -26,11 +26,11 @@ The prior [v0.13.0 Windows build](https://github.com/MieleMadness/offline/action
 
 ## Full-workspace local text index (v0.15.0 development)
 
-**Search library** still provides instant, profile-scoped keyword search without a model. Its optional **Local AI search** panel now builds embeddings for all recognized nonempty text sections (rather than the first 30 records) using locally installed Ollama's `embeddinggemma:latest`. Text is split into overlapping 450-character sections, embedded in 16-section batches, with progress and stop/resume during the unlocked session. The index is tied to its source content and local model digest; changing either requires a rebuild.
+**Search library** still provides instant, profile-scoped keyword search without a model. Its optional **Local AI search** panel builds embeddings for recognized nonempty text using a verified packaged MediaPipe model when available, or a local Ollama installation with `embeddinggemma-2:440m`. Text is split into overlapping 450-character sections, embedded in 16-section batches, with progress and stop/resume during the unlocked session. The index is tied to its source content and local model digest; changing either requires a rebuild.
 
 For **encrypted saved profiles**, the vector index is included inside the same owner-bound AES-GCM encrypted snapshot, using the existing revision-check storage guard. Ordinary session previews keep their index only in memory. Switching profiles or locking removes active index/search data from the visible view. Each workspace supports at most 20,000 text sections and 48 MiB of encoded index data. Older archives without indexes remain readable.
 
-**AI image search** remains limited to the first eight JPEG/PNG images (4 MiB and 25 megapixels each), but now compares the selected ZIP inventory to the active profile to reduce accidental cross-family searches. This comparison checks metadata and is **not cryptographic ZIP authentication**. Local model files may need to be downloaded once through Ollama; archived data is not intentionally uploaded to the Internet. Real-model indexing/performance and Windows privacy acceptance remain pending.
+**AI image search** compares up to 24 JPEG/PNG photos with a verified packaged model or up to eight with the Ollama fallback (4 MiB and 25 megapixels each). It compares the selected ZIP inventory to the active profile to reduce accidental cross-family searches. This comparison checks metadata and is **not cryptographic ZIP authentication**. Local model files may need to be downloaded once through Ollama; archived data is not intentionally uploaded to the Internet. Real-model indexing/performance and Windows privacy acceptance remain pending.
 
 See the [local AI guide](docs/LOCAL_AI_SEARCH.md) and [release/integration gates](docs/INTEGRATION.md).
 
@@ -117,13 +117,17 @@ Individual archives remain read-only. Offline never requests Facebook credential
 
 Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites.
 
+Clone the [v0.18.1 preview branch](https://github.com/MieleMadness/offline/tree/feature/embedded-photo-ai-0.18.0) and check the package version before starting the app.
+
 ```powershell
-git clone https://github.com/MieleMadness/offline.git
+git clone --branch feature/embedded-photo-ai-0.18.0 https://github.com/MieleMadness/offline.git
 cd offline
-git checkout feature/family-profile-management-next
+npm pkg get version
 npm install
 npm run tauri dev
 ```
+
+The version check should print `"0.18.1"` for this preview.
 
 Local validation (recommended after each cohesive change):
 
