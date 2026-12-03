@@ -164,6 +164,10 @@
 - Preserve ZIP order within each category, HTML/JSON adapters, all size and record limits, and read-only source handling. Imports remain partial previews rather than complete archive indexes.
 - Add fictional regressions for JSON file-budget exhaustion, HTML byte-budget exhaustion, and unsafe paths beyond the file budget. No personal archives or content are included in fixtures.
 - Full-history importing, multipart ZIP merging, and embedded-model acceptance remain future work.
+## v0.18.2 — Integrated audit fixes and Windows build repair
+
+- Combine the eight audit repairs from PRs #33–#40 on the v0.18.1 preview.
+- Pin the Tauri JavaScript API, CLI, and Rust crate to their compatible 2.12 releases after a Windows build resolved mismatched minor versions.
 
 ## v0.18.1 — Photo search cancellation JSX fix (development patch)
 
