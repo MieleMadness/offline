@@ -198,7 +198,7 @@ pub fn read_archive_image(
 /// A separate, strictly bounded decode gate for local embedding inference.
 /// Reject animated, oversized or malformed images before calling MediaPipe.
 /// Original source ZIP is read-only and never extracted.
-fn read_ai_image<R: Read + Seek>(
+pub(crate) fn read_ai_image<R: Read + Seek>(
     zip: ZipArchive<R>, path: &str, index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
     let image = read_image(zip, path, index)?;

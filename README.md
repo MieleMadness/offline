@@ -2,11 +2,39 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**v0.36.1 saved history review:** Unlocked encrypted workspaces now have a read-only Saved history section for stored batches, with 25 visible records at a time, source details and per-batch warnings. Account-data records stay hidden until revealed. Locking or leaving the view cancels its reads. Normal imports, timeline, messages and search still use bounded previews; full-history import controls remain disabled. See [scope and verification](docs/VERIFICATION_0.36.1.md).
+
+**v0.35.0 workspace cancellation:** Locking is available during pending workspace actions, including credential changes. Cancel unlock discards a pending attempt; late results cannot reopen the preview or finish a newer action. Snapshot writes can be aborted with their associated history cleanup. The saved revision is reloaded after locking. See [verification and remaining limits](docs/VERIFICATION_0.35.0.md). Full-history import controls and page-backed browsing remain unwired.
+
+**v0.34.0 cancellable history sources:** The encrypted import coordinator now verifies a source once, retains its read-only Windows handle and ZIP directory order between batches, and sends cancellation to native workers. Nine isolated native WebView2 checks passed, including real IPC/encrypted commits, verification cancellation and handle release. Full-history import controls and page-backed views remain unwired; parsing one bounded document is not immediately interruptible. See [verification and limits](docs/VERIFICATION_0.34.0.md).
+
+Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES.md#repeat-native-model-setup-acceptance) for fresh downloads, damaged-cache repair and reuse after restart. The interactive first-run UI remains pending.
+
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.18.1.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.36.1.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+
+**v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. This service is **not connected to import controls or page-backed views yet**. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
+
+**Vault compatibility:** v0.33.0 upgrades the live vault to schema 3 without rewriting ciphertext. Older executables cannot open that upgraded vault; keep an independent backup before testing if downgrade access matters. Version-4 recovery files require v0.33.0 or later.
+
+**v0.32.0 native history reader foundation:** A registered Windows command reads resumable HTML/JSON record batches from a SHA-256-verified, read-locked original ZIP. v0.33.0 adds explicit document/record positions in protocol v2 for coordinator validation. Each response retains the 500-record / 1 MiB encoded-record limit. Normal import controls still use bounded previews. See [current protocol and integration gates](docs/NATIVE_HISTORY_READER.md) and [original verification](docs/VERIFICATION_0.32.0.md).
+
+**v0.31.1 encrypted history recovery:** The authenticated version-3 container preserves legacy history; v0.33.0 uses version 4 for receipt-bearing reader history. Both carry the original encrypted preview, checkpoint and every page. Restore verifies the complete bundle and commits it atomically into an empty workspace; existing data is never replaced. Preview-only workspaces keep version-1/2 backups. Single-file recovery has explicit size limits and fails without omission. See [current formats and limits](docs/HISTORY_BACKUPS.md) and [original verification](docs/VERIFICATION_0.31.1.md).
+
+**v0.30.1 backup completeness safeguard:** The preview-only codec captures the current saved revision and checks for additional history in one read-only transaction, refusing to silently omit pages. The Backup action follows that guard with the appropriate authenticated history format when needed. Other family members' history does not block your backup. See [original guard verification](docs/VERIFICATION_0.30.1.md).
+
+**v0.29.0 HTML text compatibility:** Recognized post, message and account-data cards retain sibling text blocks, paragraph/line breaks and words split across inline formatting. Extraction omits script/style and other non-content subtrees and shares one 8,000-character budget across each card body. Saved previews need re-importing to recover text omitted by older versions. This does not expand supported HTML layouts or remove preview limits. See [local Windows verification and remaining checks](docs/VERIFICATION_0.29.0.md).
 
 **Development acceptance:** See the [Windows, privacy and archive smoke-test checklist](docs/ACCEPTANCE.md) before using private archives or releasing an installer.
+
+**v0.28.0 local faces:** Photographs offers opt-in face grouping for the current gallery page, with names supplied by you. Save examples from different photos under the same name without replacing earlier ones; saved people show example counts, Rename person updates all their example labels, Review examples lets you correct a name or remove one reference, and Forget removes all examples for that person from the current workspace. Named reference vectors stay in the unlocked workspace's encrypted preview and backups; other detections/crops remain transient. Setup downloads approximately 37 MiB of pinned public models once, then inference runs locally. Older previews require re-import to establish a verified source fingerprint. This is not full-library people indexing or verified identification. See [features, privacy boundaries and verified limits](docs/LOCAL_FACES.md).
+
+**v0.21.1 storage development:** Independently encrypted history pages and resumable checkpoints are implemented, including atomic PIN changes that preserve pages. Bounded history recovery is available since v0.31.1; the ZIP importer and browsing interface still use bounded previews. The original foundation introduced schema 2; current schema-3 compatibility is described above. See [architecture, compatibility and next integration](docs/INCREMENTAL_HISTORY.md).
+
+The v0.19.0 importer alternates posts, Messenger and account-data files before applying its shared 1,000-file / 48 MiB text budget. This prevents a message-heavy ZIP from exhausting that budget before later post files receive a turn. All record and per-file limits still apply; this remains a bounded preview. Multipart ZIP merging and incremental full-history imports remain planned.
+
+The v0.20.0 follow-up stops reading category files after their record cap, prioritizes first Messenger pages across threads before later numbered parts, and counts only conversations containing imported messages. The import warnings now distinguish record caps, size/read budgets and invalid content. A shorter conversation list can reflect removal of empty placeholders; it does not mean all conversations or messages were imported.
 
 **Branch integration:** See the [draft PR dependency order and release gates](docs/INTEGRATION.md); the separate text-index PR must be reconciled with this newer app baseline.
 
@@ -115,7 +143,7 @@ Individual archives remain read-only. Offline never requests Facebook credential
 
 ## Local development on Windows
 
-Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites.
+Prerequisites: Node.js 22+, Rust 1.92+ (MSVC), Visual Studio C++ Build Tools, and the Tauri 2/WebView2 Windows prerequisites. Use a stable Rust toolchain meeting that minimum; see [toolchain requirements and verification](docs/RUST_TOOLCHAIN.md).
 
 ```powershell
 git clone https://github.com/MieleMadness/offline.git

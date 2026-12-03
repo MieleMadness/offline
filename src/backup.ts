@@ -2,6 +2,7 @@ import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor
 import type { ImportedArchive } from "./social-model";
 import { validateStoredTextIndex } from "./text-index";
 import type { Snapshot } from "./vault";
+import { validateFaceReferences } from "./face-data";
 
 // The profile metadata is visible. The imported social records remain inside AES-GCM ciphertext.
 const FORMAT = "offline.encrypted-backup";
@@ -12,9 +13,12 @@ const CHUNK = 24_576; // divisible by 3 and 4, so chunked base64 is seamless
 export interface PortableBackup {
   profile: FamilyProfile;
   snapshot: Snapshot;
+  /** Version 3 uses a separately authenticated recovery capsule, not a vault snapshot. */
+  recovery?: true;
+  recoveryVersion?: 3 | 4;
 }
 
-function encode64(bytes: Uint8Array): string {
+export function encode64(bytes: Uint8Array): string {
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += CHUNK) {
     const part = bytes.subarray(offset, offset + CHUNK);
@@ -25,7 +29,7 @@ function encode64(bytes: Uint8Array): string {
   return chunks.join("");
 }
 
-function decode64(raw: unknown, maxBytes: number): Uint8Array {
+export function decode64(raw: unknown, maxBytes: number): Uint8Array {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > Math.ceil(maxBytes / 3) * 4 + 4
     || raw.length % 4 !== 0 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(raw)) {
     throw new Error("This backup contains invalid encrypted data.");
@@ -48,13 +52,16 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** Format codec only. Live workspace exports must use preparePreviewBackup to
+ * check the persisted revision and refuse omission of paginated history. */
 export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot): string {
   if (snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES) throw new Error("The saved preview is too large for portable backup.");
   const content = JSON.stringify({
-    format: FORMAT, version: 1, createdAt: new Date().toISOString(),
+    format: FORMAT, version: snapshot.epoch === undefined ? 1 : 2, createdAt: new Date().toISOString(),
     profile,
     snapshot: {
       revision: snapshot.revision, credential: snapshot.credential ?? "passphrase",
+      epoch: snapshot.epoch,
       salt: encode64(snapshot.salt), iv: encode64(snapshot.iv),
       ciphertext: encode64(new Uint8Array(snapshot.ciphertext)),
     },
@@ -68,7 +75,7 @@ export function parseBackup(contents: string): PortableBackup {
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || root.version !== 1) {
+  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== 4)) {
     throw new Error("This backup version or file type is unsupported.");
   }
   const owner = record(root.profile);
@@ -80,8 +87,13 @@ export function parseBackup(contents: string): PortableBackup {
     throw new Error("This backup has invalid profile information.");
   }
   const meta = record(root.snapshot);
+  if ((root.version >= 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
+    throw new Error("This backup has unsupported encryption metadata.");
+  }
   if (typeof meta.revision !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(meta.revision)
-      || (meta.credential !== "pin" && meta.credential !== "passphrase")) {
+      || (meta.credential !== "pin" && meta.credential !== "passphrase")
+      || (meta.epoch !== undefined && (typeof meta.epoch !== "string" ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(meta.epoch)))) {
     throw new Error("This backup has unsupported encryption metadata.");
   }
   const salt = decode64(meta.salt, 16);
@@ -90,12 +102,14 @@ export function parseBackup(contents: string): PortableBackup {
   const cipher = decode64(meta.ciphertext, MAX_CIPHER_BYTES);
   if (cipher.byteLength < 16) throw new Error("This backup has no authenticated encrypted content.");
   return {
+    ...(root.version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4} : {}),
     profile: {
       id: owner.id, displayName: cleanProfileName(owner.displayName),
       accent: owner.accent as ProfileColor, createdAt: owner.createdAt,
     },
     snapshot: {
       revision: meta.revision, credential: meta.credential,
+      ...(typeof meta.epoch === "string" ? { epoch: meta.epoch } : {}),
       salt, iv, ciphertext: cipher.buffer,
     },
   };
@@ -106,6 +120,10 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
   const root = record(value);
   const report = record(root.report);
   const social = record(root.social);
+  if (root.sourceSha256 !== undefined && (typeof root.sourceSha256 !== "string" || !/^[a-f0-9]{64}$/.test(root.sourceSha256))) {
+    throw new Error("The backup source fingerprint is malformed.");
+  }
+  if (root.faceReferences !== undefined) validateFaceReferences(root.faceReferences, root.sourceSha256);
   if (typeof report.archiveName !== "string" || report.archiveName.length > 1_000
       || typeof report.totalFiles !== "number" || !Number.isFinite(report.totalFiles)
       || !Array.isArray(report.entries) || report.entries.length > 5_000

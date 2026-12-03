@@ -1,5 +1,13 @@
 # Offline security boundaries — development
 
+## v0.35.0 — Workspace operation cancellation
+
+Workspace actions now have an owner-local operation lease. Lock/unmount aborts the lease; checks after asynchronous boundaries prevent stale unlock/import/save results from reopening content or changing another active operation's state. Callbacks retained from before lock or archive replacement cannot begin new work. Lock preview remains available while work/credential entry is pending; Cancel unlock invalidates an outstanding attempt.
+
+Snapshot writes accept an abort signal and cancel their complete IndexedDB transaction, including replacement history cleanup. Credential rotation and backups use the same lease signal through their existing transactional guards. A committed transaction cannot be rolled back by a later lock; the UI reloads the actual saved revision before another unlock. An unlock also checks its expected saved revision before deriving a key.
+
+Web Crypto key derivation/encryption and legacy native preview calls already dispatched may finish in memory; their cancelled results cannot publish UI state or dispatch later writes. A native encrypted backup write already dispatched may finish. This does not provide OS process/memory isolation, protect unencrypted original ZIPs, or make the profile selector an authentication mechanism. Saved content still requires its owner-bound AES-GCM key. Full-history controls remain unwired; future code must explicitly own and abort its coordinator signal.
+
 ## Current version v0.4.1
 Offline is an offline-first Windows app that opens user-owned ZIP exports read-only. It never requests Facebook credentials or intentionally sends archive contents to any server. **Do not put private exports in Git, GitHub Actions, automated logs or screenshots.**
 
@@ -118,3 +126,13 @@ The MediaPipe Universal Embedder 1.2.2 published JavaScript API rejected the doc
 ## v0.18.0 — Local photo embedding inputs
 
 The embedded vision path receives user-selected original ZIP images only after the frontend confirms the current profile's imported inventory. Native `read_archive_ai_image` reads a single exact ZIP member/index without extraction, then requires JPEG or PNG, at most 4 MiB uncompressed bytes and at most 25 million reported pixels via `imagesize` header parsing. GIF/WebP and unsupported formats are excluded; image bytes and vectors are held in memory during the query, not written to public logs or a durable photo-index cache. User cancellation prevents further queued embeddings; an already-running model call may finish. This inventory match **is not a cryptographic ZIP signature**, and in-process decoded media/model libraries still require security review. A future privileged native search API should independently bind source archives to the active owner rather than relying only on a renderer-side inventory check.
+
+## v0.22.2 local face candidates
+
+Face analysis is opt-in and requires an unlocked encrypted workspace with a verified source fingerprint. The native Windows reader holds a read-only file handle that denies writes/deletion, verifies the original ZIP SHA-256, then serves exact image members through an opaque session token. Older previews without a digest cannot enable face analysis until re-imported. General legacy media commands retain their prior checks; token-bound face reads do not retroactively secure every older media path.
+
+Only bounded JPEG/PNG images reach the pinned local detector/recognizer. Public model downloads use fixed HTTPS addresses, sizes and digests; native and frontend model-loading paths recheck integrity. No image, face vector, label or query is an input to the model-download command. The runtime uses packaged single-thread CPU WASM and no cloud inference.
+
+User-named reference vectors, source/image digests and crop coordinates are stored only in owner-bound encrypted snapshots and their preview backups. Other face detections/crops remain in memory and are cleared when their view/session unmounts. Source/model mismatches and malformed references are rejected before recovered data is saved or an encrypted preview is unlocked for rendering. Earlier model references are recoverable but are not compared across model revisions. Remembering a name is a user decision; grouping is approximate and is not proof of identity.
+
+See docs/LOCAL_FACES.md for tested boundaries and remaining work. Full-library indexing, manual corrections, accuracy calibration, fresh-download/file-picker interactive acceptance, broader robustness testing and independent security review remain outstanding. Original ZIP files remain separate from vault encryption.

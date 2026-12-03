@@ -32,10 +32,12 @@ export function validEmbeddedBundle(value: unknown): value is EmbeddedBundle {
     Number.isSafeInteger(x.modelBytes) &&
     x.modelBytes >= 100 * 1024 * 1024 && x.modelBytes <= 1024 * 1024 * 1024 &&
     Array.isArray(x.wasmFiles) && x.wasmFiles.length > 0 && x.wasmFiles.length <= 25 &&
-    x.wasmFiles.some(f => f.name.endsWith(".wasm")) &&
     x.wasmFiles.every(f =>
+      f !== null && typeof f === "object" && typeof f.name === "string" && typeof f.sha256 === "string" &&
       /^[a-zA-Z0-9._-]+$/.test(f.name) && HASH.test(f.sha256) &&
-      Number.isSafeInteger(f.bytes) && f.bytes > 0 && f.bytes <= 160 * 1024 * 1024);
+      Number.isSafeInteger(f.bytes) && f.bytes > 0 && f.bytes <= 160 * 1024 * 1024) &&
+    x.wasmFiles.some(f => f.name.endsWith(".wasm")) &&
+    new Set(x.wasmFiles.map(f => f.name.toLowerCase())).size === x.wasmFiles.length;
 }
 
 function assetUrl(path: string): string {

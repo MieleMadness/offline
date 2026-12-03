@@ -21,9 +21,11 @@ describe("portable encrypted backup recovery", () => {
     const key = await deriveKey("synthetic secret", salt);
     const snapshot = { ...(await seal(profile.id, archive, key, salt)), credential: "passphrase" as const };
     const contents = serializeBackup(profile, snapshot);
+    expect(JSON.parse(contents).version).toBe(2);
     expect(contents).not.toContain("A private synthetic memory");
     expect(contents).toContain("Sam"); // intentionally visible metadata
     const restored = parseBackup(contents);
+    expect(restored.snapshot.epoch).toBe(snapshot.epoch);
     expect(restored.profile).toEqual(profile);
     const restoredKey = await deriveKey("synthetic secret", restored.snapshot.salt);
     const decoded = await unseal(profile.id, restored.snapshot, restoredKey);
@@ -37,6 +39,8 @@ describe("portable encrypted backup recovery", () => {
     const key = await deriveKey("synthetic secret", salt);
     const safe = JSON.parse(serializeBackup(profile, await seal(profile.id, archive, key, salt)));
     expect(() => parseBackup(JSON.stringify({ ...safe, version: 6 }))).toThrow(/unsupported/);
+    expect(() => parseBackup(JSON.stringify({ ...safe, version: 1 }))).toThrow(/unsupported encryption/);
+    expect(() => parseBackup(JSON.stringify({ ...safe, snapshot: {...safe.snapshot, epoch: undefined} }))).toThrow(/unsupported encryption/);
     expect(() => parseBackup(JSON.stringify({ ...safe, profile: { ...profile, id: "__proto__" } }))).toThrow(/invalid profile/);
     expect(() => parseBackup(JSON.stringify({ ...safe, snapshot: { ...safe.snapshot, iv: "$$$$" } }))).toThrow(/invalid encrypted/);
     expect(() => parseBackup(JSON.stringify({ ...safe, snapshot: { ...safe.snapshot, salt: "AAAA" } }))).toThrow();

@@ -1,6 +1,78 @@
 # Offline — Family archive acceptance checklist
 
+## v0.36.1 — Saved history browsing
+
+The `-WorkspaceLifecycle` native harness now also imports 501 fictional records into its encrypted UI profile before PIN rotation. Verify keyboard opening of Saved history, a 25-row DOM limit, within-batch navigation, the final one-record batch, direct batch selection and retained source receipts. Hold a real decryption result, lock, then release it; rows must remain absent. Another encrypted owner must see only its own empty state. Separate manually encrypted consumer fixtures exercise concealed account details, escaped markup, cleared reveal consent and a zero-record invalid-JSON diagnostic. Inspect desktop light and 600-pixel dark renders. No real vault or private fixture is permitted. See [verification and limitations](VERIFICATION_0.36.1.md).
+
+## v0.35.0 — Workspace lock and pending operations
+
+Run the hidden debug acceptance helper with `-WorkspaceLifecycle` in addition to the executable/Node paths below. Add `-ScreenshotDirectory <owned-output-directory>` for fictional desktop and narrow dark screenshots. This runs the nine native history checks first, then drives the actual packaged Offline UI with fictional encrypted profiles. Gate real Web Crypto derivation to cancel an unlock, start another attempt and release the old result; the old attempt must neither reveal records nor clear the newer busy state. Lock during credential derivation must preserve the saved revision. A successful PIN change must lock, reopen with its new PIN, and require another unlock after switching family members. Unit tests also force an in-flight snapshot replacement to abort, preserving its original history and another owner. Native dialogs, OS/memory isolation and full-history controls remain outside this acceptance. See [verification](VERIFICATION_0.35.0.md).
+
+## v0.34.0 — Native source lifecycle
+
+Run `scripts/verify-native-history.ps1` against the current debug executable built with `npx tauri build --debug --no-bundle --config scripts/native-history-qa.tauri.json`. It creates a hidden Offline window, isolated temporary WebView2 profile and fictional ZIP; it never selects an existing vault. Nine actual IPC checks verify wrong-SHA refusal, one source verification across encrypted 500+1 record commits, read-lock retention/release, cross-workspace cancellation refusal, cancellation racing verification, four-slot cleanup and unchanged ZIP bytes. Native unit tests deterministically verify hash cancellation and busy-slot retention. See [commands, results and remaining gates](VERIFICATION_0.34.0.md). UI lifecycle ownership, interactive recovery/crash handling and large-archive performance remain pending; cancellation cannot preempt one OS call or bounded JSON/HTML parse.
+
+## v0.33.0 — Encrypted batch coordination
+
+Use fictional data only. Verify each committed batch resumes from its authenticated cursor, including within-file continuation, diagnostics and zero-record batches. Reject stale/foreign source, owner, generation, parser, positions and identities; late responses after cancellation must not write. Simulate quota failure and retry without duplicating records. Confirm competing sessions permit only one commit at a checkpoint. Recover receipt-bearing pages through version 4 and preserve diagnostics/resume state; refuse downgrade to version 3. Upgrade a version-2 vault without changing ciphertext and confirm older writers receive VersionError. Tests and isolated Edge storage acceptance pass; actual native IPC, UI lifecycle wiring, crash/power-loss recovery and full-history browsing remain pending.
+
+## v0.32.0 — Native batch-reader integration gates
+
+Use fictional ZIPs only. Exercise the native command over IPC, verify owner/generation/source/revision fields and every continuation, and compare concatenated batches with expected post/message/account data. Preserve diagnostics for invalid or oversized files instead of presenting cursor exhaustion as complete compatibility. Reject wrong SHA, stale/cross-workspace cursors and unsafe later directory entries. Verify no source modifications and lock release after success/failure. Direct Windows helper tests pass; actual IPC/session cancellation and an encrypted import/recovery/browsing workflow remain pending. The import coordinator must authenticate the saved checkpoint, bind responses to the still-unlocked workspace and deduplicate retries before committing pages.
+
+## v0.31.1 — Complete history recovery
+
+Use fictional data only. Export a workspace with multiple encrypted history pages and a paused checkpoint. Verify version 3 is shown as preview and history, restore into an empty workspace, compare every page/checkpoint and resume without duplicating earlier pages. Repeat with a completed run and after a credential change. Reject the wrong secret/owner, modified metadata/ciphertext, downgrade, missing/reordered/duplicate pages and occupied/orphaned destinations. Force a later page-write failure and verify the snapshot, head and earlier pages all roll back. Other family workspaces must remain intact. Oversized export must refuse the whole backup without omitting pages. Verify legacy preview recovery still works. Real Edge storage and a component with mocked native reads pass; actual native dialogs, complete interactive WebView2 recovery and large-bundle memory acceptance remain pending.
+
+## v0.30.1 — Preview backup completeness
+
+With fictional data, export and restore a preview-only encrypted workspace. Verify that a concurrent saved-revision change refuses a stale export, and additional history (including a paused run) refuses preview-only export without changing records or creating a backup file. Another workspace's history must not block this workspace. Closing/switching the workspace while the save dialog or storage check is pending must prevent later native write dispatch; a write already dispatched may finish. Confirm the existing error alert is readable and announced, cancellation is quiet, and no success message appears after leaving the workspace. Actual native-dialog/visual acceptance remains pending; unit and isolated Edge storage acceptance do not establish it.
+
+## v0.29.0 — HTML card text fidelity
+
+Use fictional HTML and JSON ZIPs containing equivalent text. Confirm post and message bodies preserve words split by inline formatting, Unicode, `<br>` lines, paragraphs and multiple sibling body blocks. Nested body matches must appear once; account-data details must retain all body blocks too. Script/style/template/frame/object contents must not become card text or execute. Long multi-block bodies must share one 8,000-character limit and show a truncation marker. Re-importing through the existing replacement flow must update an older preview; cancelling replacement must keep it intact. Automated native parser coverage does not replace this interactive Windows acceptance, which is still pending.
+
+## v0.26.0 — Rename a saved person
+
+Rename a fictional person with multiple examples, including an older-model reference, and verify every example receives the new display name while identifiers, vectors, provenance and other people remain unchanged. Exercise case-only corrections. Reject another person's name after NFC normalization, trimming and lowercasing; never silently combine people. Cancel must leave stored labels unchanged and restore focus. Simulate a rejected encrypted write and retain both the draft and stored references. Verify renamed labels reopen through an encrypted backup without plaintext leakage and unchanged evidence. Reject invalid names, stale person keys and mixed-source lists. Keep individual-example correction available, without additional ZIP reads or inference.
+
+## v0.25.0 — Correct one example's name
+
+With fictional labels, change one of two saved examples to a new name: retain all vector/source/crop/model/identifier data and the untouched example. Move it to an existing name with different casing and preserve the destination spelling; the empty old name must disappear. Cancel must make no saved change and return focus. Simulate a rejected encrypted write: preserve the draft and all encrypted references. Save must survive encrypted backup/reopen and focus the destination review summary. Reject blank/control-character/overlong names, stale or wrong-person targets, cross-source lists and conflicting duplicate evidence. No ZIP read, new inference or plaintext store should be required. Scope remains one example, not whole-person renaming or full-library indexing.
+
+## v0.24.0 — Individual example removal
+
+With fictional names and public/synthetic photos, save two examples for one person and another person's reference. Review the source paths; only already scanned matching photo/crop previews may appear. Expanding review must not fetch an archive image or execute inference. Remove one example and verify other examples and people remain, the count updates, the encrypted backup reopens with the removal retained, and keyboard focus returns to the review summary. Simulate a rejected storage write: both the visible and encrypted reference lists must remain unchanged. Remove the final example and verify the saved person disappears and focus returns to the main panel summary. Stale or wrong-person identifiers must reject. Confirm review thumbnails disappear after remount/lock/profile change and older-model references are labelled as excluded from matching. The separate Forget-all action remains available.
+
+## v0.23.2 — Multiple examples per person
+
+Use only fictional labels and public/synthetic photos. Add examples from two different photos using the same name with different casing; preserve the first spelling and both vectors inside the encrypted backup. Show one saved person with two examples and retain both after reopening. Repeating the same photo/crop/model must not grow the list, and assigning that example to a different name must reject without modifying saved data. Different crops remain distinct. Compare match ambiguity between people, not between examples of one person; preserve model-revision isolation and the original similarity thresholds. Forget must remove all examples for that person while preserving other people. Verify older single-example previews still load, the existing 2 MiB reference budget still applies, and no plaintext example/crop cache appears. Current-page scanning remains the scope; full-library indexing and identification accuracy are not established.
+
+## v0.22.2 — Opt-in local face candidates
+
+Follow [local-face verification](LOCAL_FACES.md). Require an unlocked encrypted workspace and explicit scan consent; reject older previews without source fingerprints. Test exact source binding against same-directory/different-content ZIPs, Windows write/delete locks, corrupt model/cache rejection, bounded JPEG/PNG reads, cancellation and late results on page/profile changes. Verify name references remain encrypted, reopen correctly, survive PIN changes and round-trip in preview backups, and can be forgotten. Inspect light/dark controls at native desktop/narrow widths. Native ordinary file-picker and fresh download UI acceptance, larger archives and accuracy calibration remain pending; a public-portrait inference smoke test does not establish identification accuracy.
+
+## v0.21.1 — Encrypted page storage
+
+Follow [incremental history verification](INCREMENTAL_HISTORY.md). Test legacy snapshot/backup decryption and new generation-aware backups, atomic checkpoint resume, source/cursor mismatch, competing writers, cancellation, quota rollback, page relabelling, owner deletion, and PIN rotation preserving encrypted page bytes. Full-history import and full-history backup/restore are not enabled. Opening local storage upgrades its schema; older executables cannot reopen that database.
+
 Start with the [reproducible fictional Facebook ZIP generator](SYNTHETIC_FIXTURES.md). Use synthetic archives for development and public CI. Never commit real Facebook exports, photos, private chats, passwords, PINs or .offlinevault backups.
+
+## v0.19.0 — Import budget fairness
+
+- JSON regression: place 1,000 fictional Messenger pages before a post and an account-data file. Both later categories must import while no more than 1,000 files are read.
+- HTML regression: place twelve 4 MiB fictional message pages before a post and an account-data file. Both later categories receive a turn; the shared 48 MiB budget remains enforced.
+- Unsafe paths after exhausted budgets must still reject the entire archive before reading content.
+- Local compatibility checks may use explicitly authorized exports read-only, with aggregate counts only. Never use those exports as committed or CI fixtures. A restored feed does not establish full-history or multipart support.
+
+## v0.20.0 — Coverage and limit accounting
+
+- Empty JSON/HTML message pages must not consume conversation slots before a later readable thread.
+- At the conversation cap, a new thread is skipped while another part of an existing thread still merges. The total message cap remains enforced.
+- First pages from other threads are read before later numbered parts of a long thread; part 2 precedes part 10 in both formats.
+- After reaching a record cap, remaining category files are skipped without parsing their bodies. Other categories can still use the remaining shared budget.
+- Skip warnings distinguish category limits, 4 MiB file size, 1,000-file budget, 48 MiB text budget, and invalid JSON/encoding. Counts describe files, not a known number of omitted records.
+- Local sample checks report aggregate counts only. Re-import is required to refresh an existing saved preview; this milestone does not migrate or continue old imports automatically.
 
 ## Automated and interactive gates
 

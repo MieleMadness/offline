@@ -2,6 +2,9 @@ import { useEffect, useRef } from "react";
 import { ScrollText, X } from "lucide-react";
 import apacheLicense from "../../third_party/licenses/Apache-2.0.txt?raw";
 import thirdPartyNotices from "../../THIRD_PARTY_NOTICES.md?raw";
+import yunetLicense from "../../third_party/licenses/YuNet-MIT.txt?raw";
+import ortLicense from "../../third_party/licenses/ONNX-Runtime-MIT.txt?raw";
+import ortNotices from "../../third_party/licenses/ONNX-Runtime-ThirdPartyNotices.txt?raw";
 
 /** Accessible, bundled copy of model-license documents: works without Internet. */
 export default function ThirdPartyLicenses({ onClose }: { onClose: () => void }) {
@@ -26,12 +29,16 @@ export default function ThirdPartyLicenses({ onClose }: { onClose: () => void })
     <div className="soc-license-body">
       <p>Offline's selected EmbeddingGemma 2 model is licensed under Apache 2.0.
         The full license and attribution are available here without an Internet connection.</p>
-      <p>Development versions do not yet bundle model weights or an inference runtime.
-        Offline's application source licensing is a separate decision.</p>
+      <p>Face analysis uses YuNet (MIT), SFace (Apache 2.0) and ONNX Runtime (MIT).
+        The CPU face runtime is packaged; face models download only after setup is requested.
+        EmbeddingGemma weights remain separate. Offline's application source licensing is a separate decision.</p>
       <details>
-        <summary>Google DeepMind — model attribution and notices</summary>
+        <summary>Model attribution and notices</summary>
         <pre>{thirdPartyNotices}</pre>
       </details>
+      <details><summary>YuNet — MIT license</summary><pre>{yunetLicense}</pre></details>
+      <details><summary>ONNX Runtime — MIT license</summary><pre>{ortLicense}</pre></details>
+      <details><summary>ONNX Runtime — dependency notices</summary><pre>{ortNotices}</pre></details>
       <details>
         <summary>Apache License, Version 2.0 — complete text</summary>
         <pre>{apacheLicense}</pre>

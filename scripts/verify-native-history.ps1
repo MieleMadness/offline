@@ -1,0 +1,63 @@
+param(
+    [Parameter(Mandatory=$true)][string]$Executable,
+    [string]$NodeExe='node',
+    [switch]$WorkspaceLifecycle,
+    [string]$ScreenshotDirectory
+)
+$ErrorActionPreference='Stop'
+$nativeExe=(Resolve-Path -LiteralPath $Executable).Path
+$root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$expectedVersion=(Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+$metadata=(Get-Item -LiteralPath $nativeExe).VersionInfo
+if((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
+    throw 'Use the current Offline debug executable built with scripts/native-history-qa.tauri.json.'
+}
+$qaRoot=Join-Path ([IO.Path]::GetTempPath()) ('offline-native-history-'+[guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $qaRoot | Out-Null
+$fixture=Join-Path $qaRoot 'fictional.zip'
+$file=[IO.File]::Open($fixture,[IO.FileMode]::CreateNew)
+try {
+    $zip=[IO.Compression.ZipArchive]::new($file,[IO.Compression.ZipArchiveMode]::Create,$true)
+    try {
+        $entry=$zip.CreateEntry('posts/your_posts_1.json',[IO.Compression.CompressionLevel]::NoCompression)
+        $stream=$entry.Open()
+        try {
+            $posts=@(0..500 | ForEach-Object { @{text="Fictional native record $_"} })
+            $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $posts -Compress -Depth 4))
+            $stream.Write($bytes,0,$bytes.Length)
+        } finally { $stream.Dispose() }
+        $padding=$zip.CreateEntry('media/fictional-padding.bin',[IO.Compression.CompressionLevel]::NoCompression).Open()
+        try { $chunk=New-Object byte[] (1024*1024); for($i=0;$i -lt 64;$i++) { $padding.Write($chunk,0,$chunk.Length) } }
+        finally { $padding.Dispose() }
+    } finally { $zip.Dispose() }
+} finally { $file.Dispose() }
+$saved=@{}
+foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE')) {
+    $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
+}
+try {
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
+    $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview'
+    $env:OFFLINE_FACE_TEST_CACHE=Join-Path $qaRoot 'unused-model-cache'
+    $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden
+    try {
+        $mode=if($WorkspaceLifecycle) { 'workspace' } else { 'history' }
+        & $NodeExe (Join-Path $PSScriptRoot 'check-native-history.mjs') $port $fixture $mode $ScreenshotDirectory
+        if($LASTEXITCODE -ne 0) { throw 'Native history acceptance failed.' }
+    } finally {
+        if(!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+    }
+} finally {
+    foreach($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key,$saved[$key],'Process') }
+    # This directory was created above and contains only fictional data. Check its final location before cleanup.
+    $resolved=[IO.Path]::GetFullPath($qaRoot)
+    $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+    if([IO.Path]::GetDirectoryName($resolved) -ne $temp -or [IO.Path]::GetFileName($resolved) -notlike 'offline-native-history-*') {
+        throw 'Refusing cleanup outside the owned native acceptance directory.'
+    }
+    Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
+    try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Fictional acceptance files retained because WebView2 is still releasing its profile: $resolved" }
+}

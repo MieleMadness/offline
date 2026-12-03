@@ -8,6 +8,8 @@ import { validateNativePhotoPage, type NativePhotoPage } from "../native-photo-p
 import { ArchivePhoto } from "./ArchivePhoto";
 import PhotoViewer from "./PhotoViewer";
 import { EmptyState } from "./Shared";
+import FacePanel from "./FacePanel";
+import type { FaceReference } from "../face-data";
 
 interface LoadedPage {
   requestKey: string;
@@ -15,12 +17,17 @@ interface LoadedPage {
   page: NativePhotoPage;
 }
 
-export default function Photos({ report, query, zipPath, onConnect, busy }: {
+export default function Photos({ report, query, zipPath, onConnect, busy, sourceSha256,
+  protectedWorkspace, faceReferences, onSaveFaces }: {
   report: ArchiveReport;
   query: string;
   zipPath: string | null;
   onConnect: () => void;
   busy: boolean;
+  sourceSha256?: string;
+  protectedWorkspace: boolean;
+  faceReferences: FaceReference[];
+  onSaveFaces: (references: FaceReference[]) => Promise<void>;
 }) {
   const [position, setPosition] = useState({ key: "", page: 0 });
   const [viewer, setViewer] = useState<{ key: string; index: number } | null>(null);
@@ -132,6 +139,9 @@ export default function Photos({ report, query, zipPath, onConnect, busy }: {
         <FolderOpen size={17} aria-hidden="true"/> Connect original ZIP
       </button>}
     </div>
+    <FacePanel key={requestKey + ":" + protectedWorkspace + ":" + sourceSha256}
+      photos={rows} zipPath={zipPath} sourceSha256={sourceSha256} protectedWorkspace={protectedWorkspace}
+      references={faceReferences} onSave={onSaveFaces} disabled={busy || loading || !!error}/>
     {!zipPath && <div className="soc-photo-help" role="status">
       <LockKeyhole size={18} aria-hidden="true"/>
       <p>Connect this profile's original ZIP to discover photos throughout the archive, including

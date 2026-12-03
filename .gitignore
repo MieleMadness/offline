@@ -22,6 +22,7 @@ local-data/
 node_modules/
 dist/
 target/
+/src-tauri/gen/
 out/
 *.exe
 *.msi
@@ -37,5 +38,7 @@ fixtures/generated/
 
 # AI model binaries, generated WASM files, and local release staging
 public/ai/
+public/face-runtime/
+*.onnx
 *.litertlm
 *.offlineai

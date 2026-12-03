@@ -1,0 +1,31 @@
+{
+  "parserRevision": "offline.facebook-records.v2",
+  "owner": "fictional-contract-owner",
+  "epoch": "12345678-1234-4234-8234-123456789abc",
+  "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "candidateFiles": 1,
+  "documentIndex": 0,
+  "document": {
+    "entryIndex": 4,
+    "sourcePath": "posts/Zoë 🦊.json",
+    "format": "JSON"
+  },
+  "records": [
+    {
+      "kind": "post",
+      "id": "80ddbfc2c1cd5dba61b7360a919ccb4f20aa4d4f31a0491a0ca50737ebbb1d51",
+      "sourceOrdinal": 0,
+      "value": {
+        "id": "posts/Zoë 🦊.json#0",
+        "timestamp": null,
+        "author": null,
+        "text": "Fictional Unicode contract",
+        "mediaCount": 0,
+        "mediaPaths": [],
+        "sourcePath": "posts/Zoë 🦊.json"
+      }
+    }
+  ],
+  "nextCursor": null,
+  "diagnostic": null
+}

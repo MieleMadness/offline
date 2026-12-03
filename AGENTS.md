@@ -23,6 +23,7 @@ Some skills depend on large upstream datasets/scripts not included in the initia
 5. Follow the Open-Photo release discipline: advance the planned minor/feature version after a verified green baseline, use patch increments for failed-build fixes, synchronize manifest/workflow/release names and verify new CI results before claiming green.
 6. Use focused PRs and parallel nonconflicting features. CI red blocks merging the affected PR, not beginning independent work. Never say ongoing background monitoring will occur after the chat ends.
 7. Summarize changes with commit links, what passed, what wasn't run, and remaining known limitations.
+8. In Cargo.lock, update only the package named `offline` when changing the app version. Never globally replace version strings in dependency lockfiles; inspect the diff and retain `--locked` native verification.
 
 ## First development priorities
 1. Tauri/React/Rust application foundation and synthetic fixtures.

@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {fileURLToPath} from 'node:url';
+
+const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
+assert.ok(['history','workspace'].includes(mode));
+assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
+assert.equal(path.basename(fixture), 'fictional.zip');
+const fingerprint = async () => {
+  const hash=createHash('sha256'); for await (const chunk of createReadStream(fixture)) hash.update(chunk); return hash.digest('hex');
+};
+const expected=await fingerprint(), owner='fictional-native-history-owner', epoch='12345678-1234-4234-8234-123456789abc';
+const scope={owner,epoch,expected};
+const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+let page;
+for(let i=0;i<120&&!page;i++) {
+  try { page=(await(await fetch(`http://127.0.0.1:${port}/json`)).json()).find(item=>item.type==='page'&&/https?:\/\/tauri\.localhost\//.test(item.url)); }
+  catch { /* Owned WebView2 is starting. */ }
+  if(!page)await delay(250);
+}
+assert.ok(page,'Owned Offline WebView2 must start');
+const socket=new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+let sequence=0;const requests=new Map();
+socket.onmessage=event=>{
+  const message=JSON.parse(event.data),entry=requests.get(message.id);if(!entry)return;
+  requests.delete(message.id);clearTimeout(entry.timer);message.error?entry.reject(Error(message.error.message)):entry.resolve(message.result);
+};
+socket.onclose=()=>{for(const entry of requests.values()){clearTimeout(entry.timer);entry.reject(Error('Owned WebView closed'))}requests.clear()};
+function command(method,params) {
+  return new Promise((resolve,reject)=>{
+    const id=++sequence,timer=setTimeout(()=>{requests.delete(id);reject(Error('Native history acceptance timed out'))},30000);
+    requests.set(id,{resolve,reject,timer});socket.send(JSON.stringify({id,method,params}));
+  });
+}
+async function evaluate(expression) {
+  const result=await command('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+  if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description??result.exceptionDetails.exception?.value??result.exceptionDetails.text);
+  return result.result.value;
+}
+const invoke=(command,args={})=>evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`);
+async function writable() {try{const file=await fs.open(fixture,'r+');await file.close();return true}catch{return false}}
+const checks=[];
+try {
+  let ready=false;
+  for(let i=0;i<120&&!ready;i++) {
+    try { ready=await evaluate("document.readyState==='complete'&&!!window.__TAURI_INTERNALS__&&localStorage.length>=0"); }
+    catch { /* The initial target can precede the application document. */ }
+    if(!ready)await delay(250);
+  }
+  assert.ok(ready,'Owned Offline application document must finish loading');
+  assert.deepEqual(await evaluate("JSON.parse(localStorage.getItem('offline.familyProfiles.v1')||'[]')"),[],'Never use an existing family profile');
+  checks.push('Fresh isolated Offline WebView2 profile');
+  const wrong=await invoke('reserve_history_source',{...scope,expected:'0'.repeat(64)});
+  await assert.rejects(invoke('open_history_source',{...scope,expected:'0'.repeat(64),token:wrong,path:fixture}),/does not match/);
+  assert.equal(await writable(),true);checks.push('Wrong SHA is rejected and releases the native source');
+
+  const root=fileURLToPath(new URL('../',import.meta.url)), require=createRequire(path.join(root,'package.json'));
+  const {build}=require('esbuild');
+  const bundle=await build({stdin:{resolveDir:root,contents:`
+    export {HistoryImportSession} from './src/history-import';
+    export {HistoryStore} from './src/history-store';
+    export {seal,unseal,saveSnapshot,loadSnapshot,deriveKey} from './src/vault';
+    export {persistProfileCatalog,createProfile} from './src/profiles';
+    export {createNativeHistoryReader} from './src/history-source';
+    export {invoke} from '@tauri-apps/api/core';
+  `},bundle:true,write:false,format:'iife',globalName:'OfflineNativeHistoryQA',platform:'browser'});
+  await evaluate(bundle.outputFiles[0].text+'\n;true');
+  const result=await evaluate(`(async()=>{
+    const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
+    const imported=await window.__TAURI_INTERNALS__.invoke('read_profile_archive',{path:sourcePath});
+    if(imported.sourceSha256!==sourceSha)throw Error('Initial verified import fingerprint differs');
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    const owner='fictional-native-encrypted-owner',snapshot=await q.seal(owner,imported,key,crypto.getRandomValues(new Uint8Array(16)));
+    await q.saveSnapshot(owner,snapshot,null);
+    // Tauri's internal invoke property is immutable. Observe the real factory's
+    // injectable transport while forwarding every command to actual native IPC.
+    const commands=[],controller=new AbortController();
+    const reader=q.createNativeHistoryReader(controller.signal,(command,args)=>{commands.push(command);return q.invoke(command,args)});
+    const session=await q.HistoryImportSession.open(owner,snapshot,key,controller.signal,reader);
+    window.__offlineNativeSession={session,controller,snapshot,key,owner,commands,sourcePath};
+    const first=await session.step(sourcePath);
+    return {first:first.manifest,commands,receipt:first.receipt};
+  })()`);
+  assert.equal(result.first.records,500);assert.equal(result.first.completed,false);assert.equal(await writable(),false);
+  checks.push('Real native batch commits 500 encrypted records while retaining the source lock');
+  const end=await evaluate(`(async()=>{const s=window.__offlineNativeSession,q=OfflineNativeHistoryQA;const end=await s.session.step(s.sourcePath);const store=await q.HistoryStore.open(s.owner,s.snapshot,s.key);return {manifest:end.manifest,receipt:await store.receipt(1),row:(await store.page(1))[0],commands:s.commands}})()`);
+  assert.equal(end.manifest.records,501);assert.equal(end.manifest.pages,2);assert.equal(end.manifest.completed,true);
+  assert.equal(end.row.value.text,'Fictional native record 500');assert.equal(end.receipt.document.sourcePath,'posts/your_posts_1.json');
+  assert.equal(end.commands.filter(name=>name==='open_history_source').length,1);
+  assert.equal(end.commands.filter(name=>name==='read_history_source').length,2);
+  checks.push('Actual coordinator IPC reuses one verified source across both windows');
+  assert.equal(await writable(),true);checks.push('Native EOF releases the cached read-only file handle');
+
+  const token=await invoke('reserve_history_source',scope);
+  await assert.rejects(invoke('cancel_history_source',{...scope,token,owner:'fictional-other-owner'}),/another workspace/);
+  checks.push('Cross-workspace source cancellation is rejected');
+  await evaluate(`window.__offlineOpening=window.__TAURI_INTERNALS__.invoke('open_history_source',${JSON.stringify({...scope,token,path:fixture})}).then(()=>({ok:true}),error=>({ok:false,error:String(error)}));true`);
+  for(let i=0;i<100&&await writable();i++)await delay(5);
+  await invoke('cancel_history_source',{...scope,token});
+  const opening=await evaluate('window.__offlineOpening'); // Cancellation may race hash completion; both outcomes must release.
+  await assert.rejects(invoke('read_history_source',{...scope,token,cursor:null}),/closed|cancelled/);
+  assert.equal(await writable(),true);checks.push('Cancellation racing native verification closes the token and releases its handle');
+  const tokens=[];
+  for(let i=0;i<4;i++)tokens.push(await invoke('reserve_history_source',scope));
+  await assert.rejects(invoke('reserve_history_source',scope),/Close another/);
+  for(const token of tokens)await invoke('cancel_history_source',{...scope,token});
+  checks.push('Native reservations remain bounded and are reusable after cleanup');
+  assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
+  assert.equal(checks.length,9);
+  if(mode==='workspace') {
+    const {checkWorkspaceLifecycle}=await import('./check-workspace-lifecycle.mjs');
+    const lifecycle=await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+    const {checkHistoryBrowser}=await import('./check-history-browser.mjs');
+    try { await checkHistoryBrowser({evaluate,command,checks,screenshotDirectory,...lifecycle}); }
+    catch(error) {
+      console.error(await evaluate("JSON.stringify({heading:document.querySelector('.soc-crumb strong')?.textContent,historyError:document.querySelector('.soc-history-error')?.textContent,focused:document.activeElement?.textContent?.slice(0,100),historySelected:document.querySelector('.soc-nav-item[aria-current]')?.textContent,rows:document.querySelectorAll('[data-history-row]').length})"));
+      if(screenshotDirectory) {
+        const screenshot=await command('Page.captureScreenshot',{format:'png'});
+        await fs.writeFile(path.join(screenshotDirectory,'saved-history-failure.png'),Buffer.from(screenshot.data,'base64'));
+      }
+      throw error;
+    }
+  }
+  assert.equal(await fingerprint(),expected,'UI acceptance must also preserve the original fictional ZIP');
+  console.log(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
+} finally {socket.close()}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -7,11 +7,13 @@ import {
   MessagesSquare, ScrollText, Search, ShieldCheck, X, type LucideIcon,
 } from "lucide-react";
 import { formatNumber, formatSize, type ArchiveReport } from "./archive";
-import { meaningfulCount, type ImportedArchive, type SocialArchive } from "./social-model";
+import { meaningfulCount, type ImportedArchive } from "./social-model";
+import { validateFaceReferences, type FaceReference } from "./face-data";
 import Feed from "./components/Feed";
 import Messages from "./components/Messages";
 import Data from "./components/Data";
 import Files from "./components/Files";
+import HistoryBrowser from "./components/HistoryBrowser";
 import { commitCatalogBackedChange, createProfile, persistProfileCatalog, profileOwnedValue, renameFamilyProfile, withoutFamilyProfile, safeActiveId, safeLoadProfiles, saveProfiles, setProfileOwnedValue, type FamilyProfile } from "./profiles";
 import ProfilePicker from "./components/ProfilePicker";
 import ManageProfiles from "./components/ManageProfiles";
@@ -19,17 +21,20 @@ import ImportSummary from "./components/ImportSummary";
 import ImportReview from "./components/ImportReview";
 import { requireUsableImport, type ImportHealth } from "./import-health";
 import type { TextIndex } from "./text-index";
+import { HistoryStore } from "./history-store";
+import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operations";
 import QuickSearch from "./components/QuickSearch";
-import ThirdPartyLicenses from "./components/ThirdPartyLicenses";
 import Photos from "./components/Photos";
 import { sameInventory, photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
-import { recoveredProfileName, serializeBackup, validateRecoveredArchive, type PortableBackup } from "./backup";
+import { recoveredProfileName, validateRecoveredArchive, type PortableBackup } from "./backup";
+import { openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace } from "./history-backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
+const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
 
-type View = "feed" | "messages" | "photos" | "data" | "files" | "search";
+type View = "feed" | "messages" | "photos" | "data" | "files" | "search" | "history";
 const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "feed", name: "My timeline", icon: CalendarDays },
   { id: "messages", name: "Messages", icon: MessagesSquare },
@@ -37,13 +42,14 @@ const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "data", name: "Your data", icon: ShieldCheck },
   { id: "files", name: "Archive files", icon: FileArchive },
   { id: "search", name: "Search library", icon: Search },
+  { id: "history", name: "Saved history", icon: Archive },
 ];
 const labels: Record<View, string> = {
-  feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library",
+  feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
 };
 const placeholders: Record<View, string> = {
   feed: "Search posts", messages: "Search people or messages", photos: "Search photographs",
-  data: "Search collected data", files: "Search filenames", search: "Search this profile",
+  data: "Search collected data", files: "Search filenames", search: "Search this profile", history: "Saved history",
 };
 
 export default function SocialApp() {
@@ -98,10 +104,9 @@ export default function SocialApp() {
     if (!known && profiles.length >= 20) throw new Error("This library already has 20 profiles.");
     // Verify owner-bound decryption and the decoded schema BEFORE a persistent write.
     const key = await deriveKey(secret, backup.snapshot.salt);
-    let decoded: ImportedArchive;
-    try { decoded = await unseal(owner.id, backup.snapshot, key); }
+    let recovered;
+    try { recovered = await openWorkspaceBackup(backup, key); }
     catch { throw new Error("Incorrect PIN or passphrase, or the backup is damaged."); }
-    validateRecoveredArchive(decoded);
     if (await loadSnapshot(owner.id)) {
       throw new Error("This profile already has an encrypted saved preview. Nothing was replaced.");
     }
@@ -112,7 +117,7 @@ export default function SocialApp() {
     // snapshot cannot be saved, restore the previous family catalog.
     await commitCatalogBackedChange(profiles, activeProfileId,
       recoveredProfiles, owner.id,
-      () => saveSnapshot(owner.id, backup.snapshot, null));
+      () => restoreRecoveredWorkspace(owner.id, recovered, key));
     if (!known) setProfiles(recoveredProfiles);
     setArchivesByProfile(current => {
       const next = { ...current };
@@ -156,7 +161,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [ready, setReady] = useState(false);
   const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive } | null>(null);
   const [enrolling, setEnrolling] = useState(false);
-  const pending = useRef(false);
+  const operations = useRef(new WorkspaceOperations()).current;
+  const workspaceLifetime = useRef({});
+  const renderedLifetime = workspaceLifetime.current;
+  const [vaultRefresh, setVaultRefresh] = useState(0);
   const locked = !!snapshot && !unlocked;
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
   const [view, setView] = useState<View>("feed");
@@ -174,41 +182,69 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [menuOpen, setMenuOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    operations.activate();
+    return () => operations.dispose();
+  }, [operations]);
 
   useEffect(() => {
     let current = true;
     if (!activeProfileId) { setReady(true); return; }
+    setReady(false);
     loadSnapshot(activeProfileId).then(saved => {
       if (current) { setSnapshot(saved); setReady(true); }
     }).catch(() => {
       if (current) setError("Saved previews could not be opened. Reopen this profile to retry.");
     });
     return () => { current = false; };
-  }, [activeProfileId]);
+  }, [activeProfileId, vaultRefresh]);
 
   function begin() {
-    if (pending.current) return false;
-    pending.current = true;
+    // Async children can retain callbacks from before a lock or replacement.
+    if (renderedLifetime !== workspaceLifetime.current) return null;
+    const operation = operations.begin();
+    if (!operation) return null;
     setBusy(true);
     setError("");
-    return true;
+    return operation;
   }
-  function finish() { pending.current = false; setBusy(false); }
+  function finish(operation: WorkspaceOperation) {
+    if (operations.finish(operation)) setBusy(false);
+  }
   function lock() {
+    workspaceLifetime.current = {};
+    operations.cancel();
+    setBusy(false);
+    setEnrolling(false);
     setPendingImport(null);
     setSourceZip(null);
     setUnlocked(null);
     setQuery("");
     setView("feed");
     setError("");
+    setNotice("");
+    // A transaction may have committed just before cancellation. Reload its
+    // actual revision before another unlock; never retain a stale credential.
+    setReady(false);
+    setVaultRefresh(value => value + 1);
   }
 
   async function submitPassphrase(password: string, credential: "passphrase" | "pin") {
-    if (!begin()) return false;
+    const operation = begin();
+    if (!operation) return false;
     try {
       if (snapshot && !enrolling) {
+        const current = await loadSnapshot(activeProfileId);
+        operation.check();
+        if (current?.revision !== snapshot.revision) {
+          setSnapshot(current);
+          throw new Error("The saved workspace changed. Retry with its current secret.");
+        }
         const key = await deriveKey(password, snapshot.salt);
+        operation.check();
         const decoded = await unseal(activeProfileId, snapshot, key);
+        operation.check();
+        validateRecoveredArchive(decoded);
         setUnlocked({ key, archive: decoded });
       } else {
         if (!archive || !safeLoadProfiles().some(p => p.id === activeProfileId)) {
@@ -216,8 +252,18 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         }
         const salt = crypto.getRandomValues(new Uint8Array(16));
         const key = await deriveKey(password, salt);
-        const next = { ...await seal(activeProfileId, archive, key, salt), credential };
-        await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null);
+        operation.check();
+        let next: Snapshot;
+        if (snapshot?.epoch && unlocked) {
+          const history = await HistoryStore.open(activeProfileId, snapshot, unlocked.key, operation.signal);
+          operation.check();
+          next = await history.rotateCredentials(key, salt, credential);
+        } else {
+          next = { ...await seal(activeProfileId, archive, key, salt), credential };
+          operation.check();
+          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null, operation.signal);
+        }
+        operation.check();
         setSnapshot(next);
         onSessionArchive(null);
         setEnrolling(false);
@@ -225,15 +271,15 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       }
       return true;
     } catch {
-      setError(snapshot && !enrolling ? "Could not unlock this preview. Check the PIN or passphrase. A damaged copy also cannot be opened." :
+      if (!operation.signal.aborted) setError(snapshot && !enrolling ? "Could not unlock this preview. Check the PIN or passphrase. A damaged copy also cannot be opened." :
         "The encrypted preview could not be saved. Your session preview is still open.");
       return false;
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (archive && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (archive && searchRef.current && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         searchRef.current?.focus();
       }
@@ -260,22 +306,24 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     }
     // This Library is keyed by owner ID. An unfinished selection is discarded
     // when the user switches family profiles; no parsed data is shared.
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const selected = await open({
         multiple: false,
         directory: false,
         filters: [{ name: "ZIP archives", extensions: ["zip"] }],
       });
+      operation.check();
       if (!selected || typeof selected !== "string") return;
-      const report = await invoke<ArchiveReport>("inspect_archive", { path: selected });
-      const social = await invoke<SocialArchive>("read_social_archive", { path: selected });
-      const imported = { report, social };
+      const imported = await invoke<ImportedArchive>("read_profile_archive", { path: selected });
+      operation.check();
       const health = requireUsableImport(imported);
       if (archive) {
         // A second import must never silently overwrite a preview or encrypted vault.
         setPendingImport({path: selected, archive: imported, health});
       } else {
+        workspaceLifetime.current = {};
         onSessionArchive(imported);
         setSourceZip(selected);
         setView("feed");
@@ -285,17 +333,18 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         }
       }
     } catch (cause) {
-      setError(typeof cause === "string" ? cause :
+      if (!operation.signal.aborted) setError(typeof cause === "string" ? cause :
         cause instanceof Error ? cause.message :
         "Offline couldn't open this ZIP. Check the file and try again.");
     } finally {
-      finish();
+      finish(operation);
     }
   }
 
   async function confirmReplacement() {
     if (!pendingImport || !archive || locked || enrolling || !activeProfile) return;
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const staged = pendingImport;
       if (snapshot) {
@@ -303,12 +352,15 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         const next = { ...await seal(activeProfileId, staged.archive, unlocked.key, snapshot.salt),
           credential: snapshot.credential };
         // Compare the previous revision in the same IndexedDB transaction.
-        await saveSnapshot(activeProfileId, next, snapshot.revision);
+        operation.check();
+        await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+        operation.check();
         setSnapshot(next);
         setUnlocked({ key: unlocked.key, archive: staged.archive });
       } else {
         onSessionArchive(staged.archive);
       }
+      workspaceLifetime.current = {};
       setSourceZip(staged.path);
       setView("feed");
       setQuery("");
@@ -317,35 +369,39 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         ? "Preview replaced with a media-only inventory. The previous preview is no longer available here."
         : "Preview replaced. Your original ZIP files were not changed.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message :
+      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message :
         "The import could not be saved. Your original preview was not changed.");
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   async function connectOriginalZip() {
     if (!archive || locked || enrolling) return;
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const selected = await open({
         multiple: false, directory: false,
         filters: [{ name: "Original ZIP archive", extensions: ["zip"] }],
       });
+      operation.check();
       if (typeof selected !== "string") return;
       const candidate = await invoke<ArchiveReport>("inspect_archive", { path: selected });
+      operation.check();
       if (!sameInventory(archive.report, candidate)) {
         throw new Error("This ZIP does not match the current profile's imported file inventory. Choose the same original download.");
       }
       setSourceZip(selected);
       setNotice("Original archive connected for this session. Photos can now be previewed locally.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause :
+      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause :
         "The selected ZIP could not be connected.");
-    } finally { finish(); }
+    } finally { finish(operation); }
   }
 
   async function exportBackup() {
     if (!snapshot || !unlocked || !activeProfile || enrolling) return;
-    if (!begin()) return;
+    const operation = begin();
+    if (!operation) return;
     try {
       const suggested = activeProfile.displayName.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 40) || "family";
       const target = await save({
@@ -353,31 +409,43 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         defaultPath: suggested + "-offline-backup.offlinevault",
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
+      operation.check();
       if (typeof target !== "string") return;
-      const content = serializeBackup(activeProfile, snapshot);
+      const content = await prepareWorkspaceBackup(activeProfile, snapshot, unlocked.key, operation.signal);
+      operation.check();
       await invoke("save_encrypted_backup_file", { path: target, content });
-      setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
+      if (!operation.signal.aborted) {
+        setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
+      }
     } catch (cause) {
-      setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message :
-        "Could not create this backup. Your saved preview was not changed.");
-    } finally { finish(); }
+      if (!operation.signal.aborted) {
+        setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message :
+          "Could not create this backup. Your saved preview was not changed.");
+      }
+    } finally {
+      finish(operation);
+    }
   }
 
   async function saveTextIndex(index: TextIndex): Promise<void> {
-    if (!archive || !activeProfile || locked || enrolling || !begin()) {
+    if (!archive || !activeProfile || locked || enrolling) {
       throw new Error("Finish the current profile operation before saving a text index.");
     }
+    const operation = begin();
+    if (!operation) throw new Error("Finish the current profile operation before saving a text index.");
     try {
       const nextArchive: ImportedArchive = { ...archive, textIndex: index };
       if (snapshot) {
         if (!unlocked) throw new Error("Unlock this saved profile to protect its search index.");
         const next: Snapshot = {
-          ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt),
+          ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
           credential: snapshot.credential,
         };
         // The index is committed within the same authenticated owner-bound
         // snapshot as all other social records, with optimistic revision checks.
-        await saveSnapshot(activeProfileId, next, snapshot.revision);
+        operation.check();
+        await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+        operation.check();
         setSnapshot(next);
         setUnlocked({ key: unlocked.key, archive: nextArchive });
       } else {
@@ -385,8 +453,26 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         onSessionArchive(nextArchive);
       }
     } finally {
-      finish();
+      finish(operation);
     }
+  }
+
+  async function saveFaceReferences(references: FaceReference[]) {
+    if (!archive || !snapshot || !unlocked || locked || enrolling) {
+      throw new Error("Unlock this workspace before saving a face reference.");
+    }
+    const operation = begin();
+    if (!operation) throw new Error("Finish the current profile operation before saving a face reference.");
+    try {
+      validateFaceReferences(references, archive.sourceSha256);
+      const nextArchive = {...archive, faceReferences: references};
+      const next = {...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
+        credential: snapshot.credential};
+      operation.check();
+      await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+      operation.check();
+      setSnapshot(next); setUnlocked({key: unlocked.key, archive: nextArchive});
+    } finally { finish(operation); }
   }
 
   const counts: Record<View, number> = {
@@ -396,6 +482,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     data: archive?.social.dataCategories.length ?? 0,
     files: archive?.report.totalFiles ?? 0,
     search: archive ? meaningfulCount(archive.social) : 0,
+    history: 0,
   };
 
   return <div className="soc-shell">
@@ -404,16 +491,17 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <span><strong>offline<span>.</span></strong><small>YOUR DIGITAL HISTORY</small></span>
       </div>
       <ProfilePicker profiles={profiles} activeId={activeProfileId} disabled={busy}
-        onChoose={id => { if (!pending.current) onChoose(id); }} onCreate={name => { if (!pending.current) onCreate(name); }}
-        onManage={() => { if (!pending.current) onOpenManage(); }}/>
+        onChoose={id => { if (!operations.busy) onChoose(id); }} onCreate={name => { if (!operations.busy) onCreate(name); }}
+        onManage={() => { if (!operations.busy) onOpenManage(); }}/>
       <div className="soc-side-label">YOUR LIBRARY</div>
       <nav className="soc-nav" aria-label="Archive sections">
         {navigation.map(({ id, name, icon: Icon }) => <button key={id}
           type="button" className={"soc-nav-item " + (view === id ? "active" : "")}
-          disabled={!archive} onClick={() => navigate(id)}
+          disabled={!archive || id === "history" && (!snapshot || !unlocked)} onClick={() => navigate(id)}
+          title={id === "history" && (!snapshot || !unlocked) ? "Unlock an encrypted saved workspace to browse its history" : undefined}
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
-          {archive && <small>{formatNumber(counts[id])}</small>}
+          {archive && id !== "history" && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
       <div className="soc-sidebar-bottom">
@@ -427,7 +515,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.18.1 · Development preview</span>
+        <span className="soc-version">Offline v0.36.1 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -439,24 +527,24 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           <strong>{activeProfile ? activeProfile.displayName + " · " + labels[view] : "Family library"}</strong>
         </div>
         <div className="soc-top-controls">
-          {archive && <label className="soc-top-search">
+          {archive && view !== "history" && <label className="soc-top-search">
             <Search size={17} aria-hidden="true"/><span className="sr-only">{placeholders[view]}</span>
             <input ref={searchRef} type="search" placeholder={placeholders[view]}
               value={query} onChange={(event) => setQuery(event.target.value)}/>
             <kbd>Ctrl K</kbd>
           </label>}
-          {archive && !sourceZip && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {archive && view !== "history" && !sourceZip && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect photos</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
-          {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {unlocked && view !== "history" && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
-          {archive && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
-            onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? "Lock preview" : "Save encrypted copy"}</button>}
-          <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
+          {(archive || snapshot && busy) && <button type="button" className="soc-vault-action" disabled={!snapshot && (busy || enrolling)}
+            onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? unlocked ? "Lock preview" : "Cancel unlock" : "Save encrypted copy"}</button>}
+          {view !== "history" && <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
             <span>{busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" : activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}</span>
-          </button>
+          </button>}
         </div>
       </header>
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
@@ -501,16 +589,22 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "photos" && <Photos report={archive.report} query={query} zipPath={sourceZip}
-            onConnect={connectOriginalZip} busy={busy}/>}
+            onConnect={connectOriginalZip} busy={busy} sourceSha256={archive.sourceSha256}
+            protectedWorkspace={!!snapshot && !!unlocked} faceReferences={archive.faceReferences ?? []}
+            onSaveFaces={saveFaceReferences}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
           {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} onSaveIndex={saveTextIndex}/>}
+          {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
+            owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
           </footer>
         </>}
       </main>
     </div>
-    {showLicenses && <ThirdPartyLicenses onClose={() => setShowLicenses(false)}/>}
+    {showLicenses && <Suspense fallback={<div role="status">Opening offline license details…</div>}>
+      <ThirdPartyLicenses onClose={() => setShowLicenses(false)}/>
+    </Suspense>}
   </div>;
 }

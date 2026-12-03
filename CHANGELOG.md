@@ -1,5 +1,170 @@
 # Changelog
 
+## v0.36.1 — Bounded saved-history review
+
+- Add a read-only Saved history section for unlocked encrypted workspaces. Read one authenticated batch, show at most 25 records at once, support previous/next records, previous/next batches and direct batch selection, and keep preview-only search separate.
+- Present post text, message sender/conversation and account-data records as escaped plain text with dates/source provenance. Require explicit reveal for account-data details and clear that consent when paging. Tolerate legacy record shapes and missing receipts without rendering arbitrary objects.
+- Show saved totals, paused/ended candidate-scan status and the current batch's source/diagnostic. Retain zero-record diagnostic batches; a finished scan never claims lossless export compatibility. Full-history importing, integrated timeline/message/search and aggregate coverage remain unfinished.
+- Add a bounded storage API returning records, receipt and manifest from the same authenticated checkpoint without exposing its data key. Abort view reads on unmount and discard late results; hide stale batches while another request loads.
+- The planned v0.36.0 native check refused a changed Cargo.lock under `--locked`: an overly broad version replacement had also touched dependency entries. Restore those entries, update only Offline's package version and advance the patch. No dependency update or relaxed check was needed.
+- Pass 190 frontend tests, the locked native suite (77 reported passes, seven optional cases inactive, two model tests ignored), Windows release/debug builds and 21 real native/UI checks. Inspect desktop light and narrow dark renders, verify batch-change focus and retain Backup/Lock in the history toolbar. No GitHub build was triggered.
+
+## v0.35.0 — Workspace operation cancellation
+
+- Give unlock, preview import/replacement, ZIP reconnection, backup, credential changes and text/face-reference saves one active workspace lease. Abort it on lock/unmount and reject late results, stale callbacks and overlapping calls. Late completion cannot clear a newer operation's busy state.
+- Keep Lock preview available during pending work and credential entry; show Cancel unlock while deriving/opening a saved workspace. Clear decrypted content, source association, staged replacements and notices on lock, then reload the actual saved revision before another unlock.
+- Check the saved revision before deriving an unlock key. Add optional snapshot-write cancellation, aborting the same transaction that writes a replacement and removes its old history. A transaction already committed cannot be undone; the refreshed revision remains authoritative.
+- Add focused operation/storage regressions and opt-in actual packaged-UI acceptance using an isolated fictional WebView2 profile. No vault/backup schema, AI model selection or full-history UI activation changes.
+- Correct vault-action text contrast in dark mode using the existing theme token. Pass 185 frontend tests, 77 reported native passes (seven optional cases inactive, two model tests ignored), Windows release/debug builds and 15 real native/UI checks, including PIN rotation and family switching. No GitHub build was triggered.
+
+## v0.34.0 — Cancellable verified history sources
+
+- Add ephemeral Windows source sessions that verify SHA-256 once and retain the same read-only file handle and validated ZIP directory order across batches. Bind tokens to workspace/generation/source and refuse overlapping work.
+- Check cancellation during hashing, file I/O, directory traversal, bounded decompression and record visits. Release idle handles immediately; cancelled busy workers keep their capacity slot until they exit. Limit the registry to four sessions. OS calls and a bounded JSON/HTML parse remain nonpreemptible.
+- Use the session transport by default in the encrypted import coordinator. Clean up late reservations, errors, EOF and aborts; retain quota retry and reject path/workspace retargeting. No source path or token is persisted.
+- Pass 178 frontend tests, 77 reported Rust passes (seven optional generated-fixture cases inactive, two model tests ignored), the Windows release build and nine real native WebView2 checks with fictional data. The harness forwards every transport call to real IPC and checks encrypted 500+1 record commits, source reuse, cancellation and unchanged originals.
+- Keep full-history controls/views disabled pending UI lifecycle ownership, coverage reporting, native recovery/crash acceptance and large-archive measurement. Existing vault schema 3, backup formats, parser protocol and AI selection are unchanged. No GitHub build was triggered.
+
+## v0.33.0 — Encrypted history import coordination foundation
+
+- Add an explicit one-batch coordinator that authenticates the saved workspace and checkpoint, requests the exact saved cursor, validates canonical native data/provenance, and atomically commits records, encrypted receipts and continuation. Reject replay, stale generation/source/parser, overlapping calls and conflicting writers; ignore late results after cancellation.
+- Extend native protocol v2 with document index and raw source ordinal. Recompute source-position IDs before storage, including a fictional Unicode identity fixture checked independently by Rust and TypeScript.
+- Preserve per-document diagnostics in receipt-bearing encrypted pages without counting receipts as social records. Bind the reader revision in the encrypted manifest and prevent generic append from bypassing reader checkpoints. Retain legacy array-page compatibility.
+- Add authenticated version-4 recovery for receipt-bearing history, retaining old preview and version-3 history formats. Upgrade the live vault to schema 3 without rewriting ciphertext, blocking older writers that would discard reader metadata. Older executables cannot reopen an upgraded live vault.
+- Pass 170 frontend tests, 70 reported Rust passes (seven optional generated-fixture cases inactive, two model tests ignored), 23 isolated Edge checks and a local Windows release build. Import controls/page-backed views, native cooperative cancellation and end-to-end IPC/large-archive acceptance remain pending.
+
+## v0.32.0 — Verified native history batch reader
+
+- Register the Windows `read_history_page` command: verify the expected whole-ZIP SHA-256, retain the same deny-write/delete file handle through reading, and return one bounded document window per call without extracting or modifying files.
+- Add workspace/generation/source-bound cursor validation, within-document continuation, stable source-position record IDs, explicit skipped-file diagnostics and 500-record / 1 MiB encoded-record response limits.
+- Share JSON post/message and inert HTML card adapters with the existing preview. The new reader can traverse eligible files and records beyond preview-only aggregate caps while retaining 4 MiB text-file, text-clipping and known-layout limits.
+- Add 12 fictional native regressions for large post/message sets, account cards/arrays, HTML/JSON agreement, Unicode byte limits, oversized records, cursor mismatch, stable IDs, unsafe paths, diagnostics and real Windows source verification/lock release.
+- Pass 135 frontend tests, 69 reported native passes (seven optional generated-fixture cases inactive, two model tests ignored), and a local Windows release build. Import coordination, native cancellation during hashing, page-backed browsing and end-to-end IPC/import acceptance remain pending. No full-history UI feature is enabled.
+
+## v0.31.1 — Authenticated history backup and atomic recovery
+
+- Extend the actual Backup/Restore actions with a version-3 recovery container for workspaces with paginated history. Authenticate the original snapshot, checkpoint, every page, record counts and source consistency before export or persistence. Keep preview-only version-1/2 files compatible.
+- Bind the outer AES-GCM capsule to its protocol, owner, generation, revision and credential metadata. Reject version downgrade, relabelling, missing/duplicate/reordered pages and ciphertext corruption; retain encrypted page bytes and resume checkpoints without exposing page keys.
+- Restore the snapshot, checkpoint and pages in one IndexedDB transaction into an empty owner slot. Reject existing snapshots/orphans and competing restores; preserve all prior data after quota failures or cancellation.
+- Bound single-file recovery to 48 MiB combined snapshot/history ciphertext, 4,096 pages and a 72 MiB encoded inner payload. Oversized recovery fails without truncation. Full-history imports, page-backed browsing and larger streaming/multipart recovery remain unfinished.
+- Verify 135 frontend tests, 15 real Edge checks, restore-component rendering and a local unsigned Windows release build using fictional data only. Interactive native dialogs and installer acceptance remain pending.
+- The planned v0.31.0 TypeScript check caught two unchecked byte-array positions in fictional corruption fixtures. Correct those mutations and advance the patch; no production checks were relaxed.
+
+## v0.30.1 — Consistent preview backups
+
+- Capture the current persisted snapshot and probe history existence in one read-only IndexedDB transaction. Reject stale/deleted generations and preview exports that would omit either incomplete or completed history. Detect orphaned/mislabelled pages using owner metadata and primary keys without reading record contents.
+- Keep successful backups owner-scoped and compatible with legacy version-1 and current version-2 preview files. Cancel pending preparation on lock/unmount; an encrypted native file write already dispatched may still finish.
+- Add 10 synthetic regressions for concurrency, isolation, corruption, cancellation, storage failure and legacy migration, plus a repeatable isolated Windows Edge acceptance script. Full-history backup/restore and import remain pending.
+- The planned v0.30.0 local native check failed on an unavailable Cargo registry lookup, after frontend checks passed. Advance the patch, retain the resolved native dependency lockfile, require locked native tests and add `-OfflineRust` to local verification for cached dependencies. Ignore generated Tauri schemas. No GitHub build was triggered.
+
+## v0.29.0 — Preserve HTML archive card text
+
+- Preserve all recognized body blocks in posts, messages and account-data cards, without duplicating nested body matches. Keep inline words intact and retain paragraph/line breaks.
+- Extract plain text iteratively, skip script/style/template/frame/object subtrees and bound each complete card body to the existing 8,000-character limit with a visible truncation marker.
+- Add fictional ZIP-level HTML/JSON agreement tests and regressions for Unicode, nested bodies, deep markup, excluded content and shared clipping budgets. Existing saved previews require re-import to recover previously omitted text.
+- Scope remains the bounded preview importer; no full-history indexing, new HTML layout support or model/runtime change.
+
+## v0.28.0 — Shared asset checks in face-model loading
+
+- Follow-up acceptance: verify actual WebView2 inference through the shared loader using cached pinned models and a public NASA fixture. Check in a reusable opt-in harness for binary IPC, wrong-source rejection, repeat consistency, cancellation and source-lock release. No release executable/version change.
+- Use the shared Rust asset verifier for face-model readiness and the exact bytes transferred to the inference runtime. Preserve pinned hashes/sizes, regular-file checks and bounded reads.
+- Reject unsupported size metadata before allocation. Strengthen native regressions for valid, corrupted, oversized and truncated cached models in both readiness and loading.
+- Keep current face models, CPU runtime, encryption and archive-source checks unchanged. This does not activate Open Photo's ONNX/OpenCLIP backend.
+
+## v0.27.0 — Adopt shared native vector validation
+
+- Add the local shared Rust contract as an Offline dependency and use it to validate native text/image embedding outputs before ranking. Reject zero, nonfinite and incompatible-length vectors.
+- Preserve existing Ollama/MediaPipe models, prompts, model revisions, encrypted storage and ZIP input gates. This adopts shared validation, not the Open Photo ONNX backend or its indexes.
+
+## v0.26.1 — AI runtime manifest validation
+
+- Reject null/non-object runtime-file entries without throwing, and reject duplicate runtime filenames case-insensitively. Preserve the separate model identity boundary when preparing Open Photo integration.
+- Review confirms the preceding Rust 1.92 minimum change prepares native ORT compatibility only; no shared native backend is activated. See `docs/SHARED_AI_REVIEW.md`.
+
+## Unreleased development tooling
+
+- Raise the declared Rust minimum to 1.92 in preparation for the shared native photo-AI runtime, document local requirements and record compiler/Cargo versions in Windows CI. The v0.26.0 app version and current AI backend remain unchanged; this does not activate or migrate AI models/indexes.
+
+## v0.26.0 — Rename a saved person
+
+- Follow-up regression: verify a valid near-limit reference list rejects a rename that exceeds the aggregate 2 MiB budget, preserving the original list. TypeScript and 104 frontend tests pass; runtime/version unchanged.
+- Add Rename person beside each saved name. Update all examples for that person together, including case-only spelling corrections, while preserving identifiers, vectors, source/crop/model data and other saved people.
+- Reject names already used by another saved person to prevent accidental combining. Individual Change name remains available to move selected examples deliberately.
+- Keep encrypted references and draft text intact when a write fails; support cancellation and keyboard focus recovery. Disable conflicting edits while either name editor is open.
+- Reuse encrypted workspace/preview-backup storage with no new ZIP read, model inference, plaintext store or migration.
+
+## v0.25.0 — Correct individual face-example names
+
+- Add Change name in Review examples with an inline editor, Save name and Cancel. Correct one example without scanning again or changing its vector, source hash, crop, model revision or identifier.
+- Entering an existing workspace-local name moves the example to that person's references using the existing spelling. Other examples retain their names; moving the last example removes its previous person row.
+- Reject stale/wrong-person identifiers, invalid names, cross-source reference lists and conflicting legacy duplicates. Keep draft text and saved references intact when encrypted storage rejects a write.
+- Restore keyboard focus after save/cancel, and disable conflicting mutations while editing. Use existing encrypted preview/backup storage with no new model, ZIP read or data migration.
+
+## v0.24.0 — Review and remove individual face examples
+
+- Add per-person Review examples with source archive paths and individual Remove example actions. Preserve the person's other examples and other saved people; removing the final example removes that person from the list.
+- Show only transient previews already present in the current scan. Older-model examples are labelled and excluded from matching; no image is fetched or persisted when opening the review list.
+- Save removals through the existing encrypted workspace/preview-backup path. Reject stale or wrong-person example identifiers, retain references on a rejected storage write, and restore keyboard focus after successful removal.
+- Preserve the separate Forget-all action and existing storage/model formats. Existing independent backups are unchanged.
+
+## v0.23.2 — Release TypeScript gate correction
+
+- Remove an unused React import in the new saved-person rendering test. Vitest passed, but the release TypeScript gate rejected the unused symbol. Synchronize release labels after that failed gate.
+
+## v0.23.1 — Example helper copy correction
+
+- Correct the old replacement helper text found during visual acceptance: saving an existing name now adds an example and preserves earlier ones. Synchronize release labels.
+
+## v0.23.0 — Multiple encrypted examples per person
+
+- Preserve multiple face examples under the same workspace-local name. Keep existing spelling, deduplicate identical photo/crop/model examples, and reject assigning an already saved example to another name.
+- Rank possible matches by the best example for each person; compare ambiguity between people so one person's examples do not suppress their own match. Thresholds remain unchanged and matching is still approximate.
+- Show one saved-person row with an example count. Forget removes all of that person's examples from this workspace; independent backups remain unchanged.
+- Retain the existing encrypted reference array and preview backup format; legacy single-reference previews remain readable. No plaintext face index or additional model download is introduced.
+
+## v0.22.2 — Face-runtime notice acceptance patch
+
+- Follow-up acceptance: check in an opt-in Windows native setup harness. Verify fresh public-model downloads, same-size cache corruption rejection/repair, binary IPC, partial-file cleanup and cache reuse after native restart. Runtime and release version unchanged.
+- Clear unsaved name drafts on each scan so reordered groups cannot inherit another face's draft name. Validate restored workspace data before rendering it.
+- Update the offline legal-assets test to reflect the newly packaged CPU face runtime and opt-in face model downloads. Keep full license text out of failure diffs.
+- Synchronize package, Cargo, Tauri, UI and workflow labels after the stale assertion failed the local gate.
+
+## v0.22.1 — Face-panel theme correction
+
+- Correct dark-mode summary, consent, label and saved-name contrast found during visual acceptance. Wrap long names within the panel at narrow widths.
+
+## v0.22.0 — Opt-in local face grouping (development)
+
+- Add pinned YuNet/SFace face detection, alignment and 128-dimensional embeddings with a packaged CPU ONNX Runtime. Download and verify public weights only after setup is requested; no private image or query is sent to a remote inference service.
+- Add current-gallery-page grouping, explicit consent, stop controls, user-provided named references and forget. Persist references only in unlocked encrypted workspaces and their preview backups; other detections/crops remain transient.
+- Hash new imports and bind face reads to a SHA-verified, read-locked Windows source session. Reject substituted ZIPs even when directory metadata matches. Preserve legacy previews while requiring re-import before face analysis.
+- Add synthetic privacy/grouping/geometry and native source/model integrity tests. Verify real model inference in Windows WebView2 with a public test image and inspect responsive light/dark controls.
+- Full-library people indexing, manual group correction and accuracy calibration remain pending. See [local face implementation and acceptance](docs/LOCAL_FACES.md).
+
+## v0.21.1 — Encrypted history storage foundation (development)
+
+- Add independently encrypted history pages with atomic continuation checkpoints, per-page byte/record bounds, stale-writer rejection and cancellation. The importer and browsing views remain capped until the native reader and UI are integrated.
+- Wrap a per-import data key inside the encrypted checkpoint. PIN/passphrase changes atomically rewrap it while preserving page ciphertext; failed rotations preserve the old credential and data.
+- Authenticate archive generations in new snapshots. Preserve history for same-generation index saves, and clean it up atomically on archive replacement or owner deletion.
+- Upgrade IndexedDB to schema 2 while retaining legacy snapshot decryption. New preview backups use format 2; old preview backups remain readable. Older executables cannot open the upgraded database or new backups. Paginated history backup/restore remains unimplemented.
+- Add 13 synthetic transaction/security/migration tests and isolated real-browser verification. Fix an invalid synthetic profile color caught by the first TypeScript check, advancing the planned phase to patch v0.21.1.
+- See [incremental history architecture and remaining integration](docs/INCREMENTAL_HISTORY.md). No personal fixtures, cloud inference or GitHub build was used for this milestone.
+
+## v0.20.0 — Honest import limits and Messenger coverage (development)
+
+- Stop decompressing category files once their post, account-data or message preview cap is reached. At the conversation cap, continue reading additional parts of already imported threads while skipping new threads.
+- Prioritize first Messenger pages across conversations before later numbered parts of a long thread. Sort part numbers numerically for HTML and JSON, with directory order breaking ties. Posts and account-data files retain their existing within-category order.
+- Create a conversation only when its first readable message or attachment is imported. Empty/unrecognized pages no longer consume conversation slots or inflate counts after the message cap.
+- Explain skipped files separately by record caps, per-file size, shared file count, shared text bytes, and invalid JSON/encoding. All existing safety limits and full-directory validation remain enforced.
+- Add fictional regressions covering both formats, continued merging at the conversation cap, message-page ordering, and accurate skip reasons. Full-history continuation and multipart ZIP support remain planned.
+
+## v0.19.0 — Balanced bounded archive imports (development)
+
+- Validate the complete ZIP directory, then alternate post, Messenger and account-data files before applying the shared 1,000-file / 48 MiB text budget. A large message section can no longer consume that budget before later post files receive a turn.
+- Preserve ZIP order within each category, HTML/JSON adapters, all size and record limits, and read-only source handling. Imports remain partial previews rather than complete archive indexes.
+- Add fictional regressions for JSON file-budget exhaustion, HTML byte-budget exhaustion, and unsafe paths beyond the file budget. No personal archives or content are included in fixtures.
+- Full-history importing, multipart ZIP merging, and embedded-model acceptance remain future work.
+
 ## v0.18.1 — Photo search cancellation JSX fix (development patch)
 
 - Repair a missing JSX closing brace in the photo comparison stop control caught by the initial v0.18.0 TypeScript CI gate.
