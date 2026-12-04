@@ -130,7 +130,7 @@ fn classify(path: &str) -> &'static str {
     "other"
 }
 
-fn scan_zip<R: Read + Seek>(
+pub(crate) fn scan_zip<R: Read + Seek>(
     mut archive: ZipArchive<R>,
     archive_name: String,
 ) -> Result<ArchiveReport, String> {

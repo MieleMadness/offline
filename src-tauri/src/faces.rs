@@ -6,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use tauri::{Manager, State};
 
@@ -75,11 +75,7 @@ pub(crate) fn bound_source(path: &str, expected: &str) -> Result<File, String> {
     if hash(&mut file)? != expected {
         return Err("This ZIP does not match the workspace's verified original.".to_owned());
     }
-    zip::ZipArchive::new(
-        file.try_clone()
-            .map_err(|_| "Could not bind original ZIP.")?,
-    )
-    .map_err(|_| "The original ZIP is damaged.")?;
+    open_verified_zip(&mut file)?;
     Ok(file)
 }
 #[derive(Serialize)]
@@ -94,8 +90,10 @@ pub async fn read_profile_archive(path: String) -> Result<ImportedSource, String
     tauri::async_runtime::spawn_blocking(move || {
         let mut file = open_locked(&path)?;
         let source_sha256 = hash(&mut file)?;
-        let report = crate::archive::inspect_archive(path.clone())?;
-        let social = crate::social::read_social_archive(path)?;
+        let name = Path::new(&path).file_name().and_then(|name| name.to_str())
+            .unwrap_or("Archive.zip").to_owned();
+        let report = crate::archive::scan_zip(open_verified_zip(&mut file)?, name)?;
+        let social = crate::social::scan(open_verified_zip(&mut file)?)?;
         Ok(ImportedSource {
             report,
             social,
@@ -107,7 +105,30 @@ pub async fn read_profile_archive(path: String) -> Result<ImportedSource, String
 }
 
 #[derive(Default)]
-pub struct FaceSources(Mutex<HashMap<String, File>>);
+pub struct FaceSources(Mutex<HashMap<String, Arc<Mutex<File>>>>);
+
+impl FaceSources {
+    pub(crate) fn source(&self, token: &str) -> Result<Arc<Mutex<File>>, String> {
+        self.0.lock().map_err(|_| "Source session unavailable.")?
+            .get(token).cloned()
+            .ok_or_else(|| "The verified ZIP connection is closed. Connect the original ZIP again.".into())
+    }
+
+    pub(crate) async fn read_zip<T: Send + 'static>(
+        &self, token: &str,
+        read: impl FnOnce(zip::ZipArchive<&mut File>) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let source = self.source(token)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut file = source.lock().map_err(|_| "Source session unavailable.")?;
+            read(open_verified_zip(&mut file)?)
+        }).await.map_err(|_| "Reading the verified ZIP was interrupted.")?
+    }
+}
+
+pub(crate) fn open_verified_zip(file: &mut File) -> Result<zip::ZipArchive<&mut File>, String> {
+    zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.".into())
+}
 #[tauri::command]
 pub async fn open_face_source(
     path: String,
@@ -125,10 +146,10 @@ pub async fn open_face_source(
         .lock()
         .map_err(|_| "Source session unavailable.")?;
     if active.len() >= 4 {
-        return Err("Close another face scan before starting this one.".into());
+        return Err("Close another ZIP connection before connecting this archive.".into());
     }
     let token = uuid::Uuid::new_v4().to_string();
-    active.insert(token.clone(), file);
+    active.insert(token.clone(), Arc::new(Mutex::new(file)));
     Ok(token)
 }
 #[tauri::command]
@@ -138,25 +159,13 @@ pub fn close_face_source(token: String, sources: State<'_, FaceSources>) {
     }
 }
 #[tauri::command]
-pub fn read_face_photo(
+pub async fn read_face_photo(
     token: String,
     member: String,
     index: usize,
     sources: State<'_, FaceSources>,
 ) -> Result<crate::media::ArchiveImage, String> {
-    let active = sources
-        .0
-        .lock()
-        .map_err(|_| "Source session unavailable.")?;
-    let file = active
-        .get(&token)
-        .ok_or("This face scan is closed. Start it again.")?;
-    let zip = zip::ZipArchive::new(
-        file.try_clone()
-            .map_err(|_| "Could not read the verified ZIP.")?,
-    )
-    .map_err(|_| "Could not read the verified ZIP directory.")?;
-    crate::media::read_ai_image(zip, &member, Some(index))
+    sources.read_zip(&token, move |zip| crate::media::read_ai_image(zip, &member, Some(index))).await
 }
 
 fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {

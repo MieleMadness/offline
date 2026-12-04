@@ -467,7 +467,7 @@ pub fn read_social_archive(path: String) -> Result<SocialArchive, String> {
     scan(archive)
 }
 
-fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, String> {
+pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, String> {
     if archive.len() > MAX_ENTRIES {
         return Err("This ZIP exceeds the 250,000-entry safety limit.".into());
     }
