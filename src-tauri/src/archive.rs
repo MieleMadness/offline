@@ -5,6 +5,7 @@ use std::{
     fs::File,
     io::{Read, Seek},
     path::Path,
+    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
 };
 use zip::ZipArchive;
 
@@ -59,15 +60,67 @@ pub struct ImportedArchive {
     social: crate::social::SocialArchive,
 }
 
-/// Keep both passes off the WebView thread and on the same open ZIP.
-#[tauri::command]
-pub async fn import_archive(path: String) -> Result<ImportedArchive, String> {
-    tauri::async_runtime::spawn_blocking(move || read_archive(path))
-        .await
-        .map_err(|_| "Archive processing stopped unexpectedly.".to_owned())?
+#[derive(Default)]
+pub struct ImportState(Mutex<Option<(String, Arc<AtomicBool>)>>);
+
+impl ImportState {
+    fn begin(&self, id: String) -> Result<Arc<AtomicBool>, String> {
+        let mut active = self.0.lock().unwrap_or_else(|err| err.into_inner());
+        if active.is_some() { return Err("An import is already in progress.".into()); }
+        let flag = Arc::new(AtomicBool::new(false));
+        *active = Some((id, flag.clone()));
+        Ok(flag)
+    }
+
+    fn cancel(&self, id: &str) {
+        let active = self.0.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((current, flag)) = active.as_ref() {
+            if current == id { flag.store(true, Ordering::Relaxed); }
+        }
+    }
 }
 
-fn read_archive(path: String) -> Result<ImportedArchive, String> {
+#[tauri::command]
+pub fn cancel_import(job_id: String, state: tauri::State<'_, ImportState>) {
+    state.cancel(&job_id);
+}
+
+#[derive(Serialize)]
+pub struct Progress {
+    stage: &'static str,
+    completed: usize,
+    total: usize,
+}
+
+/// Keep both passes off the WebView thread and on the same open ZIP.
+#[tauri::command]
+pub async fn import_archive(
+    path: String, job_id: String, progress: tauri::ipc::Channel<Progress>,
+    state: tauri::State<'_, ImportState>,
+) -> Result<ImportedArchive, String> {
+    let cancelled = state.begin(job_id)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let mut last = None;
+        read_archive(path, |stage, completed, total| {
+            if cancelled.load(Ordering::Relaxed) { return Err("Import cancelled.".into()); }
+            // Never send filenames or archive content in progress notifications.
+            let step = (stage, completed * 100 / total.max(1));
+            if last != Some(step) {
+                progress.send(Progress { stage, completed, total })
+                    .map_err(|_| "The import window closed.".to_owned())?;
+                last = Some(step);
+            }
+            Ok(())
+        })
+    }).await;
+    state.0.lock().unwrap_or_else(|err| err.into_inner()).take();
+    result.map_err(|_| "Archive processing stopped unexpectedly.".to_owned())?
+}
+
+fn read_archive(
+    path: String, mut check: impl FnMut(&'static str, usize, usize) -> Result<(), String>,
+) -> Result<ImportedArchive, String> {
+    check("opening", 0, 0)?;
     let source = Path::new(&path);
     if !source.is_file() {
         return Err("Choose an existing ZIP file on your computer.".into());
@@ -88,8 +141,10 @@ fn read_archive(path: String) -> Result<ImportedArchive, String> {
         .and_then(|name| name.to_str())
         .unwrap_or("Archive.zip")
         .to_owned();
-    let report = scan_zip(&mut zip, name)?;
-    let social = crate::social::scan(zip)?;
+    let total = zip.len();
+    let report = scan_zip(&mut zip, name, |i| check("inventory", i, total))?;
+    let social = crate::social::scan(zip, |i| check("preview", i, total))?;
+    check("preview", total, total)?;
     Ok(ImportedArchive { report, social })
 }
 
@@ -145,6 +200,7 @@ fn classify(path: &str) -> &'static str {
 fn scan_zip<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     archive_name: String,
+    mut check: impl FnMut(usize) -> Result<(), String>,
 ) -> Result<ArchiveReport, String> {
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(format!(
@@ -167,6 +223,7 @@ fn scan_zip<R: Read + Seek>(
     let mut looks_like_facebook = false;
 
     for index in 0..archive.len() {
+        check(index)?;
         // by_index reads the ZIP directory metadata. No uncompression is performed.
         let entry = archive
             .by_index(index)
@@ -260,7 +317,7 @@ mod tests {
         ] {
             let path = Path::new(&directory).join(format!("{profile}.zip"));
             let original = std::fs::read(&path).unwrap();
-            let imported = read_archive(path.to_str().unwrap().to_owned()).unwrap();
+            let imported = read_archive(path.to_str().unwrap().to_owned(), |_, _, _| Ok(())).unwrap();
             assert_eq!(original, std::fs::read(&path).unwrap());
             let payload = serde_json::to_value(imported).unwrap();
             assert_eq!(payload["report"]["archiveName"], format!("{profile}.zip"));
@@ -301,8 +358,8 @@ mod tests {
             ("messages/inbox/person/message_1.json", b"[]"),
             ("photos/childhood.jpg", b"fake-image"),
         ]);
-        let report = scan_zip(&mut zip, "test.zip".into()).expect("inspect zip");
-        let social = crate::social::scan(zip).expect("read same ZIP after inspection");
+        let report = scan_zip(&mut zip, "test.zip".into(), |_| Ok(())).expect("inspect zip");
+        let social = crate::social::scan(zip, |_| Ok(())).expect("read same ZIP after inspection");
         assert_eq!(social.json_files_read, 2);
         assert_eq!(report.total_files, 3);
         assert_eq!(report.total_uncompressed_bytes, 14);
@@ -314,9 +371,28 @@ mod tests {
 
     #[test]
     fn reports_unknown_file_types_in_other_files() {
-        let report = scan_zip(&mut fixture(&[("misc/metadata.xml", b"abc")]), "unknown.zip".into())
+        let report = scan_zip(&mut fixture(&[("misc/metadata.xml", b"abc")]), "unknown.zip".into(), |_| Ok(()))
             .expect("inspect zip");
         assert_eq!(report.format_hint, "ZIP archive");
         assert_eq!(report.entries[0].section, "other");
+    }
+
+    #[test]
+    fn cancellation_targets_only_the_active_import() {
+        let state = ImportState::default();
+        let flag = state.begin("new".into()).unwrap();
+        assert!(state.begin("other".into()).is_err());
+        state.cancel("old");
+        assert!(!flag.load(Ordering::Relaxed));
+        state.cancel("new");
+        assert!(flag.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn both_zip_passes_can_stop_between_members_without_returning_partial_results() {
+        let mut zip = fixture(&[("posts/a.json", b"[]"), ("posts/b.json", b"[]")]);
+        let stop = |i| if i == 1 { Err("cancel".to_string()) } else { Ok(()) };
+        assert_eq!(scan_zip(&mut zip, "a.zip".into(), stop).unwrap_err(), "cancel");
+        assert_eq!(crate::social::scan(zip, stop).unwrap_err(), "cancel");
     }
 }

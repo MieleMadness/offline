@@ -1,10 +1,25 @@
-# Unsigned x64 packaging rehearsal. Store submissions need the assigned Partner Center identity.
+# MakeAppx packaging only. Submission and certification are separate steps.
 param(
-    [string] $IdentityName = 'MieleMadness.OfflinePreview',
-    [string] $Publisher = 'CN=MieleMadness',
+    [switch] $Store,
+    [string] $IdentityName,
+    [string] $Publisher,
+    [string] $PublisherDisplayName,
+    [string] $DisplayName = 'Offline',
     [string] $SdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
 )
 $ErrorActionPreference = 'Stop'
+if ($Store) {
+    if ($IdentityName -notmatch '^[a-zA-Z0-9.-]{3,50}$' -or $IdentityName -eq 'MieleMadness.OfflinePreview' -or
+        $Publisher -notmatch '^CN=\S' -or $Publisher -eq 'CN=MieleMadness' -or
+        [string]::IsNullOrWhiteSpace($PublisherDisplayName) -or [string]::IsNullOrWhiteSpace($DisplayName)) {
+        throw 'Copy the assigned package name, CN publisher and display names from Partner Center.'
+    }
+} else {
+    if ($IdentityName -or $Publisher -or $PublisherDisplayName) { throw 'Use -Store with all assigned identity values.' }
+    $IdentityName = 'MieleMadness.OfflinePreview'
+    $Publisher = 'CN=MieleMadness'
+    $PublisherDisplayName = 'MieleMadness'
+}
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $release = Join-Path $root 'src-tauri/target/release'
 $exe = Get-Item "$release/offline.exe"
@@ -20,6 +35,7 @@ $stage = Join-Path $work 'app'
 $assets = New-Item -ItemType Directory -Path "$stage/Assets" -Force
 Copy-Item $exe.FullName -Destination $stage
 Copy-Item "$root/LICENSE" -Destination "$stage/LICENSE.txt"
+Copy-Item "$root/docs/PRIVACY.md", "$root/out/distribution/Offline-source.zip", "$root/out/distribution/THIRD-PARTY-NOTICES.txt" -Destination $stage
 if (Test-Path "$release/WebView2Loader.dll") { Copy-Item "$release/WebView2Loader.dll" -Destination $stage }
 
 Add-Type -AssemblyName System.Drawing
@@ -60,12 +76,16 @@ foreach ($size in 44, 50, 150) {
 $manifest.Package.Identity.SetAttribute('Name', $IdentityName)
 $manifest.Package.Identity.SetAttribute('Publisher', $Publisher)
 $manifest.Package.Identity.SetAttribute('Version', $packageVersion)
+$manifest.Package.Properties.PublisherDisplayName = $PublisherDisplayName
+$manifest.Package.Properties.DisplayName = $DisplayName
+$manifest.Package.Applications.Application.VisualElements.SetAttribute('DisplayName', $DisplayName)
 $manifest.Save("$stage/AppxManifest.xml")
 
 $makeAppx = Get-ChildItem "$SdkBin\*\x64\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$makeAppx) { throw 'The x64 Windows SDK MakeAppx tool is required' }
-$package = "$work/Offline-$version-x64-unsigned.msix"
+$mode = if ($Store) { 'store' } else { 'rehearsal' }
+$package = "$work/Offline-$version-x64-$mode-unsigned.msix"
 & $makeAppx.FullName pack /d $stage /p $package
 if ($LASTEXITCODE) { throw 'MSIX packaging or validation failed' }
 & $makeAppx.FullName unpack /p $package /d "$work/verified"

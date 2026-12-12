@@ -80,12 +80,20 @@ New-Item -ItemType Directory -Path $appData -Force | Out-Null
 Set-Content -LiteralPath $marker -Value 'Apricot'
 Invoke-Setup $setup "/S /NS /UPDATE /D=$install"
 Assert-Installed $root $version
+foreach ($file in 'Offline-source.zip', 'THIRD-PARTY-NOTICES.txt') {
+    if ((Get-FileHash "$install/$file").Hash -ne (Get-FileHash "$root/out/distribution/$file").Hash) {
+        throw "Installed $file does not match its input"
+    }
+}
 if ((Get-ItemProperty $registry).Publisher -cne 'MieleMadness' -or
+    (Get-FileHash "$install/PRIVACY.md").Hash -ne (Get-FileHash "$root/docs/PRIVACY.md").Hash -or
     (Get-FileHash "$install/LICENSE.txt").Hash -ne (Get-FileHash "$root/LICENSE").Hash -or
     (Get-Content $marker) -ne 'Apricot') { throw 'Upgrade metadata, license or app data mismatch' }
 Test-Launch
 Invoke-Setup $uninstaller '/S'
 if ((Test-Path $installedExe) -or (Test-Path $uninstaller) -or (Test-Path $registry) -or
+    (Test-Path "$install/Offline-source.zip") -or (Test-Path "$install/THIRD-PARTY-NOTICES.txt") -or
+    (Test-Path "$install/PRIVACY.md") -or
     (Test-Path "$install/LICENSE.txt") -or (Get-Content $marker) -ne 'Apricot') {
     throw 'Uninstall did not remove the application and retain local data as expected'
 }

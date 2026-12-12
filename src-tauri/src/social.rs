@@ -338,7 +338,9 @@ fn collect_data(
     }
 }
 
-pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, String> {
+pub(crate) fn scan<R: Read + Seek>(
+    mut archive: ZipArchive<R>, mut check: impl FnMut(usize) -> Result<(), String>,
+) -> Result<SocialArchive, String> {
     if archive.len() > MAX_ENTRIES {
         return Err("This ZIP exceeds the 250,000-entry safety limit.".into());
     }
@@ -361,6 +363,7 @@ pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialA
     let mut record_total = 0_usize;
 
     for i in 0..archive.len() {
+        check(i)?;
         let mut file = archive.by_index(i)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
         if file.is_dir() { continue; }
@@ -518,6 +521,10 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+    fn scan(archive: ZipArchive<Cursor<Vec<u8>>>) -> Result<SocialArchive, String> {
+        super::scan(archive, |_| Ok(()))
+    }
 
     fn fixture(files: &[(&str, &str)]) -> ZipArchive<Cursor<Vec<u8>>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));

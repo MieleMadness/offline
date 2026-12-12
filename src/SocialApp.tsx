@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Archive, ArrowDownToLine, ArrowRight, CalendarDays, Check,
@@ -12,12 +12,14 @@ import Feed from "./components/Feed";
 import Messages from "./components/Messages";
 import Data from "./components/Data";
 import Files from "./components/Files";
-import { createProfile, profileOwnedValue, renameProfile, safeActiveId, safeLoadProfiles, saveProfiles, setProfileOwnedValue, type FamilyProfile } from "./profiles";
+import { createProfile, openProfileStore, profileOwnedValue, renameProfile, safeActiveId, setProfileOwnedValue } from "./profiles";
 import ProfilePicker from "./components/ProfilePicker";
 import ImportSummary from "./components/ImportSummary";
 import "./social.css";
 
 type View = "feed" | "messages" | "data" | "files";
+const stages = { opening: "Opening ZIP", inventory: "Checking archive entries", preview: "Building preview" };
+type Progress = { stage: keyof typeof stages; completed: number; total: number };
 const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "feed", name: "My timeline", icon: CalendarDays },
   { id: "messages", name: "Messages", icon: MessagesSquare },
@@ -33,7 +35,8 @@ const placeholders: Record<View, string> = {
 };
 
 export default function SocialApp() {
-  const [profiles, setProfiles] = useState<FamilyProfile[]>(safeLoadProfiles);
+  const [store] = useState(openProfileStore);
+  const [profiles, setProfiles] = useState(store.profiles);
   const [activeProfileId, setActiveProfileId] = useState<string>(() => safeActiveId(profiles));
   const [saved, setSaved] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -44,6 +47,11 @@ export default function SocialApp() {
   const [view, setView] = useState<View>("feed");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const job = useRef<{ id: string; cancelled: boolean } | null>(null);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [notice, setNotice] = useState("");
+  const importButton = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 720px)").matches ?? false);
   const menu = useRef<HTMLDialogElement>(null);
@@ -59,10 +67,11 @@ export default function SocialApp() {
   }, []);
 
   useEffect(() => {
-    setSaved(saveProfiles(profiles, activeProfileId));
-  }, [profiles, activeProfileId]);
+    setSaved(store.save(profiles, activeProfileId));
+  }, [store, profiles, activeProfileId]);
 
   function activate(id: string) {
+    setNotice("");
     setActiveProfileId(id);
     setView("feed");
     setQuery("");
@@ -114,6 +123,17 @@ export default function SocialApp() {
     }
   }
 
+  function cancelImport() {
+    const active = job.current;
+    if (!active || active.cancelled) return;
+    active.cancelled = true;
+    setStopping(true);
+    // Discard the result even if cancellation races the last native checkpoint.
+    void invoke("cancel_import", { jobId: active.id }).catch(() => {
+      if (job.current === active) setError("Couldn’t stop the reader. Its result will be discarded.");
+    });
+  }
+
   async function importZip() {
     if (busy) return;
     if (!activeProfile) {
@@ -123,6 +143,7 @@ export default function SocialApp() {
     // Capture owner before any asynchronous file reading; never assign a result to a switched user.
     const ownerId = activeProfile.id;
     setError("");
+    setNotice("");
     setBusy(true);
     try {
       const selected = await open({
@@ -131,15 +152,31 @@ export default function SocialApp() {
         filters: [{ name: "ZIP archives", extensions: ["zip"] }],
       });
       if (!selected || typeof selected !== "string") return;
-      const imported = await invoke<ImportedArchive>("import_archive", { path: selected });
+      const active = { id: crypto.randomUUID(), cancelled: false };
+      job.current = active;
+      const channel = new Channel<Progress>(value => {
+        if (job.current === active && !active.cancelled) setProgress(value);
+      });
+      const imported = await invoke<ImportedArchive>("import_archive", {
+        path: selected, jobId: active.id, progress: channel,
+      });
+      if (active.cancelled) return;
       setArchivesByProfile((existing) => setProfileOwnedValue(existing, ownerId, imported));
       setRevision(value => value + 1);
       setView("feed");
       setQuery("");
     } catch (cause) {
+      if (job.current?.cancelled) return;
       setError(typeof cause === "string"
         ? cause : "Offline couldn't open this ZIP. Check the file and try again.");
     } finally {
+      if (job.current?.cancelled) {
+        setNotice(archive ? "Import cancelled. Your previous preview is unchanged." : "Import cancelled.");
+        requestAnimationFrame(() => importButton.current?.focus());
+      }
+      job.current = null;
+      setStopping(false);
+      setProgress(null);
       setBusy(false);
     }
   }
@@ -179,14 +216,14 @@ export default function SocialApp() {
         <div className="soc-private"><LockKeyhole size={17} aria-hidden="true"/>
           <span><strong>Local archive preview</strong><small>Profile switch is not a security lock.</small></span>
         </div>
-        <span className="soc-version">Offline v0.4.0 · Development preview</span>
+        <span className="soc-version">Offline v0.5.0 · Development preview</span>
       </div>
   </>;
 
   return <div className="soc-shell">
     {compact
       ? <dialog className="soc-sidebar" aria-label="Library navigation" ref={menu}>{library}</dialog>
-      : <aside className="soc-sidebar" aria-label="Library navigation">{library}</aside>}
+      : <aside className="soc-sidebar" aria-label="Library navigation" tabIndex={0}>{library}</aside>}
     <div className="soc-main">
       <header className="soc-topbar">
         <div className="soc-crumb">
@@ -202,7 +239,7 @@ export default function SocialApp() {
               value={query} onChange={(event) => setQuery(event.target.value)}/>
             <kbd aria-hidden="true">Ctrl K</kbd>
           </label>}
-          <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile}
+          <button type="button" className="soc-import" ref={importButton} onClick={importZip} disabled={busy || !activeProfile}
             title={activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}
             aria-label={busy ? "Reading archive" : activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
@@ -210,6 +247,18 @@ export default function SocialApp() {
           </button>
         </div>
       </header>
+      <div role="status" className={progress || notice ? "soc-import-status" : "sr-only"}>
+        {progress ? (stopping ? "Cancelling import…" : stages[progress.stage]) : notice}
+      </div>
+      {progress && <section className="soc-progress" aria-label="Import progress">
+        <div>
+          {progress.total > 0 && <>
+            <progress aria-label={stages[progress.stage]} max={progress.total} value={progress.completed}/>
+            <span>{formatNumber(progress.completed)} of {formatNumber(progress.total)} {progress.total === 1 ? "entry" : "entries"}</span>
+          </>}
+        </div>
+        <button type="button" disabled={stopping} onClick={cancelImport}>Cancel import</button>
+      </section>}
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
         <span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={18}/></button>
       </div>}

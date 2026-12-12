@@ -14,6 +14,7 @@ try {
     }
 } finally { $reader.Dispose() }
 $files = @($exe.FullName, (Join-Path $root 'LICENSE'), (Join-Path $root 'README.md'), (Join-Path $root 'docs/RELEASE.md'))
+$files += "$root/out/distribution/Offline-source.zip", "$root/out/distribution/THIRD-PARTY-NOTICES.txt", "$root/docs/PRIVACY.md"
 $loader = Join-Path $release 'WebView2Loader.dll'
 if (Test-Path -LiteralPath $loader) { $files += $loader }
 

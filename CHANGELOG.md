@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.5.0 — Unreleased Windows preview
+
+- Adopt the Offline Free Use and Sharing License 1.0. Choose Microsoft Store MSIX signing and separate test packaging from assigned Store identities.
+- Package project source from Git, dependency notices and a privacy notice. Add a user guide and privacy-conscious bug report template.
+- Show progress through inventory and preview. Cancel between ZIP entries, discard late results and retry without losing the previous preview.
+- Preserve unreadable or externally updated profile catalogs. Keep session-only changes available with a warning.
+
 ## v0.4.0 — Unreleased Windows preview
 
 - Show per-file preview counts and skip reasons, searchable by path. Trace posts, activity and individual messages to their source files.

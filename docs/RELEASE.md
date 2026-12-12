@@ -1,4 +1,4 @@
-# Offline 0.4.0 Windows release checklist
+# Offline 0.5.0 Windows release checklist
 
 **Status — development preview.** Keep public distribution on hold until the gates below have evidence for the same revision. A local executable alone does not establish installer readiness.
 
@@ -10,6 +10,8 @@ Use Windows with WebView2, Node 22+, npm, stable Rust MSVC and Visual Studio C++
 ./scripts/verify-local.ps1 -InstallDependencies -BuildDesktop
 ./scripts/new-acceptance-fixtures.ps1 -Verify
 npm run test:accessibility
+./scripts/prepare-distribution.ps1
+./scripts/package-preview.ps1
 Get-FileHash ./src-tauri/target/release/offline.exe -Algorithm SHA256
 ```
 
@@ -17,7 +19,9 @@ The fixture script writes fresh ZIPs under an ignored directory in `out/fixtures
 
 The Edge test loads the local production bundle with synthetic data and blocks external requests. It checks both themes at 900×620, 1280×800 and 1440×900. The 150% cases simulate browser zoom by adjusting CSS viewport and pixel density. Verify OS text scaling, keyboard-only operation and screen reader announcements separately in the native app.
 
-After a successful build, run `./scripts/package-preview.ps1` to produce a local x64 preview in `out/`. The script verifies version and architecture, packages the WebView2 loader when present, compares the archived files with the originals, and writes a SHA-256 sidecar. Extract the entire ZIP before launching `offline.exe`. The WebView2 runtime must be installed. This unsigned preview is for local evaluation.
+Always build from a clean commit and run `./scripts/prepare-distribution.ps1` before packaging. It exports only tracked files from HEAD, verifies the file list and gathers license texts from the installed production npm packages and normal Rust dependencies for this Windows target. Pinned upstream notices fill gaps in published crate archives. Missing evidence fails packaging. Review runtime and packaging-tool obligations separately.
+
+The portable ZIP script verifies version and architecture, packages the WebView2 loader when present, compares archived files with the originals and writes a SHA-256 sidecar in `out/`. Extract the entire ZIP before launching `offline.exe`. The WebView2 runtime must be installed. This unsigned preview is for local evaluation.
 
 For MinGW builds, check the linker output for resource warnings. The app supplies a single Windows manifest with Common Controls v6, normal user execution and long-path support. On x64 GCC drivers that inject a default manifest, the build uses an application-specific linker specification. It leaves the compiler installation unchanged.
 
@@ -48,16 +52,17 @@ The MSIX check uses the x64 Windows SDK. Run `./scripts/package-msix.ps1` after 
 
 MieleMadness is the requested display publisher and copyright name. A displayed name is not a verified digital signature. Keep review packages unsigned and local. Do not ask users to trust a self-signed certificate.
 
-The planned no-cost signing route is [Microsoft Store MSIX certification](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options). Microsoft signs the Store package after certification. A standalone EXE installer requires separate signing. [SignPath Foundation](https://signpath.org/terms) requires an OSI-approved license and the proposed no-sale license does not qualify.
+The selected no-cost signing route is [Microsoft Store MSIX certification](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options). Microsoft signs the Store package after certification. A standalone EXE installer requires separate signing.
 
 1. The owner completes [Partner Center enrollment](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/partner-center-developer-account?pivots=store-installer-msix), verifies eligibility for free registration and reserves the app name.
-2. Match the approved display publisher and pass the assigned package name and publisher distinguished name using `-IdentityName` and `-Publisher`. Confirm the Store agreement and custom license permit free distribution together. Document full-trust access for the local desktop ZIP reader. Review the privacy declaration, free pricing and source link before submission.
+2. Follow [Store setup](STORE.md) to package using the verified identity. Confirm the Store agreement and custom license permit free distribution together. Document full-trust access for the local desktop ZIP reader. Review the privacy declaration, free pricing and source link before submission.
 3. Test a certified Store installation and update, offline startup, file picker, app data retention and uninstall. Verify the actual signer and package identity. No signing credentials belong in a PR.
 
 ## Distribution gates
 
 - [ ] Run the Windows verification workflow on the exact candidate revision. Keep its run URL, MSVC toolchain version, executable version and SHA-256 with the release notes.
 - [x] Configure MieleMadness as publisher and copyright holder in Windows metadata.
-- [ ] Confirm rights to license the original project, review the custom no-sale terms with counsel and remove the draft notice only on adoption. Review runtime and third-party attributions and provide the matching source download.
+- [x] Adopt the custom license and select free Microsoft Store signing. Include project source, dependency notices and the privacy notice in Windows packages.
+- [ ] Review contributor rights, Store agreement, runtime and third-party attributions before distribution.
 - [ ] Verify the hosted package checks, interactive installation, WebView2 availability and missing-runtime handling. Check actual preferences across upgrades and removal on clean Windows installations.
 - [ ] Verify publisher and signature status, record the final installer checksum, and reconcile the release tag, changelog and support matrix. Publish only after approval.

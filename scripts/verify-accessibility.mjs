@@ -8,10 +8,20 @@ const failures = new Set();
 const browser = await chromium.launch({ channel: "msedge" });
 
 function mockDesktop() {
+  let stop;
+  let first = true;
   window.__TAURI_INTERNALS__ = {
-    async invoke(command) {
+    transformCallback() { return 1; },
+    async invoke(command, args) {
       if (command === "plugin:dialog|open") return "sample.zip";
+      if (command === "cancel_import") return stop();
       if (command !== "import_archive") throw new Error("Unexpected command " + command);
+      if (first) {
+        first = false;
+        args.progress.onmessage({ stage: "inventory", completed: 140000, total: 250000 });
+        await new Promise(resolve => { stop = resolve; });
+        throw "Import cancelled.";
+      }
       return {
         report: {
           archiveName: "sample.zip", totalFiles: 1, totalUncompressedBytes: 234, displayedFiles: 1,
@@ -67,7 +77,7 @@ async function verify(width, height, zoom, colorScheme) {
         [v.id, n.target.join(" "), n.any[0]?.data?.contrastRatio].join(" ")));
     });
     for (const issue of issues) failures.add([colorScheme, view, issue].join(" "));
-    const overflow = await page.locator("body, main, .soc-sidebar, .soc-topbar, .soc-inbox, .soc-chat, .soc-import-summary")
+    const overflow = await page.locator("body, main, .soc-sidebar, .soc-topbar, .soc-inbox, .soc-chat, .soc-import-summary, .soc-progress")
       .evaluateAll(els => els.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.className || e.tagName));
     for (const area of overflow) failures.add([label, view, "overflow", area].join(" "));
   }
@@ -78,6 +88,13 @@ async function verify(width, height, zoom, colorScheme) {
   assert(await focusIs(name), label + " profile focus");
   await name.fill("A".repeat(50));
   await page.keyboard.press("Enter");
+  await button("Choose your Facebook ZIP").click();
+  await page.getByRole("progressbar", { name: "Checking archive entries" }).waitFor();
+  await audit("Import progress");
+  await button("Cancel import").focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Import cancelled.", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("soc-import"));
   await button("Choose your Facebook ZIP").click();
   await page.getByText("Summer trip").waitFor();
   const sourceToggle = page.getByText("Source files and results", { exact: true });

@@ -6,7 +6,7 @@ Meta's Export/Download Your Information options include **HTML** and **JSON**. T
 - Meta's data portability documentation describes HTML ZIP files with an `index.html` and folders/media, versus machine-readable JSON: https://about.fb.com/wp-content/uploads/2020/08/Facebook-Comments-to-FTC-on-Data-Portability.pdf
 - Meta describes centralized Accounts Center and profile-specific exports: https://about.fb.com/news/2023/10/manage-your-information-across-apps/
 
-## Preview compatibility in 0.4.0
+## Preview compatibility in 0.5.0
 
 One ZIP per profile is active in memory. Reimport replaces it. The table lists synthetic coverage. A file count indicates readable input and does not guarantee extraction of any records.
 

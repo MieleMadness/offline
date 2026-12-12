@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **v0.4.0 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
+> **v0.5.0 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
 
 ## The experience
 
@@ -17,6 +17,8 @@ A privacy-first Windows desktop application for exploring downloadable social hi
 | Family Profiles (preview) | Create, rename, switch and remove local profiles. Each holds one ZIP preview per session. |
 
 Select a profile and choose **Import for** to open its ZIP. A successful import replaces that person's preview. Cancelling or encountering an error preserves the previous preview. Removing a profile clears its preview and saved name. Keep your ZIP for future imports.
+
+The progress bar counts ZIP entries separately for inventory and preview. **Cancel import** stops at the next entry boundary. Already reading a large file? Let that read finish. Offline discards its result. Choose **Import for** again to retry from the beginning.
 
 Press **Ctrl+K** to search the current section and **Esc** to clear the search. Messages shows matching senders or message text. If only the conversation name or participant list matches, the whole imported thread appears. Use **Older** and **Newer** for pages of 100 messages. Clear the search to return to the latest page.
 
@@ -73,6 +75,8 @@ GitHub runs frontend checks on pull requests. Manual workflow dispatch or a temp
 
 ## Project guide
 
+- [Getting started and troubleshooting](docs/USER_GUIDE.md)
+- [Privacy notice](docs/PRIVACY.md)
 - [Brand, fonts, palette and interface style](docs/BRAND_GUIDE.md)
 - [Complete phased roadmap](docs/ROADMAP.md)
 - [Family architecture and protection requirements](docs/FAMILY_ARCHITECTURE.md)
@@ -83,6 +87,6 @@ GitHub runs frontend checks on pull requests. Manual workflow dispatch or a temp
 
 ## Free use and sharing
 
-Copyright © 2026 MieleMadness. The [proposed license](LICENSE) makes Offline free and source-available. Anyone, including a business, can use and modify it. Redistributors must provide matching source, keep the terms and notices, identify changes and share for free. Selling copies or forks, charging for access and including Offline in paid bundles are prohibited. Optional paid services and voluntary donations are allowed. Third-party components retain their licenses. Your archives and your output remain yours.
+Copyright © 2026 MieleMadness. The [Offline Free Use and Sharing License 1.0](LICENSE) makes Offline free and source-available. Anyone, including a business, can use and modify it. Redistributors must provide matching source, keep the terms and notices, identify changes and share for free. Selling copies or forks, charging for access and including Offline in paid bundles are prohibited. Optional paid services and voluntary donations are allowed. Third-party components retain their licenses. Your archives and your output remain yours.
 
-These custom terms await owner review before release. The no-sale restriction falls outside the [Open Source Definition](https://opensource.org/osd). See [Windows distribution](docs/RELEASE.md) for packaging and signing status.
+The no-sale restriction falls outside the [Open Source Definition](https://opensource.org/osd). The Windows packages include source and third-party notices. Microsoft Store MSIX certification is the selected signing route. [Distribution and signing](docs/RELEASE.md) are still in progress.

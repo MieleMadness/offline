@@ -75,9 +75,37 @@ export function createProfile(
   };
 }
 
-export function safeLoadProfiles(): FamilyProfile[] {
-  try { return deserializeProfiles(window.localStorage.getItem(PROFILE_STORAGE_KEY)); }
-  catch { return []; }
+/** Never replace unreadable preferences or a catalog updated by another window. */
+export function openProfileStore() {
+  let raw: string | null = null;
+  let profiles: FamilyProfile[] = [];
+  let readable = false;
+  try {
+    raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    profiles = deserializeProfiles(raw);
+    const original: unknown = raw === null ? [] : JSON.parse(raw);
+    readable = Array.isArray(original) && original.length === profiles.length;
+  } catch { /* Session-only changes remain available. */ }
+  return {
+    profiles,
+    save(next: FamilyProfile[], selectedId: string) {
+      if (!readable) return false;
+      try {
+        const storage = window.localStorage;
+        if (storage.getItem(PROFILE_STORAGE_KEY) !== raw) return false;
+        if (next !== profiles) {
+          const updated = JSON.stringify(next);
+          storage.setItem(PROFILE_STORAGE_KEY, updated);
+          raw = updated;
+          profiles = next;
+        }
+        if (storage.getItem(ACTIVE_PROFILE_KEY) !== selectedId && (selectedId || raw !== null)) {
+          storage.setItem(ACTIVE_PROFILE_KEY, selectedId);
+        }
+        return true;
+      } catch { return false; }
+    },
+  };
 }
 
 export function safeActiveId(profiles: readonly FamilyProfile[]): string {
@@ -86,16 +114,6 @@ export function safeActiveId(profiles: readonly FamilyProfile[]): string {
     return profiles.some((p) => p.id === preferred) ? preferred! : (profiles[0]?.id ?? "");
   } catch {
     return profiles[0]?.id ?? "";
-  }
-}
-
-export function saveProfiles(profiles: readonly FamilyProfile[], selectedId: string): boolean {
-  try {
-    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles));
-    window.localStorage.setItem(ACTIVE_PROFILE_KEY, selectedId);
-    return true;
-  } catch {
-    return false;
   }
 }
 

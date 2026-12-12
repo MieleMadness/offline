@@ -7,7 +7,10 @@ import SocialApp from "./SocialApp";
 import { PROFILE_STORAGE_KEY, deserializeProfiles } from "./profiles";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  Channel: class { constructor(public onmessage: (value: unknown) => void) {} },
+}));
 
 beforeEach(() => {
   localStorage.clear();
@@ -89,6 +92,31 @@ it("locks selection during the picker and keeps the preview on cancel or failure
   expect(picker.disabled).toBe(false);
 });
 
+it("cancels the right job, ignores late results, and allows another import", async () => {
+  nameProfile("Alex");
+  await load("Alex", "Keep this");
+  vi.mocked(open).mockResolvedValueOnce("replacement.zip");
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementationOnce((_command, args) => {
+    const { progress } = args as { progress: { onmessage: (value: unknown) => void } };
+    progress.onmessage({ stage: "preview", completed: 14, total: 20 });
+    return new Promise(resolve => { finish = () => resolve(null); });
+  }).mockResolvedValueOnce(undefined);
+  click("Import for Alex");
+  await screen.findByText("14 of 20 entries");
+  const jobId = (vi.mocked(invoke).mock.calls[1]![1] as { jobId: string }).jobId;
+  expect(screen.getByRole("progressbar", { name: "Building preview" })).toBeTruthy();
+  click("Cancel import");
+  expect(invoke).toHaveBeenLastCalledWith("cancel_import", { jobId });
+  expect(screen.getByText("Cancelling import…")).toBeTruthy();
+  finish();
+  await screen.findByText("Import cancelled. Your previous preview is unchanged.");
+  expect(screen.getByText("Keep this")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  await load("Alex", "New archive");
+  expect(screen.queryByText("Keep this")).toBeNull();
+});
+
 it("keeps ownership through rename and confirms removal", async () => {
   nameProfile("Alex");
   await load("Alex", "Garden");
@@ -126,6 +154,25 @@ it("warns when changes cannot persist while allowing session use", () => {
   nameProfile("Alex");
   expect(screen.getByRole("alert").textContent).toContain("could not be saved");
   expect(screen.getByText("Import for Alex")).toBeTruthy();
+});
+
+it("keeps damaged preferences intact while permitting a session-only profile", () => {
+  cleanup();
+  localStorage.setItem(PROFILE_STORAGE_KEY, "[broken");
+  render(<SocialApp/>);
+  nameProfile("Alex");
+  expect(screen.getByRole("alert").textContent).toContain("could not be saved");
+  expect(localStorage.getItem(PROFILE_STORAGE_KEY)).toBe("[broken");
+});
+
+it("does not overwrite a newer profile catalog from another window", () => {
+  nameProfile("Alex");
+  const newer = localStorage.getItem(PROFILE_STORAGE_KEY)!.replace("Alex", "Avery");
+  localStorage.setItem(PROFILE_STORAGE_KEY, newer);
+  click("Rename");
+  nameProfile("Casey", "Save name");
+  expect(screen.getByRole("alert").textContent).toContain("could not be saved");
+  expect(localStorage.getItem(PROFILE_STORAGE_KEY)).toBe(newer);
 });
 
 it("finds messages beyond the previous 500-message cutoff and resets paging", async () => {

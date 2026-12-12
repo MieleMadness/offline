@@ -60,18 +60,22 @@ The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/r
 
 **Exit gate:** A family of 3+ profiles can import *different* HTML and JSON synthetic exports without data mixing; core screens populated from both. Rust/frontend tests and an on-demand Windows milestone compile green.
 
-## Phase 3 — v0.4.x: Durable local library and search (IN PROGRESS)
+## Phase 3 — v0.4.x onward: Durable local library and search (IN PROGRESS)
+
+The [0.4.0 Windows baseline](https://github.com/MieleMadness/offline/actions/runs/48939099454) passed installation, upgrade and uninstall checks. The 0.5.0 preview continues import recovery and distribution work. Persistent indexes and media playback are still planned.
 - [ ] Profile-scoped SQLite schema, migrations, backups and import/source provenance.
 - [ ] Multiple ZIPs/parts per person and cross-format duplicate detection with review.
 - [ ] Fast full-text search by person, content, date, source and category.
 - [x] Run bounded import off the UI thread using one open ZIP.
-- [ ] Add progress, cancellation during parsing and incremental retry.
+- [x] Show per-pass progress, support cancellation between ZIP members and preserve the last successful preview.
+- [x] Avoid overwriting damaged profile catalogs or a newer catalog detected before saving.
+- [ ] Resume a partial import safely. Current retries start from the beginning.
 - [ ] Preserve archive originals; notify if a moved/missing file affects previews.
 - [ ] Strong per-profile storage/access boundaries. Formal security design before storing sensitive records persistently.
 
 **Exit gate:** Reboot/reopen retains distinct profiles and indexes; large synthetic datasets are indexed without hangs/leaks.
 
-## Phase 4 — v0.5.x: Rich social feed and memories
+## Phase 4 — Rich social feed and memories (PLANNED)
 - [ ] Real images/videos from local archive with verified archive paths, MIME validation and thumbnail caching.
 - [ ] Date/person/year filters, post expansion, albums, reels/stories/check-ins where present.
 - [ ] Comments/reactions when exported and supported; clear provenance and missing-data messages.
@@ -121,12 +125,13 @@ The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/r
 
 ## Phase 9 — v1.0.0: Public desktop release
 - [x] Configure MieleMadness publisher metadata and add unsigned NSIS and MSIX packaging checks to the opt-in Windows workflow.
-- [ ] Confirm the proposed no-sale terms, review dependencies and supply matching source with each build.
+- [x] Adopt the custom no-sale license and include committed source and dependency notices in Windows packaging.
+- [x] Select Microsoft Store MSIX signing and document [Partner Center setup](STORE.md).
 - [ ] Reserve the Store identity and test the signed Store build, including offline startup and update behavior.
 - [ ] Windows installer, icon, publisher details, code signing (when available), reproducible release workflow and checksum.
-- [ ] App license decided; third-party skill licenses and bundled runtime attribution retained.
+- [ ] Complete redistribution review for third-party tools, runtime and notices.
 - [ ] Manual multi-profile acceptance, HTML+JSON acceptance, security/privacy audit, accessibility and uninstall/backup tests.
-- [ ] User guide, supported-format matrix, changelog and issue templates.
+- [x] Add a [user guide](USER_GUIDE.md), [privacy notice](PRIVACY.md), preview format matrix, changelog and bug report template.
 - [ ] Release only when GitHub and local Windows gates are green; label known limitations transparently.
 
 ## Beyond 1.0 (optional, not a prerequisite)
@@ -135,7 +140,7 @@ The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/r
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
 ## Next coding order
-1. Finish the [0.4.0 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
+1. Finish the [0.5.0 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
 2. Expand paired HTML/JSON fixtures (#6) to more layouts and test large archives before raising preview limits.
 3. Review profile storage, backup and deletion semantics before implementing SQLite. Keep archive content in memory meanwhile.
 4. Add verified local media previews (#5) after source provenance is reliable.
