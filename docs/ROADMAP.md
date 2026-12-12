@@ -1,5 +1,15 @@
 # Offline — Product Roadmap
 
+## 02 · Integrate Windows packaging and cancellation (unreleased)
+
+- [x] Adapt [#43](https://github.com/MieleMadness/offline/pull/43) to the verified ZIP branch. Add cancellable SHA-256, inventory and preview work. Protect newer profile catalogs and retain encrypted recovery.
+- [x] Exercise cancellation and immediate retry on a fictional 64 MiB ZIP through WebView2. Include keyboard access to message history.
+- [x] Bring forward the portable, NSIS and MSIX checks. Generate notices against the combined npm and Cargo dependency sets.
+- [ ] Require a single green Windows run for the combined revision, including installation, upgrade, launch and uninstall. Record hashes and reconcile superseded reviews before closure.
+- [ ] Resolve [release exclusions and attribution](RELEASE.md) before any distribution.
+
+Next, compare the separate index checkpoint work and test restart recovery before enabling full-history import. Keep signing and release qualification separate.
+
 ## P1 · Original ZIP identity (unreleased)
 
 See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md).

@@ -1,0 +1,6 @@
+Offline for Windows | Internal packaging rehearsal
+
+This test file verifies that the installer includes, upgrades and removes
+the license resource. It grants no rights to distribute the application.
+The proposed terms in PR #43 remain under review for the combined build.
+For third-party terms, see THIRD-PARTY-NOTICES.txt and Offline-source.zip.

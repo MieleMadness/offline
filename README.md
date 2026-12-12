@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Cancellable imports (unreleased).** Follow verification, inventory and preview progress after selecting a ZIP. Cancel import keeps the previous preview. Reopen Offline before editing profiles if another window changed the family list. See the [Windows rehearsal and remaining checks](docs/RELEASE.md).
+
 **Verified media connections (unreleased).** Gallery, inline photos, face scans and image search share the original ZIP that Offline verified for this profile. A renamed byte-for-byte copy works. A different download with matching filenames and sizes does not. See [reconnecting a saved preview](#reconnecting-photos).
 
 **v0.36.1 saved history review:** Unlocked encrypted workspaces now have a read-only Saved history section for stored batches, with 25 visible records at a time, source details and per-batch warnings. Account-data records stay hidden until revealed. Locking or leaving the view cancels its reads. Normal imports, timeline, messages and search still use bounded previews; full-history import controls remain disabled. See [scope and verification](docs/VERIFICATION_0.36.1.md).
