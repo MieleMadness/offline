@@ -12,7 +12,12 @@ fn main() {
     use windows_core::HSTRING;
 
     let root = std::path::PathBuf::from(std::env::var_os("OFFLINE_SYNTHETIC_ROOT").unwrap());
-    assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+    // PowerShell may expand RUNNER~1 while Rust keeps the 8.3 spelling.
+    // Resolve the full existing directory so a junction cannot escape the root.
+    let resolved = root.canonicalize().expect("Resolve isolated fixture directory");
+    let temp = std::env::temp_dir().canonicalize().expect("Resolve Windows temp");
+    assert_eq!(resolved.parent(), Some(temp.as_path()));
+    assert_eq!(resolved.file_name(), root.file_name());
     let name = root.file_name().unwrap().to_str().unwrap();
     uuid::Uuid::parse_str(name.strip_prefix("offline-native-history-").unwrap()).unwrap();
     let profile = root.join("isolated-webview");

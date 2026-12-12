@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.36.4 · Windows QA paths (unreleased)
+
+- Resolve Windows short and long names before checking the isolated workspace test directory. Retain the direct-child and generated-name requirements.
+
 ## v0.36.3 · Windows test host (unreleased)
 
 - Run the synthetic workspace checks in a dedicated WebView2 test host on CI. Keep the local screenshot harness and the independent Windows installer checks.

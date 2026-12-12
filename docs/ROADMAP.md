@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## v0.36.4 · Windows temporary folder identity
+
+[0.36.3](https://github.com/MieleMadness/offline/actions/runs/49019087201) rejected the hosted runner's short path before the workspace checks began. Compare resolved paths and require a direct temporary child with the generated fixture name.
+
 ## v0.36.3 · Isolated WebView2 test host
 
 The [0.36.2 retry](https://github.com/MieleMadness/offline/actions/runs/49017749481) started WebView2 but the local test connection was refused on the hosted runner. Use the WebView2 controller on a separate test build with a fresh fictional profile. Run the same workspace assertions as the local harness and test the packaged release independently.
