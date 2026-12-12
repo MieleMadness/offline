@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { CalendarDays, ChevronDown, FileText, Image as ImageIcon, LockKeyhole, Sparkles } from "lucide-react";
-import { fileName, formatNumber } from "../archive";
+import { formatCount, formatNumber } from "../archive";
 import { availableYears, dateLabel, filterPosts, type ImportedArchive } from "../social-model";
 import { Avatar, EmptyState, timeISOString } from "./Shared";
 
@@ -38,7 +38,7 @@ export default function Feed({ archive, query }: { archive: ImportedArchive; que
           <input type="checkbox" checked={mediaOnly} onChange={(e) => setMediaOnly(e.target.checked)}/>
           <ImageIcon size={15} aria-hidden="true"/> Posts with media
         </label>
-        <span className="soc-result-count">{formatNumber(posts.length)} posts</span>
+        <span className="soc-result-count">{formatCount(posts.length, "post")}</span>
       </div>
       {posts.length === 0 ? <EmptyState icon={CalendarDays} title={archive.social.posts.length ? "No posts match those filters" : "Your timeline is ready"}>
         {archive.social.posts.length
@@ -64,8 +64,7 @@ export default function Feed({ archive, query }: { archive: ImportedArchive; que
                 <span>Media previews are coming in a later version.</span></div>
             </div>}
             <footer className="soc-post-meta"><FileText size={14} aria-hidden="true"/>
-              <span title={post.sourcePath}>{fileName(post.sourcePath)}</span>
-              <span>Original ZIP unchanged</span></footer>
+              <bdi className="soc-record-source">{post.sourcePath}</bdi></footer>
           </article>
         </div>;
       })}{visiblePosts.length < posts.length && <button type="button" className="soc-show-more"

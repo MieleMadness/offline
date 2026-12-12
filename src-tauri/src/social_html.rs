@@ -15,12 +15,32 @@ fn select(css: &str) -> Selector {
 }
 
 fn text(node: ElementRef<'_>) -> String {
-    clipped(&node.text().map(str::trim).filter(|t| !t.is_empty())
-        .collect::<Vec<_>>().join(" ").trim().to_owned())
+    let visible = node.descendants().filter_map(|child| {
+        let content = child.value().as_text()?.trim();
+        if content.is_empty() || child.ancestors().filter_map(ElementRef::wrap)
+            .any(|el| matches!(el.value().name(), "script" | "style" | "template" | "noscript")) {
+            return None;
+        }
+        Some(content)
+    });
+    let mut result = String::new();
+    for part in visible {
+        if !result.is_empty() { result.push(' '); }
+        result.push_str(part);
+        if result.len() > super::MAX_TEXT_CHARS * 4 { break; }
+    }
+    clipped(&result)
 }
 
 fn first_text(node: ElementRef<'_>, selector: &Selector) -> String {
     node.select(selector).next().map(text).unwrap_or_default()
+}
+
+fn block_time(block: ElementRef<'_>, selector: &Selector) -> Option<i64> {
+    block.select(selector).find_map(|node| {
+        node.value().attr("datetime").and_then(time_from_html)
+            .or_else(|| time_from_html(&text(node)))
+    }).filter(|t| (0..=253_402_300_799).contains(t))
 }
 
 /// Some exports use human-readable local time without a zone.
@@ -39,6 +59,8 @@ fn time_from_html(raw: &str) -> Option<i64> {
         "%B %e, %Y %I:%M %p",
         "%b %e, %Y at %I:%M:%S %p",
         "%B %e, %Y at %I:%M:%S %p",
+        "%b %e, %Y at %I:%M %p",
+        "%B %e, %Y at %I:%M %p",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
     ];
@@ -55,6 +77,7 @@ fn time_from_html(raw: &str) -> Option<i64> {
     None
 }
 
+/// Return whether this document contains a recognized card layout.
 pub(super) fn ingest_html(
     path: &str, contents: &str,
     posts: &mut Vec<Post>,
@@ -62,14 +85,15 @@ pub(super) fn ingest_html(
     categories: &mut BTreeMap<String, DataCategory>,
     message_total: &mut usize,
     record_total: &mut usize,
-) {
+) -> bool {
     let lower = path.to_ascii_lowercase();
     let basename = lower.rsplit('/').next().unwrap_or("");
     // An HTML index is navigational; it is not a post or message.
-    if basename == "index.html" || basename == "index.htm" { return; }
+    if basename == "index.html" || basename == "index.htm" { return false; }
 
     let dom = Html::parse_document(contents);
     let blocks = select("div._a6-g, article._a6-g");
+    if dom.select(&blocks).next().is_none() { return false; }
     let heading = select("._a6-h");
     let body = select("._a6-p");
     let timestamp = select("._a72d, time");
@@ -78,7 +102,7 @@ pub(super) fn ingest_html(
 
     if lower.contains("messages/") && basename.starts_with("message") {
         let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
-        if !conversations.contains_key(folder) && conversations.len() >= MAX_CONVERSATIONS { return; }
+        if !conversations.contains_key(folder) && conversations.len() >= MAX_CONVERSATIONS { return true; }
         let thread_title = dom.select(&document_title).next().map(text)
             .filter(|x| !x.is_empty()).unwrap_or_else(|| {
                 folder.rsplit('/').next().unwrap_or("Conversation").to_owned()
@@ -95,14 +119,15 @@ pub(super) fn ingest_html(
             if message.is_empty() && attachments == 0 { continue; }
             thread.messages.push(Message {
                 id: format!("{path}#{index}"),
+                source_path: path.to_owned(),
                 sender: if sender.is_empty() { "Unknown sender".into() } else { sender },
-                timestamp: time_from_html(&first_text(block, &timestamp)),
+                timestamp: block_time(block, &timestamp),
                 text: message,
                 attachments,
             });
             *message_total += 1;
         }
-        return;
+        return true;
     }
 
     if lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update") {
@@ -114,14 +139,14 @@ pub(super) fn ingest_html(
             if content.is_empty() && attachments == 0 { continue; }
             posts.push(Post {
                 id: format!("{path}#{index}"),
-                timestamp: time_from_html(&first_text(block, &timestamp)),
+                timestamp: block_time(block, &timestamp),
                 author: if heading_text.is_empty() { None } else { Some(heading_text) },
                 text: content,
                 media_count: attachments,
                 source_path: path.to_owned(),
             });
         }
-        return;
+        return true;
     }
 
     // Unrecognized HTML data pages stay categorized by source, without claiming
@@ -138,16 +163,25 @@ pub(super) fn ingest_html(
         if title.is_empty() && detail.is_empty() { continue; }
         cat.records.push(DataRecord {
             title: if title.is_empty() { "Exported entry".into() } else { title },
-            detail, timestamp: time_from_html(&first_text(block, &timestamp)),
+            detail, timestamp: block_time(block, &timestamp),
             source_path: path.into(),
         });
         *record_total += 1;
     }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_machine_dates_and_leaves_ambiguous_dates_unknown() {
+        let dom = Html::parse_fragment(r#"<article><time datetime="2020-01-01T01:00:00+01:00">Yesterday</time></article>"#);
+        assert_eq!(block_time(dom.root_element(), &select("time")), Some(1_577_836_800));
+        assert_eq!(time_from_html("01/02/03"), None);
+        assert_eq!(time_from_html(""), None);
+    }
 
     #[test]
     fn parses_familiar_html_post_cards() {

@@ -9,9 +9,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    fs::File,
     io::{Read, Seek},
-    path::Path,
 };
 use zip::ZipArchive;
 
@@ -40,6 +38,7 @@ pub struct Post {
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub id: String,
+    pub source_path: String,
     pub sender: String,
     pub timestamp: Option<i64>,
     pub text: String,
@@ -75,8 +74,16 @@ pub struct DataCategory {
 }
 
 #[derive(Debug, Serialize)]
+pub struct SourceSummary {
+    pub path: String,
+    pub outcome: &'static str,
+    pub records: usize,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SocialArchive {
+    pub sources: Vec<SourceSummary>,
     pub posts: Vec<Post>,
     pub conversations: Vec<Conversation>,
     pub data_categories: Vec<DataCategory>,
@@ -110,10 +117,12 @@ fn clipped(s: &str) -> String {
 }
 
 fn time_at(value: &Value) -> Option<i64> {
-    let seconds = value.get("timestamp").and_then(Value::as_i64)
-        .or_else(|| value.get("creation_timestamp").and_then(Value::as_i64))
-        .or_else(|| value.get("timestamp_ms").and_then(Value::as_i64).map(|v| v / 1000));
-    seconds.filter(|t| (0..=253_402_300_799).contains(t))
+    ["timestamp", "creation_timestamp", "timestamp_ms"].iter().find_map(|&key| {
+        let field = value.get(key)?;
+        let raw = field.as_i64().or_else(|| field.as_str()?.trim().parse::<i64>().ok())?;
+        let seconds = if key == "timestamp_ms" { raw.div_euclid(1000) } else { raw };
+        (0..=253_402_300_799).contains(&seconds).then_some(seconds)
+    })
 }
 
 fn entries_under<'a>(value: &'a Value, keys: &[&str]) -> Vec<&'a Value> {
@@ -154,7 +163,7 @@ fn media_count(value: &Value) -> usize {
             }
         }
     }
-    count + ["photos", "videos", "gifs", "audio", "files"]
+    count + ["photos", "videos", "gifs", "audio", "audio_files", "files"]
         .iter().map(|key| value.get(*key).and_then(Value::as_array).map_or(0, Vec::len)).sum::<usize>()
 }
 
@@ -180,7 +189,7 @@ fn ingest_posts(value: &Value, path: &str, posts: &mut Vec<Post>) {
 fn is_message_file(lower: &str) -> bool {
     let basename = lower.rsplit('/').next().unwrap_or("");
     lower.contains("messages/")
-        && (basename.starts_with("message_") || basename.starts_with("messages_"))
+        && (basename == "message.json" || basename.starts_with("message_") || basename.starts_with("messages_"))
         && basename.ends_with(".json")
 }
 
@@ -209,7 +218,12 @@ fn ingest_messages(
         last_timestamp: None,
         messages: Vec::new(),
     });
-    // Use the first export part's identity; parts from the same folder merge into one thread.
+    // A later ZIP member may supply metadata missing from the first part.
+    if thread.title == folder.rsplit('/').next().unwrap_or_default() {
+        if let Some(title) = string_at(value, &["title"]).filter(|s| !s.trim().is_empty()) {
+            thread.title = title;
+        }
+    }
     if thread.participants.is_empty() && !participants.is_empty() {
         thread.participants = participants;
     }
@@ -222,6 +236,7 @@ fn ingest_messages(
         let timestamp = time_at(entry);
         thread.messages.push(Message {
             id: format!("{path}#{index}"),
+            source_path: path.to_owned(),
             sender: clipped(&sender),
             timestamp,
             text: clipped(&body),
@@ -233,7 +248,8 @@ fn ingest_messages(
 
 fn category_for(path: &str) -> (&'static str, &'static str) {
     let p = path.to_ascii_lowercase();
-    if p.contains("ads") || p.contains("advertis") || p.contains("interests") {
+    if p.split('/').any(|part| part.split(['_', '-', '.']).any(|token| token == "ads"))
+        || p.contains("advertis") || p.contains("interests") {
         ("advertising", "Ads & interests")
     } else if p.contains("search") {
         ("searches", "Search history")
@@ -290,6 +306,9 @@ fn collect_data(
         found
     };
     if items.is_empty() {
+        if value.is_array() || !value.as_object().is_some_and(|obj| {
+            obj.values().any(|v| !v.is_null() && !v.is_array())
+        }) { return; }
         category.records.push(DataRecord {
             title: friendly_file_name(path),
             detail: "Structured export data available in this file.".into(),
@@ -319,20 +338,9 @@ fn collect_data(
     }
 }
 
-#[tauri::command]
-pub fn read_social_archive(path: String) -> Result<SocialArchive, String> {
-    let source = Path::new(&path);
-    if !source.is_file() || !source.extension()
-        .and_then(|x| x.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-    {
-        return Err("Select a valid ZIP file on your computer.".into());
-    }
-    let file = File::open(source).map_err(|_| "Unable to open this archive.".to_owned())?;
-    let archive = ZipArchive::new(file).map_err(|_| "The ZIP is damaged or unsupported.".to_owned())?;
-    scan(archive)
-}
-
-fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, String> {
+pub(crate) fn scan<R: Read + Seek>(
+    mut archive: ZipArchive<R>, mut check: impl FnMut(usize) -> Result<(), String>,
+) -> Result<SocialArchive, String> {
     if archive.len() > MAX_ENTRIES {
         return Err("This ZIP exceeds the 250,000-entry safety limit.".into());
     }
@@ -340,16 +348,22 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
     let mut conversations = BTreeMap::new();
     let mut categories = BTreeMap::new();
     let mut warnings = Vec::new();
+    let mut sources = Vec::new();
     let mut files_read = 0_usize;
     let mut json_files_read = 0_usize;
     let mut html_files_read = 0_usize;
     let mut attempts = 0_usize;
-    let mut files_skipped = 0_usize;
+    let mut invalid_files = 0_usize;
+    let mut over_size = 0_usize;
+    let mut over_count = 0_usize;
+    let mut over_total = 0_usize;
+    let mut empty_pages = 0_usize;
     let mut bytes_read = 0_u64;
     let mut message_total = 0_usize;
     let mut record_total = 0_usize;
 
     for i in 0..archive.len() {
+        check(i)?;
         let mut file = archive.by_index(i)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
         if file.is_dir() { continue; }
@@ -361,35 +375,63 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         let is_json = lower.ends_with(".json");
         let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
         if !is_json && !is_html { continue; }
-        if attempts >= MAX_TEXT_FILES || file.size() > MAX_TEXT_FILE_BYTES
-            || bytes_read.saturating_add(file.size()) > MAX_TOTAL_TEXT_BYTES
-        {
-            files_skipped += 1;
+        // Bound diagnostic metadata independently of the number of skipped members.
+        let mut report = |outcome, records| {
+            if sources.len() < MAX_TEXT_FILES {
+                sources.push(SourceSummary { path: path.clone(), outcome, records });
+            }
+        };
+        let limit = MAX_TEXT_FILE_BYTES.min(MAX_TOTAL_TEXT_BYTES.saturating_sub(bytes_read));
+        if attempts >= MAX_TEXT_FILES {
+            over_count += 1;
+            report("File count limit", 0);
+            continue;
+        }
+        if file.size() > MAX_TEXT_FILE_BYTES {
+            over_size += 1;
+            report("File too large", 0);
+            continue;
+        }
+        if limit == 0 || file.size() > limit {
+            over_total += 1;
+            report("Total read limit", 0);
             continue;
         }
         attempts += 1;
         let mut bytes = Vec::with_capacity(file.size() as usize);
         // A checked upper bound also protects against inaccurate ZIP directory sizes.
-        file.by_ref().take(MAX_TEXT_FILE_BYTES + 1).read_to_end(&mut bytes)
+        file.by_ref().take(limit + 1).read_to_end(&mut bytes)
             .map_err(|_| "An HTML or JSON member could not be read safely.".to_owned())?;
-        if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
-            files_skipped += 1;
+        bytes_read += bytes.len() as u64;
+        if bytes.len() as u64 > limit {
+            if limit == MAX_TEXT_FILE_BYTES { over_size += 1; } else { over_total += 1; }
+            report("Read limit", 0);
             continue;
         }
-        bytes_read += bytes.len() as u64;
+        let before = posts.len() + message_total + record_total;
         if is_html {
             let html_text = match std::str::from_utf8(&bytes) {
                 Ok(value) => value,
                 Err(_) => {
-                    files_skipped += 1;
+                    invalid_files += 1;
+                    report("Invalid UTF-8", 0);
                     if warnings.len() < 8 {
                         warnings.push(format!("Could not decode HTML as UTF-8: {}", friendly_file_name(&path)));
                     }
                     continue;
                 }
             };
-            html::ingest_html(&path, html_text, &mut posts, &mut conversations,
+            let recognized = html::ingest_html(&path, html_text, &mut posts, &mut conversations,
                 &mut categories, &mut message_total, &mut record_total);
+            let added = posts.len() + message_total + record_total - before;
+            if matches!(lower.rsplit('/').next(), Some("index.html" | "index.htm")) {
+                report("Navigation index", 0);
+            } else if added == 0 {
+                empty_pages += 1;
+                report(if recognized { "No preview records" } else { "Unrecognized HTML layout" }, 0);
+            } else {
+                report("Previewed", added);
+            }
             html_files_read += 1;
             files_read += 1;
             continue;
@@ -397,7 +439,8 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         let value: Value = match serde_json::from_slice(&bytes) {
             Ok(v) => v,
             Err(_) => {
-                files_skipped += 1;
+                invalid_files += 1;
+                report("Invalid JSON", 0);
                 if warnings.len() < 8 {
                     warnings.push(format!("Could not parse JSON: {}", friendly_file_name(&path)));
                 }
@@ -413,16 +456,19 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         } else {
             collect_data(&value, &path, &mut categories, &mut record_total);
         }
+        let added = posts.len() + message_total + record_total - before;
+        report(if added == 0 { "No preview records" } else { "Previewed" }, added);
     }
 
     posts.sort_by(|a, b| b.timestamp.cmp(&a.timestamp).then_with(|| a.id.cmp(&b.id)));
-    let mut threads: Vec<Conversation> = conversations.into_values().collect();
+    let mut threads: Vec<Conversation> = conversations.into_values().filter(|c| !c.messages.is_empty()).collect();
     for thread in &mut threads {
         thread.messages.sort_by(|a, b| a.timestamp.cmp(&b.timestamp).then_with(|| a.id.cmp(&b.id)));
         thread.last_timestamp = thread.messages.iter().filter_map(|m| m.timestamp).max();
     }
     threads.sort_by(|a, b| b.last_timestamp.cmp(&a.last_timestamp).then_with(|| a.title.cmp(&b.title)));
-    let mut data_categories: Vec<DataCategory> = categories.into_values().collect();
+    let mut data_categories: Vec<DataCategory> = categories.into_values()
+        .filter(|category| !category.records.is_empty()).collect();
     data_categories.sort_by(|a, b| b.file_count.cmp(&a.file_count).then_with(|| a.label.cmp(&b.label)));
     for item in &mut data_categories {
         item.records.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
@@ -439,8 +485,23 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
     if record_total >= MAX_DATA_RECORDS {
         warnings.push(format!("Showing at most {MAX_DATA_RECORDS} data records."));
     }
-    if files_skipped > 0 {
-        warnings.push(format!("{files_skipped} HTML/JSON files were skipped because they were unsupported, invalid, or exceeded import safety limits."));
+    let files_skipped = invalid_files + over_size + over_count + over_total;
+    for (count, reason) in [
+        (invalid_files, "invalid JSON or non-UTF-8 HTML".to_owned()),
+        (over_size, format!("larger than {} MiB each", MAX_TEXT_FILE_BYTES >> 20)),
+        (over_count, format!("beyond the {MAX_TEXT_FILES} file limit")),
+        (over_total, format!("outside the {} MiB text budget", MAX_TOTAL_TEXT_BYTES >> 20)),
+    ] {
+        if count > 0 {
+            let noun = if count == 1 { "file" } else { "files" };
+            warnings.push(format!("Skipped {count} {noun} ({reason})."));
+        }
+    }
+    if empty_pages > 0 {
+        warnings.push(format!("HTML pages without preview records: {empty_pages}. These may be empty, use an unfamiliar layout or fall outside the preview limits."));
+    }
+    if json_files_read > 0 && html_files_read > 0 {
+        warnings.push("This ZIP contains both formats. Records repeated across HTML and JSON may appear twice.".into());
     }
     let format_hint = match (json_files_read > 0, html_files_read > 0) {
         (true, true) => "Mixed JSON and HTML",
@@ -449,6 +510,7 @@ fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, Str
         (false, false) => "No supported files",
     }.to_owned();
     Ok(SocialArchive {
+        sources,
         posts, conversations: threads, data_categories,
         files_read, json_files_read, html_files_read, format_hint, files_skipped, warnings,
     })
@@ -460,6 +522,10 @@ mod tests {
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
+    fn scan(archive: ZipArchive<Cursor<Vec<u8>>>) -> Result<SocialArchive, String> {
+        super::scan(archive, |_| Ok(()))
+    }
+
     fn fixture(files: &[(&str, &str)]) -> ZipArchive<Cursor<Vec<u8>>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, body) in files {
@@ -469,6 +535,52 @@ mod tests {
         }
         let data = writer.finish().unwrap().into_inner();
         ZipArchive::new(Cursor::new(data)).unwrap()
+    }
+
+    #[test]
+    fn paired_exports_agree_on_posts_messages_and_activity() {
+        let json = scan(fixture(&[
+            ("downloads/posts/posts.json", r#"[{"author":"Mo","data":[{"post":"Café 🌿"}],"timestamp":"1577836800"}]"#),
+            ("downloads/messages/archived_threads/mo/message_1.json", r#"{"title":"Mo","messages":[{"sender_name":"Mo","timestamp_ms":"1577836800000","content":"Hello"}]}"#),
+            ("downloads/search_history/searches.json", r#"[{"query":"Garden","value":"Plants","timestamp":1577836800}]"#),
+        ])).unwrap();
+        let html = scan(fixture(&[
+            ("downloads/posts/posts.html", r#"<article class="_a6-g"><div class="_a6-h">Mo</div><div class="_a6-p">Café 🌿<script>ignore</script><style>ignore</style></div><time>Jan 1, 2020 at 12:00 AM</time></article>"#),
+            ("downloads/messages/archived_threads/mo/message_1.html", r#"<h1>Mo</h1><div class="_a6-g"><div class="_a6-h">Mo</div><div class="_a6-p">Hello</div><time datetime="2020-01-01T01:00:00+01:00">Later</time></div>"#),
+            ("downloads/search_history/searches.html", r#"<div class="_a6-g"><div class="_a6-h">Garden</div><div class="_a6-p">Plants</div><time>2020-01-01T00:00:00Z</time></div>"#),
+        ])).unwrap();
+        for (archive, extension) in [(&json, ".json"), (&html, ".html")] {
+            assert_eq!(archive.posts[0].text, "Café 🌿");
+            assert_eq!(archive.posts[0].author.as_deref(), Some("Mo"));
+            let message = &archive.conversations[0].messages[0];
+            assert_eq!(message.sender, "Mo");
+            assert_eq!(message.text, "Hello");
+            assert_eq!(archive.data_categories[0].id, "searches");
+            let record = &archive.data_categories[0].records[0];
+            assert_eq!(record.title, "Garden");
+            assert_eq!(record.detail, "Plants");
+            for time in [archive.posts[0].timestamp, message.timestamp, record.timestamp] {
+                assert_eq!(time, Some(1_577_836_800));
+            }
+            for path in [&archive.posts[0].source_path, &message.source_path, &record.source_path] {
+                assert!(path.ends_with(extension));
+                assert!(archive.sources.iter().any(|s| &s.path == path && s.records == 1));
+            }
+        }
+    }
+
+    #[test]
+    fn distinguishes_empty_invalid_unrecognized_and_navigation_sources() {
+        let archive = scan(fixture(&[
+            ("searches/empty.json", "[]"),
+            ("posts/page.html", "<p>Other layout</p>"),
+            ("posts/index.html", "Navigation"),
+            ("posts/bad.json", "{"),
+        ])).unwrap();
+        assert!(archive.data_categories.is_empty());
+        assert_eq!(archive.sources.iter().map(|s| s.outcome).collect::<Vec<_>>(),
+            ["No preview records", "Unrecognized HTML layout", "Navigation index", "Invalid JSON"]);
+        assert!(archive.sources.iter().all(|s| s.records == 0));
     }
 
     #[test]
@@ -485,6 +597,33 @@ mod tests {
         assert_eq!(result.conversations.len(), 1);
         assert_eq!(result.conversations[0].messages.len(), 2);
         assert_eq!(result.conversations[0].messages[0].text, "Hey there");
+    }
+
+    #[test]
+    fn reports_skips_separately_from_readable_pages_without_records() {
+        let oversized = " ".repeat(MAX_TEXT_FILE_BYTES as usize + 1);
+        let result = scan(fixture(&[
+            ("index.html", "Directory"),
+            ("messages/inbox/test/message_1.html", "<h1>Unknown layout</h1>"),
+            ("posts/large.json", &oversized),
+            ("posts/broken.json", "{"),
+            ("posts/valid.json", r#"[{"text":"Still available"}]"#),
+        ])).unwrap();
+        assert_eq!(result.files_skipped, 2);
+        assert_eq!(result.files_read, 3);
+        assert_eq!(result.posts.len(), 1);
+        assert!(result.conversations.is_empty());
+        for expected in ["without preview records: 1", "larger than 4 MiB", "invalid JSON"] {
+            assert!(result.warnings.iter().any(|w| w.contains(expected)));
+        }
+    }
+
+    #[test]
+    fn caps_large_message_history_and_reports_the_limit() {
+        let json = format!("[{}]", vec![r#"{"content":"synthetic"}"#; 100_000].join(","));
+        let result = scan(fixture(&[("messages/inbox/test/message_1.json", &json)])).unwrap();
+        assert_eq!(result.conversations[0].messages.len(), MAX_MESSAGES);
+        assert!(result.warnings.iter().any(|w| w.contains("12000 messages")));
     }
 
     #[test]
@@ -540,6 +679,26 @@ mod tests {
     }
 
     #[test]
+    fn archived_parts_preserve_unicode_audio_and_unknown_dates() {
+        let result = scan(fixture(&[
+            ("messages/archived_threads/team/message_2.json",
+                r#"{"messages":[{"sender_name":"Ana","timestamp_ms":-1,"audio_files":[{}]}]}"#),
+            ("messages/archived_threads/team/message_1.json",
+                r#"{"title":"Café","messages":[{"sender_name":"李","content":"🌻","timestamp_ms":1000}]}"#),
+            ("messages/archived_threads/other/message.json",
+                r#"{"title":"Café","messages":[{"content":"Another thread"}]}"#),
+        ])).unwrap();
+        assert_eq!(result.conversations.len(), 2);
+        let team = &result.conversations[0];
+        assert_eq!(team.title, "Café");
+        assert_eq!(team.messages.len(), 2);
+        assert_eq!(team.messages[0].timestamp, None);
+        assert_eq!(team.messages[0].attachments, 1);
+        assert_eq!(team.messages[1].text, "🌻");
+        assert_eq!(team.messages[1].sender, "李");
+    }
+
+    #[test]
     fn reads_json_and_html_into_the_same_model() {
         let archive = fixture(&[
             ("your_facebook_activity/posts/your_posts_1.json",
@@ -550,6 +709,7 @@ mod tests {
         ]);
         let result = scan(archive).expect("read mixed export");
         assert_eq!(result.format_hint, "Mixed JSON and HTML");
+        assert!(result.warnings.iter().any(|w| w.contains("twice")));
         assert_eq!(result.json_files_read, 2);
         assert_eq!(result.html_files_read, 1);
         assert_eq!(result.posts.len(), 2);

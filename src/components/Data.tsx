@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronRight, FileText, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { fileName, formatNumber } from "../archive";
+import { formatCount } from "../archive";
 import { dateLabel, type ImportedArchive } from "../social-model";
 import { EmptyState, timeISOString } from "./Shared";
 
@@ -23,31 +23,31 @@ export default function Data({ archive, query }: { archive: ImportedArchive; que
       <span><Check size={15} aria-hidden="true"/> Local</span>
     </div>
     {categories.length === 0 ? <EmptyState icon={SlidersHorizontal} title="No matching categories">
-      The archive doesn't contain recognized JSON data in this area, or your search has no results.
+      No supported activity records were found, or your search has no results.
     </EmptyState> : <div className="soc-data-grid">
       <aside className="soc-data-categories" aria-label="Data categories">
         <div className="soc-category-heading">Available categories</div>
         {categories.map((category) => <button type="button" key={category.id}
           className={"soc-data-category " + (current?.id === category.id ? "active" : "")}
           onClick={() => setSelected(category.id)} aria-current={current?.id === category.id ? "true" : undefined}>
-          <span><strong>{category.label}</strong><small>{formatNumber(category.fileCount)} source files</small></span>
+          <span><strong>{category.label}</strong><small>{formatCount(category.fileCount, "source file")}</small></span>
           <ChevronRight size={16} aria-hidden="true"/>
         </button>)}
       </aside>
       <section className="soc-data-details" aria-label={current ? current.label : "Data preview"}>
         {current && <>
-          <header className="soc-data-detail-head"><h2>{current.label}</h2><span>{formatNumber(records.length)} preview records</span></header>
+          <header className="soc-data-detail-head"><h2>{current.label}</h2><span>{formatCount(records.length, "preview record")}</span></header>
           {records.map((record, index) => <article className="soc-record" key={record.sourcePath + "-" + index}>
             <div><strong>{record.title}</strong>
               {record.timestamp !== null && <time dateTime={timeISOString(record.timestamp)}>{dateLabel(record.timestamp)}</time>}</div>
             <p>{record.detail}</p>
-            <span className="soc-record-source"><FileText size={13} aria-hidden="true"/> {fileName(record.sourcePath)}</span>
+            <span className="soc-record-source"><FileText size={13} aria-hidden="true"/> <bdi>{record.sourcePath}</bdi></span>
           </article>)}
           {records.length === 0 && <div className="soc-record-empty">No matching entries in this category.</div>}
         </>}
       </section>
     </div>}
     {archive.social.filesSkipped > 0 && <p className="soc-soft-caption">
-      {archive.social.filesSkipped} JSON files were skipped because they were invalid or exceeded the safety limits.</p>}
+      Skipped {formatCount(archive.social.filesSkipped, "HTML or JSON file")}. See import limitations for details.</p>}
   </div>;
 }

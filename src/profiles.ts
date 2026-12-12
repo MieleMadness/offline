@@ -45,18 +45,28 @@ export function deserializeProfiles(raw: string | null): FamilyProfile[] {
   }
 }
 
+function uniqueName(existing: readonly FamilyProfile[], input: string): string {
+  const name = cleanProfileName(input);
+  if (!name) throw new Error("Enter a name for this family profile.");
+  if (existing.some((p) => p.displayName.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    throw new Error("A profile with that name already exists. Choose a unique name.");
+  }
+  return name;
+}
+
+export function renameProfile(existing: readonly FamilyProfile[], id: string, input: string): FamilyProfile[] {
+  const displayName = uniqueName(existing.filter(p => p.id !== id), input);
+  return existing.map(p => p.id === id ? { ...p, displayName } : p);
+}
+
 export function createProfile(
   existing: readonly FamilyProfile[],
   input: string,
   generateId: () => string,
   now: number,
 ): FamilyProfile {
-  const name = cleanProfileName(input);
-  if (!name) throw new Error("Enter a name for this family profile.");
+  const name = uniqueName(existing, input);
   if (existing.length >= 20) throw new Error("This preview supports up to 20 family profiles.");
-  if (existing.some((p) => p.displayName.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-    throw new Error("A profile with that name already exists. Choose a unique name.");
-  }
   const id = generateId();
   if (!id || existing.some((p) => p.id === id)) throw new Error("Could not create a unique profile ID.");
   return {
@@ -65,9 +75,37 @@ export function createProfile(
   };
 }
 
-export function safeLoadProfiles(): FamilyProfile[] {
-  try { return deserializeProfiles(window.localStorage.getItem(PROFILE_STORAGE_KEY)); }
-  catch { return []; }
+/** Never replace unreadable preferences or a catalog updated by another window. */
+export function openProfileStore() {
+  let raw: string | null = null;
+  let profiles: FamilyProfile[] = [];
+  let readable = false;
+  try {
+    raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    profiles = deserializeProfiles(raw);
+    const original: unknown = raw === null ? [] : JSON.parse(raw);
+    readable = Array.isArray(original) && original.length === profiles.length;
+  } catch { /* Session-only changes remain available. */ }
+  return {
+    profiles,
+    save(next: FamilyProfile[], selectedId: string) {
+      if (!readable) return false;
+      try {
+        const storage = window.localStorage;
+        if (storage.getItem(PROFILE_STORAGE_KEY) !== raw) return false;
+        if (next !== profiles) {
+          const updated = JSON.stringify(next);
+          storage.setItem(PROFILE_STORAGE_KEY, updated);
+          raw = updated;
+          profiles = next;
+        }
+        if (storage.getItem(ACTIVE_PROFILE_KEY) !== selectedId && (selectedId || raw !== null)) {
+          storage.setItem(ACTIVE_PROFILE_KEY, selectedId);
+        }
+        return true;
+      } catch { return false; }
+    },
+  };
 }
 
 export function safeActiveId(profiles: readonly FamilyProfile[]): string {
@@ -76,16 +114,6 @@ export function safeActiveId(profiles: readonly FamilyProfile[]): string {
     return profiles.some((p) => p.id === preferred) ? preferred! : (profiles[0]?.id ?? "");
   } catch {
     return profiles[0]?.id ?? "";
-  }
-}
-
-export function saveProfiles(profiles: readonly FamilyProfile[], selectedId: string): void {
-  try {
-    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles));
-    window.localStorage.setItem(ACTIVE_PROFILE_KEY, selectedId);
-  } catch {
-    // WebView localStorage can be blocked. Family profiles still work for this session;
-    // callers should communicate that persistence may be unavailable.
   }
 }
 

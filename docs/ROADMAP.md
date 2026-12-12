@@ -30,41 +30,52 @@
 
 **Exit gate:** GitHub Windows and frontend success; completed as technical development baseline, not a production release.
 
-## Phase 2 — v0.3.x: Family identities and both import formats (CURRENT)
+## Phase 2 — v0.3.x: Family identities and both import formats
+
+The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/runs/48936672034) passed Windows compilation and the [local synthetic acceptance exercise](PREVIEW-0.3.1-QA.md). The following checklist also records follow-up work in 0.4.0.
 ### 2A — Product/brand contracts
 - [x] Define brand, semantic palette, typography, layout, tone and family identity cues in `docs/BRAND_GUIDE.md`.
 - [x] Define permissions/data ownership, sharing defaults, and actual security boundary in `docs/FAMILY_ARCHITECTURE.md`.
 - [x] HTML/JSON common model and support levels in `docs/IMPORT_FORMATS.md`.
 
 ### 2B — Family profile foundations
-- [ ] First-run personal vs family library chooser; create, rename and switch local profiles.
-- [ ] Per-profile archive ownership: explicit import target, no automatic cross-profile merging.
-- [ ] Persist profile metadata and index scope locally; prevent stale async import from switching owner.
+- [x] Create, rename and switch local profiles. Save profile metadata when local storage is available.
+- [ ] First-run personal vs family library chooser.
+- [x] Bind imports to the selected profile before opening the picker and reset filters on switches and replacements.
+- [ ] Persist profile-specific indexes after the storage design review in phase 3.
 - [ ] No private data in shared global search, logs, temp files or test fixtures.
-- [ ] UI distinguishes organizational profiles from actual encrypted/password-protected vaults.
-- [ ] Profile deletion requires confirmation, scope warning and backup guidance.
+- [x] UI distinguishes organizational profiles from actual encrypted/password-protected vaults.
+- [x] Profile deletion requires confirmation, scope warning and backup guidance.
 
 ### 2C — HTML + JSON adapters
-- [ ] Auto-detect HTML vs JSON inside ZIP; provide a preview of detected/unsupported sections.
-- [ ] Safe HTML parser (DOM/text, **never** render imported HTML in live WebView).
-- [ ] Extract representative HTML posts, Messenger threads and account/activity entries with timestamps and provenance.
+- [x] Detect HTML, JSON and mixed ZIP content and report file counts, skipped files and preview records.
+- [x] Parse HTML as native DOM/text and extract selected post, Messenger and account layouts.
+- [x] Report each text read limit separately, distinguish invalid files from readable HTML without preview records, and skip empty conversations.
+- [x] Surface ZIP source paths on posts, messages and activity records. Flag unrecognized HTML layouts.
+- [ ] Distinguish additional export layouts and variants with versioned fixtures.
+- [x] Compare normalized posts, messages and search activity across paired synthetic HTML and JSON exports.
 - [ ] Keep JSON adapter working; normalized output identical by category across formats.
-- [ ] Synthetic fixture matrix for both export formats, missing/ambiguous timestamps, archived threads and multiple parts.
-- [ ] Import health screen: what was found, imported, skipped, incompatible and why.
+- [x] Synthetic fixtures for HTML and JSON, unknown dates, Unicode, archived JSON threads and multiple parts in one ZIP.
+- [x] Add a filterable import report with per-file counts, skip reasons and an explicit detail limit.
 
 **Exit gate:** A family of 3+ profiles can import *different* HTML and JSON synthetic exports without data mixing; core screens populated from both. Rust/frontend tests and an on-demand Windows milestone compile green.
 
-## Phase 3 — v0.4.x: Durable local library and search
+## Phase 3 — v0.4.x onward: Durable local library and search (IN PROGRESS)
+
+The [0.4.0 Windows baseline](https://github.com/MieleMadness/offline/actions/runs/48939099454) passed installation, upgrade and uninstall checks. The 0.5.1 preview continues import recovery and distribution work. Persistent indexes and media playback are still planned.
 - [ ] Profile-scoped SQLite schema, migrations, backups and import/source provenance.
 - [ ] Multiple ZIPs/parts per person and cross-format duplicate detection with review.
 - [ ] Fast full-text search by person, content, date, source and category.
-- [ ] Incremental/background import with progress, cancellation, retry and resource budgets.
+- [x] Run bounded import off the UI thread using one open ZIP.
+- [x] Show per-pass progress, support cancellation between ZIP members and preserve the last successful preview.
+- [x] Avoid overwriting damaged profile catalogs or a newer catalog detected before saving.
+- [ ] Resume a partial import safely. Current retries start from the beginning.
 - [ ] Preserve archive originals; notify if a moved/missing file affects previews.
 - [ ] Strong per-profile storage/access boundaries. Formal security design before storing sensitive records persistently.
 
 **Exit gate:** Reboot/reopen retains distinct profiles and indexes; large synthetic datasets are indexed without hangs/leaks.
 
-## Phase 4 — v0.5.x: Rich social feed and memories
+## Phase 4 — Rich social feed and memories (PLANNED)
 - [ ] Real images/videos from local archive with verified archive paths, MIME validation and thumbnail caching.
 - [ ] Date/person/year filters, post expansion, albums, reels/stories/check-ins where present.
 - [ ] Comments/reactions when exported and supported; clear provenance and missing-data messages.
@@ -75,7 +86,8 @@
 
 ## Phase 5 — v0.6.x: Conversations and connections
 - [ ] Messenger conversation history complete with sender, dates, media attachments and thread parts.
-- [ ] Search across people/conversations; filter by date, attachments and participant.
+- [x] Search imported conversations, senders and text. Page through imported history.
+- [ ] Add date, attachment and participant filters.
 - [ ] Friend/follower/group/event relationship views from exported data.
 - [ ] Conversation output (readable HTML/PDF/text) for the archive owner; no accidental sharing.
 - [ ] Explicit missing encrypted-chat warnings and documented import limitations.
@@ -104,17 +116,22 @@
 - [ ] More Facebook export vintages, HTML layouts and JSON schemas; multiple selected data categories; multipart ZIP.
 - [ ] Documented compatibility matrix with synthetic fixtures, safe fallbacks and accuracy checks.
 - [ ] 10k/100k+ content performance benchmarks, thumbnail budgets, search scale and stress tests.
-- [ ] Browser-like accessibility audit, dark/light focus and contrast, 900/1280/1440 resolutions.
+- [x] Automated Edge accessibility, contrast, focus and overflow checks across 900/1280/1440 layouts in both themes, including simulated zoom.
+- [ ] Verify native text scaling, full keyboard flow, focus visibility and screen reader announcements on Windows.
 - [ ] Backup/restore testing, corrupted archive and crash recovery, disk-space management.
 - [ ] Developer-facing instructions and end-user help for every feature.
 
 **Exit gate:** User acceptance against representative redacted exports and offline-first security checklist.
 
 ## Phase 9 — v1.0.0: Public desktop release
+- [x] Configure MieleMadness publisher metadata and add unsigned NSIS and MSIX packaging checks to the opt-in Windows workflow.
+- [x] Adopt the custom no-sale license and include committed source and dependency notices in Windows packaging.
+- [x] Select Microsoft Store MSIX signing and document [Partner Center setup](STORE.md).
+- [ ] Reserve the Store identity and test the signed Store build, including offline startup and update behavior.
 - [ ] Windows installer, icon, publisher details, code signing (when available), reproducible release workflow and checksum.
-- [ ] App license decided; third-party skill licenses and bundled runtime attribution retained.
+- [ ] Complete redistribution review for third-party tools, runtime and notices.
 - [ ] Manual multi-profile acceptance, HTML+JSON acceptance, security/privacy audit, accessibility and uninstall/backup tests.
-- [ ] User guide, supported-format matrix, changelog and issue templates.
+- [x] Add a [user guide](USER_GUIDE.md), [privacy notice](PRIVACY.md), preview format matrix, changelog and bug report template.
 - [ ] Release only when GitHub and local Windows gates are green; label known limitations transparently.
 
 ## Beyond 1.0 (optional, not a prerequisite)
@@ -123,4 +140,7 @@
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
 ## Next coding order
-**First** profile-scoped import ownership and basic profile management. **Then** HTML adapter + common data model. **Then** write regression tests covering family isolation and HTML/JSON parity. Branch per cohesive milestone, batch dependent changes locally, keep Windows CI opt-in until release check. Issue trackers: #5 media, #6 Facebook compatibility, #7 visual acceptance.
+1. Finish the [0.5.1 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
+2. Expand paired HTML/JSON fixtures (#6) to more layouts and test large archives before raising preview limits.
+3. Review profile storage, backup and deletion semantics before implementing SQLite. Keep archive content in memory meanwhile.
+4. Add verified local media previews (#5) after source provenance is reliable.
