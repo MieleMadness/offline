@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## v0.36.3 · Isolated WebView2 test host
+
+The [0.36.2 retry](https://github.com/MieleMadness/offline/actions/runs/49017749481) started WebView2 but the local test connection was refused on the hosted runner. Use the WebView2 controller on a separate test build with a fresh fictional profile. Run the same workspace assertions as the local harness and test the packaged release independently.
+
 ## v0.36.2 · Windows verification retry
 
 The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49016294513) passed frontend, native, portable, install, upgrade, launch, uninstall and MSIX checks. Its final debug WebView2 connection timed out. Require both Windows jobs on the new revision before declaring a baseline.

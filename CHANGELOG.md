@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.36.3 · Windows test host (unreleased)
+
+- Run the synthetic workspace checks in a dedicated WebView2 test host on CI. Keep the local screenshot harness and the independent Windows installer checks.
+
 ## v0.36.2 · Windows verification retry (unreleased)
 
 - Give the synthetic workspace checks a fresh Windows runner. Report startup and target discovery failures separately. Keep the full install and upgrade rehearsal on its own runner.

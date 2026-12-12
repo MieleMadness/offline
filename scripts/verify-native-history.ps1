@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [string]$NodeExe='node',
     [switch]$WorkspaceLifecycle,
+    [switch]$InProcess,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
@@ -9,7 +10,11 @@ $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $expectedVersion=(Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 $metadata=(Get-Item -LiteralPath $nativeExe).VersionInfo
-if((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
+if ($InProcess) {
+    if ($nativeExe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$' -or $ScreenshotDirectory) {
+        throw 'Use the debug workspace_qa example without screenshot capture.'
+    }
+} elseif((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
     throw 'Use the current Offline debug executable built with scripts/native-history-qa.tauri.json.'
 }
 $qaRoot=Join-Path ([IO.Path]::GetTempPath()) ('offline-native-history-'+[guid]::NewGuid().ToString())
@@ -37,16 +42,32 @@ try {
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
 $saved=@{}
-foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE')) {
+foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE','OFFLINE_SYNTHETIC_ROOT')) {
     $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
 }
 try {
-    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-    $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1 --disable-gpu"
     $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview'
     $env:OFFLINE_FACE_TEST_CACHE=Join-Path $qaRoot 'unused-model-cache'
     $stderr=Join-Path $qaRoot 'startup.log'
+    if ($InProcess) {
+        $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
+        $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
+        try {
+            if (!$owned.WaitForExit(150000)) { throw 'Workspace test timed out' }
+            $owned.WaitForExit()
+            if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
+                throw "Workspace test failed with exit code $($owned.ExitCode)"
+            }
+        } finally {
+            if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+            Get-Content -LiteralPath $stderr -Tail 50
+        }
+        return
+    }
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1 --disable-gpu"
     $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
     try {
         $mode=if($WorkspaceLifecycle) { 'workspace' } else { 'history' }

@@ -16,19 +16,35 @@ const fingerprint = async () => {
 const expected=await fingerprint(), owner='fictional-native-history-owner', epoch='12345678-1234-4234-8234-123456789abc';
 const scope={owner,epoch,expected};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let page, discovery='No response';
-for(let i=0;i<180&&!page;i++) {
-  try {
-    const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)});
-    const targets=await response.json();
-    page=targets.find(item=>item.type==='page'&&/^https?:\/\/tauri\.localhost(?:\/|$)/.test(item.url));
-    discovery=`HTTP ${response.status}, ${targets.length} targets, ${targets.filter(t=>t.type==='page').length} pages`;
-  } catch (error) { discovery=error.cause?.code??error.name; }
-  if(!page)await delay(250);
+async function connect() {
+  if(port==='in-process') {
+    // The Windows test binary owns these pipes and only its own WebView2.
+    const {createInterface}=await import('node:readline');
+    const stream=createInterface({input:process.stdin});
+    const transport={
+      send:message=>process.stdout.write(message+'\n'),
+      close:()=>{stream.close();process.stdin.destroy()},
+    };
+    stream.on('line',data=>transport.onmessage({data}));
+    stream.on('close',()=>transport.onclose?.());
+    return transport;
+  }
+  let page, discovery='No response';
+  for(let i=0;i<180&&!page;i++) {
+    try {
+      const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)});
+      const targets=await response.json();
+      page=targets.find(item=>item.type==='page'&&/^https?:\/\/tauri\.localhost(?:\/|$)/.test(item.url));
+      discovery=`HTTP ${response.status}, ${targets.length} targets, ${targets.filter(t=>t.type==='page').length} pages`;
+    } catch (error) { discovery=error.cause?.code??error.name; }
+    if(!page)await delay(250);
+  }
+  assert.ok(page,'Owned Offline WebView2 must start. Last discovery result: '+discovery);
+  const socket=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+  return socket;
 }
-assert.ok(page,'Owned Offline WebView2 must start. Last discovery result: '+discovery);
-const socket=new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+const socket=await connect();
 let sequence=0;const requests=new Map();
 socket.onmessage=event=>{
   const message=JSON.parse(event.data),entry=requests.get(message.id);if(!entry)return;
@@ -206,5 +222,5 @@ try {
     }
   }
   assert.equal(await fingerprint(),expected,'UI acceptance must also preserve the original fictional ZIP');
-  console.log(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
+  (port==='in-process'?console.error:console.log)(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
 } finally {socket.close()}
