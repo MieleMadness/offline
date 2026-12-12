@@ -1,5 +1,10 @@
 # Offline — Product Roadmap
 
+## Shared native photo engine · local integration
+
+- [x] Build a [pinned CPU adapter](NATIVE_PHOTO_ADAPTER.md) against the verified ZIP reader and compare generated image and query results with Open Photo.
+- [ ] Review worker integration and memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
+
 ## v0.36.3 · Isolated WebView2 test host
 
 The [0.36.2 retry](https://github.com/MieleMadness/offline/actions/runs/49017749481) started WebView2 but the local test connection was refused on the hosted runner. Use the WebView2 controller on a separate test build with a fresh fictional profile. Run the same workspace assertions as the local harness and test the packaged release independently.

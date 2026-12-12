@@ -1,0 +1,39 @@
+//! Cargo's lockfile records path dependencies by version only. Check the actual
+//! inputs as well, even when the preparation step was skipped on a rebuild.
+use sha2::{Digest, Sha256};
+use std::{fs, path::Path};
+
+const INPUTS: &[(&str, &str)] = &[
+    (
+        "miele-photo-ai-core/Cargo.toml",
+        "bd86bf6da2c011d031f92a340db8747e088bf159ffc646314e63e755be0caa4c",
+    ),
+    (
+        "miele-photo-ai-core/src/lib.rs",
+        "fca3924040083388717d25fb4d47587e3987a17028bbfd85c94807b907b00215",
+    ),
+    (
+        "miele-photo-ai-native/Cargo.toml",
+        "0f69655569b10132bc33462d59d69f279cc1505cf3fbfa146709c3b32929fae8",
+    ),
+    (
+        "miele-photo-ai-native/src/lib.rs",
+        "e50d204ba7dc14d96df4b58d443b78e59cf5a813a2d94b96861efac9e0686426",
+    ),
+    (
+        "miele-photo-ai-native/models/gemma-models.json",
+        "cc6a1bbdfcaaafd40c3f2c4fd644dea48c7ac4c30d8db44fc428fde23b55ed8b",
+    ),
+];
+fn main() {
+    let root = Path::new("../.open-photo");
+    println!("cargo:rerun-if-changed={}", root.display());
+    for (file, expected) in INPUTS {
+        let bytes = fs::read(root.join(file)).expect("run scripts/prepare-native-ai.mjs first");
+        assert_eq!(
+            format!("{:x}", Sha256::digest(bytes)),
+            *expected,
+            "unexpected Open Photo input: {file}"
+        );
+    }
+}

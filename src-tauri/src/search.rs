@@ -170,7 +170,7 @@ async fn rank(
         .collect())
 }
 
-fn validate_query(query: &str) -> Result<(), String> {
+pub(crate) fn validate_query(query: &str) -> Result<(), String> {
     if query.trim().is_empty() || query.len() > 1000 {
         return Err("Enter a query of at most 1000 UTF-8 bytes.".into());
     }

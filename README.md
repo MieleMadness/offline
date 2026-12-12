@@ -228,3 +228,7 @@ A pinned MediaPipe Universal Embedder adapter can perform text embeddings from *
 The approved, packaged EmbeddingGemma 2 text-and-vision adapter now supports **image embeddings** alongside text. For the current family's selected original ZIP, the app verifies its imported inventory before reading up to **24 JPEG/PNG photos per search**, bounded to 4 MiB and 25 megapixels each by a separate Rust AI-input gate. Images are compared to a text query using locally computed 768-dimensional vectors with progress and stop controls. Media is not extracted to disk or sent to a cloud inference service. The separately installed Ollama development fallback still supports up to eight photos.
 
 **This does not yet bundle actual weights or prove offline inference:** the default preview contains no approved model, and the MediaPipe path needs a vetted 440M asset, real WebView2 runtime tests, scaling and a signed air-gapped installer. See the [embedded AI acceptance plan](docs/EMBEDDED_AI.md).
+
+### Developer verification
+
+The [native photo adapter](docs/NATIVE_PHOTO_ADAPTER.md) exercises Open Photo’s pinned CPU engine with synthetic ZIP inputs. It is outside the default desktop build and leaves existing family libraries unchanged.

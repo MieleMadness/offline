@@ -10,6 +10,9 @@ rust-version = "1.92"
 name = "offline_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+native-ai-host = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

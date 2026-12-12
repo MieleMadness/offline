@@ -139,7 +139,7 @@ pub(crate) struct VerifiedSource {
 }
 
 impl VerifiedSource {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("The verified ZIP connection is closed.".into());
         }
@@ -199,7 +199,7 @@ impl MediaSources {
             .ok_or_else(|| "The verified ZIP connection is closed. Connect the original ZIP again.".into())
     }
 
-    fn close(&self, token: &str) {
+    pub(crate) fn close(&self, token: &str) {
         if let Ok(mut active) = self.active.lock() {
             if let Some(source) = active.remove(token) {
                 source.closed.store(true, Ordering::Release);

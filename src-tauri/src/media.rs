@@ -241,7 +241,7 @@ pub async fn list_archive_photos(
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveImage {
     mime: &'static str,
-    data: String,
+    pub(crate) data: String,
 }
 
 fn supported_mime(path: &str, bytes: &[u8]) -> Option<&'static str> {

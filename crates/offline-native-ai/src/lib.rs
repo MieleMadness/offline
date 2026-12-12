@@ -1,0 +1,161 @@
+//! Blocking, opt-in native photo retrieval. No IPC, storage or download path.
+use image::{DynamicImage, ImageDecoder, ImageFormat, Limits, RgbImage};
+use miele_photo_ai_core::{MODEL_KEY, OUTPUT_DIMENSIONS};
+use miele_photo_ai_native::{Checkpoint, Session, SessionOptions};
+use offline_lib::native_host::{validate_native_query, MediaSources};
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        OnceLock,
+    },
+};
+
+/// Distinct from Offline's saved 768-value spaces. No conversion from stored vectors.
+pub struct NativeVector([f32; OUTPUT_DIMENSIONS]);
+impl NativeVector {
+    pub fn space(&self) -> String {
+        format!("offline:archive-photo-v1:{MODEL_KEY}:oriented-v2")
+    }
+    pub fn values(&self) -> &[f32; OUTPUT_DIMENSIONS] {
+        &self.0
+    }
+    fn new(values: Vec<f32>) -> Result<Self, String> {
+        if values.len() != OUTPUT_DIMENSIONS || !values.iter().all(|v| v.is_finite()) {
+            return Err("Invalid native search result".into());
+        }
+        Ok(Self(
+            values.try_into().map_err(|_| "Invalid native dimensions")?,
+        ))
+    }
+}
+
+fn environment() -> Result<ort::environment::Environment, String> {
+    static ENV: OnceLock<Result<ort::environment::Environment, String>> = OnceLock::new();
+    ENV.get_or_init(|| {
+        ort::init()
+            .with_name("Offline")
+            .with_telemetry(false)
+            .build()
+            .map_err(|e| e.to_string())
+    })
+    .clone()
+}
+
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+struct Lease;
+impl Lease {
+    fn acquire() -> Result<Self, String> {
+        ACTIVE
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "Native photo search is busy")?;
+        Ok(Self)
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+fn oriented(mut decoder: impl ImageDecoder) -> Result<RgbImage, String> {
+    let (w, h) = decoder.dimensions();
+    if w == 0 || h == 0 || w > 20_000 || h > 20_000 || u64::from(w) * u64::from(h) > 25_000_000 {
+        return Err("Image outside native photo limits".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(20_000);
+    limits.max_image_height = Some(20_000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    decoder.set_limits(limits).map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut image = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    image.apply_orientation(orientation);
+    Ok(image.into_rgb8())
+}
+
+fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
+    let input = Cursor::new(bytes);
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Png) => {
+            let png = image::codecs::png::PngDecoder::new(input).map_err(|e| e.to_string())?;
+            if png.is_apng().map_err(|e| e.to_string())? {
+                return Err("Animated PNG is not supported for native photo search".into());
+            }
+            oriented(png)
+        }
+        Ok(ImageFormat::Jpeg) => {
+            oriented(image::codecs::jpeg::JpegDecoder::new(input).map_err(|e| e.to_string())?)
+        }
+        _ => Err("Expected a JPEG or PNG image".into()),
+    }
+}
+
+/// One CPU session for one connected source. Drop graphs before releasing the lease.
+/// The owner checks its workspace generation and cancellation at every checkpoint.
+pub struct PhotoSearch<'a> {
+    session: Session,
+    sources: &'a MediaSources,
+    token: String,
+    _lease: Lease,
+}
+impl<'a> PhotoSearch<'a> {
+    pub fn load(
+        sources: &'a MediaSources,
+        token: &str,
+        bundle: &Path,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        sources.check_native(token)?;
+        let lease = Lease::acquire()?;
+        let session = Session::load_checked(
+            bundle,
+            SessionOptions::new(true, 1)?,
+            environment,
+            |point| {
+                check(point)?;
+                sources.check_native(token)
+            },
+        )?;
+        Ok(Self {
+            session,
+            sources,
+            token: token.into(),
+            _lease: lease,
+        })
+    }
+    pub fn query(
+        &mut self,
+        text: &str,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<NativeVector, String> {
+        validate_native_query(text)?;
+        let vector = self.session.query_checked(text, |point| {
+            check(point)?;
+            self.sources.check_native(&self.token)
+        })?;
+        NativeVector::new(vector)
+    }
+    pub fn photo(
+        &mut self,
+        member: &str,
+        index: usize,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<NativeVector, String> {
+        check(Checkpoint::PrepareImage)?;
+        let bytes = self.sources.native_photo(&self.token, member, index)?;
+        check(Checkpoint::PrepareImage)?;
+        self.sources.check_native(&self.token)?;
+        let rgb = decode(&bytes)?;
+        let vector =
+            self.session
+                .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), |point| {
+                    check(point)?;
+                    self.sources.check_native(&self.token)
+                })?;
+        NativeVector::new(vector)
+    }
+}
+#[cfg(test)]
+mod tests;

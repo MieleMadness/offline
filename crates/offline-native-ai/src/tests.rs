@@ -1,0 +1,202 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{fs, io::Write, path::PathBuf};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+struct Fixture {
+    path: PathBuf,
+    hash: String,
+}
+impl Fixture {
+    fn create() -> Self {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (index, (w, h)) in [(64, 64), (240, 80), (48, 192)].into_iter().enumerate() {
+            let image = RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb(match index {
+                    0 => [255, 0, 0],
+                    1 => [(x * 255 / (w - 1)) as u8, (y * 255 / (h - 1)) as u8, 64],
+                    _ if (x / 8 + y / 8) % 2 == 0 => [255; 3],
+                    _ => [0; 3],
+                })
+            });
+            let mut png = Cursor::new(Vec::new());
+            image.write_to(&mut png, ImageFormat::Png).unwrap();
+            zip.start_file(format!("photos/{index}.png"), SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(png.get_ref()).unwrap();
+        }
+        zip.start_file("photos/large.png", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&vec![0; 4 * 1024 * 1024 + 1]).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        let path = std::env::temp_dir().join(format!(
+            "offline-native-{}-{}.zip",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::File::create_new(&path)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        Self {
+            path,
+            hash: format!("{:x}", Sha256::digest(&bytes)),
+        }
+    }
+    fn path(&self) -> &str {
+        self.path.to_str().unwrap()
+    }
+    fn connect(&self, sources: &MediaSources) -> String {
+        sources.connect_native(self.path(), &self.hash).unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let bytes = fs::read(&self.path).unwrap();
+        assert_eq!(format!("{:x}", Sha256::digest(bytes)), self.hash);
+        fs::remove_file(&self.path).unwrap();
+    }
+}
+#[test]
+fn admission_rejects_wrong_archive_owner_member_and_closed_token() {
+    let f = Fixture::create();
+    let sources = MediaSources::default();
+    assert!(sources.connect_native(f.path(), &"0".repeat(64)).is_err());
+    let token = f.connect(&sources);
+    let photo = |host: &MediaSources, path: &str, index| host.native_photo(&token, path, index);
+    assert!(photo(&MediaSources::default(), "photos/0.png", 0).is_err());
+    assert!(photo(&sources, "photos/0.png", 1).is_err());
+    assert!(photo(&sources, "photos/large.png", 3)
+        .unwrap_err()
+        .contains("4 MiB"));
+    let bytes = photo(&sources, "photos/0.png", 0).unwrap();
+    assert_eq!(decode(&bytes).unwrap().dimensions(), (64, 64));
+    sources.close_native(&token);
+    assert!(photo(&sources, "photos/0.png", 0).is_err());
+}
+#[test]
+fn incompatible_vectors_and_oversized_inputs_are_rejected() {
+    assert!(NativeVector::new(vec![0.; 768]).is_err());
+    assert!(NativeVector::new(vec![f32::NAN; 512]).is_err());
+    assert!(decode(b"GIF89a").is_err());
+    assert!(validate_native_query(&"é".repeat(501)).is_err());
+    assert!(miele_photo_ai_core::validate_query(&"x".repeat(501)).is_err());
+}
+#[test]
+fn cancellation_precedes_bundle_access_and_releases_admission() {
+    let f = Fixture::create();
+    let sources = MediaSources::default();
+    let token = f.connect(&sources);
+    for _ in 0..2 {
+        let error = PhotoSearch::load(&sources, &token, Path::new("unused"), |_| {
+            Err("cancelled".into())
+        })
+        .err()
+        .unwrap();
+        assert_eq!(error, "cancelled");
+    }
+}
+
+fn compare(reference: &serde_json::Value, actual: &NativeVector) -> f64 {
+    let values = reference.as_array().unwrap();
+    assert_eq!(values.len(), 512);
+    let mut delta = 0_f64;
+    for (expected, actual) in values.iter().zip(actual.values()) {
+        let expected = expected.as_f64().unwrap();
+        assert!(expected.is_finite());
+        delta = delta.max((expected - f64::from(*actual)).abs());
+    }
+    assert!(delta <= 1e-5, "component difference {delta}");
+    delta
+}
+
+#[test]
+#[ignore = "requires local verified Gemma and Open Photo generated phase report"]
+fn synthetic_open_photo_parity() {
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let reference: serde_json::Value = serde_json::from_slice(
+        &fs::read(std::env::var_os("OFFLINE_TEST_PARITY").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reference["kind"], "native-gemma-phase-profile");
+    assert_eq!(reference["schema"], 2);
+    assert_eq!(reference["syntheticOnly"], true);
+    assert_eq!(reference["bundleReverified"], true);
+    assert_eq!(reference["device"], "cpu");
+    assert_eq!(reference["intraThreads"], 1);
+    assert_eq!(reference["key"], format!("{MODEL_KEY}:oriented-v2"));
+    assert_eq!(reference["cases"].as_array().unwrap().len(), 3);
+    let f = Fixture::create();
+    let sources = MediaSources::default();
+    let token = f.connect(&sources);
+    let mut engine = PhotoSearch::load(&sources, &token, &bundle, |_| Ok(())).unwrap();
+    assert!(PhotoSearch::load(&sources, &token, &bundle, |_| panic!(
+        "second session admitted"
+    ))
+    .err()
+    .unwrap()
+    .contains("busy"));
+    let mut max_delta = 0_f64;
+    for (index, text) in [
+        "a completely red square",
+        "a colorful gradient landscape",
+        "a black and white checkerboard",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let case = &reference["cases"][index];
+        let member = format!("photos/{index}.png");
+        let pixels = decode(&sources.native_photo(&token, &member, index).unwrap()).unwrap();
+        assert_eq!(case["index"], index);
+        assert_eq!(case["width"], pixels.width());
+        assert_eq!(case["height"], pixels.height());
+        assert_eq!(
+            case["rgbSha256"],
+            format!("{:x}", Sha256::digest(pixels.as_raw()))
+        );
+        let photo = engine.photo(&member, index, |_| Ok(())).unwrap();
+        let query = engine.query(text, |_| Ok(())).unwrap();
+        assert_eq!(photo.space(), query.space());
+        assert_ne!(photo.space(), reference["key"].as_str().unwrap());
+        max_delta = max_delta
+            .max(compare(&case["image"], &photo))
+            .max(compare(&case["query"], &query));
+        println!("pair {index} maximum cumulative component delta {max_delta}");
+    }
+    let cancelled = engine.photo("photos/0.png", 0, |point| match point {
+        Checkpoint::VisionFinished => Err("cancelled".into()),
+        Checkpoint::ImageText => panic!("image text ran after cancellation"),
+        _ => Ok(()),
+    });
+    assert_eq!(cancelled.err().unwrap(), "cancelled");
+    compare(
+        &reference["cases"][0]["query"],
+        &engine.query("a completely red square", |_| Ok(())).unwrap(),
+    );
+    let stale = engine.query("revoke source", |point| {
+        if point == Checkpoint::QueryFinished {
+            sources.close_native(&token);
+        }
+        Ok(())
+    });
+    assert!(stale.err().unwrap().contains("closed"));
+    miele_photo_ai_native::verify_bundle(&bundle).unwrap();
+}
+
+#[test]
+fn jpeg_orientation_is_applied_before_rgb_conversion() {
+    let mut image = RgbImage::new(6, 3);
+    image.fill(123);
+    let mut jpeg = Cursor::new(Vec::new());
+    image.write_to(&mut jpeg, ImageFormat::Jpeg).unwrap();
+    let mut bytes = jpeg.into_inner();
+    assert_eq!(decode(&bytes).unwrap().dimensions(), (6, 3));
+    // EXIF orientation 6 (quarter turn), little-endian TIFF with one tag.
+    let exif=b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00";
+    bytes.splice(2..2, exif.iter().copied());
+    assert_eq!(decode(&bytes).unwrap().dimensions(), (3, 6));
+}

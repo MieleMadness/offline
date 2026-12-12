@@ -1,5 +1,9 @@
 # Changelog
 
+## Local engineering verification
+
+- Add a separate, opt-in native photo search adapter for generated cross-app checks. The standard backend and saved indexes are unchanged. See [adapter scope](docs/NATIVE_PHOTO_ADAPTER.md).
+
 ## v0.36.3 · Windows test host (unreleased)
 
 - Run the synthetic workspace checks in a dedicated WebView2 test host on CI. Keep the local screenshot harness and the independent Windows installer checks.

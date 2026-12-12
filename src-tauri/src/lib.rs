@@ -6,6 +6,8 @@ mod media;
 mod social;
 mod faces;
 mod import_job;
+#[cfg(feature = "native-ai-host")]
+pub mod native_host;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
