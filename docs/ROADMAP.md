@@ -4,6 +4,28 @@
 **Primary platform:** Windows desktop, local-only.  
 **Release discipline:** Follow Open-Photo's existing rule. After a **verified green milestone**, the next feature phase increments the 0.x minor by **+0.1** (0.2.0 → 0.3.0). If a phase's build goes red, fix it with a **+0.0.1 patch** (0.3.0 → 0.3.1), not another minor jump. Keep `package.json`, Cargo, Tauri, workflow labels, docs and release tags in sync. Do not call a partial frontend check a green Windows build.
 
+## Integration priorities for December 12, 2026
+
+Offline is a development preview. Start integration from [0.36.1 with verified ZIP reads](https://github.com/MieleMadness/offline/commit/c2c17d6b351e8f0527a86e48424d7399a05dfa72). The default branch still contains the [0.3.0 preview](https://github.com/MieleMadness/offline/commit/58bb138ff0eb4088e3ee78de3000aa778aa4ce69). No single build has passed all of the checks below.
+
+### What the evidence covers
+
+| Revision | Verified scope | Work still open |
+| --- | --- | --- |
+| [Combined 0.36.1](https://github.com/MieleMadness/offline/commit/ca9562e1ae5ce480a53000d0c8a74ea0e5014179) | Combines [#41](https://github.com/MieleMadness/offline/pull/41) and [#42](https://github.com/MieleMadness/offline/pull/42). Local verification recorded 204 frontend and 78 Rust passes, two ignored Rust tests and a Windows executable. | Encrypted saved batches are readable. Ordinary imports, timeline, messages and search still use previews. The [#42 workflow](https://github.com/MieleMadness/offline/actions/runs/47008501812) skipped native checks. |
+| [ZIP review](https://github.com/MieleMadness/offline/commit/c2c17d6b351e8f0527a86e48424d7399a05dfa72) | Three focused Windows tests passed. A separate synthetic test exercised two readers, 32 reads, closure and an unchanged source hash. | [Reconnect](https://github.com/MieleMadness/offline/blob/c2c17d6b351e8f0527a86e48424d7399a05dfa72/src/SocialApp.tsx#L382-L400) still compares inventory. Gallery, inline images and image search can reopen a path. The focused checks do not establish installer readiness. |
+| [0.5.1 packaging, #43](https://github.com/MieleMadness/offline/pull/43) | [Windows CI](https://github.com/MieleMadness/offline/actions/runs/48942070488) passed frontend, native import, portable ZIP, NSIS install and upgrade, WebView2, uninstall and unsigned MSIX checks. | Session previews on this branch lack the encrypted workspace features. The packaging and ZIP branches changed 27 files in common. Review the changes individually and rerun the checks together. |
+
+### Implementation order
+
+1. **Verify the original ZIP for every media read.** Bind reconnect, gallery, inline images and AI search to the active workspace and SHA-256 verified file. Reject a replacement with the same names and sizes. Test locking, switching profiles, cancellation and late results with synthetic archives. Keep originals read-only. See [#3](https://github.com/MieleMadness/offline/issues/3), [#5](https://github.com/MieleMadness/offline/issues/5) and [#9](https://github.com/MieleMadness/offline/issues/9).
+2. **Establish a combined Windows baseline.** Bring across import progress and cancellation, accessibility, packaging and notices from #43 in focused changes. Compare [index checkpoints](https://github.com/MieleMadness/offline/commit/7d9f1f62e75fb093f1aeaae800fcd40034d40533) with existing recovery before porting missing behavior. Run frontend, locked Rust, native UI and installer lifecycle checks on the same revision. Record results before retiring any superseded proposals.
+3. **Complete history import and browsing.** Add explicit start, pause, resume and coverage reporting. Test interrupted imports and recovery before enabling full history. Page timeline, conversations and search across saved batches. Measure large archives and expand paired HTML and JSON fixtures. See [#2](https://github.com/MieleMadness/offline/issues/2), [#6](https://github.com/MieleMadness/offline/issues/6) and [#10](https://github.com/MieleMadness/offline/issues/10).
+4. **Finish media and family workflows.** Verify inline photos, video support, resumable indexing and duplicate review. Keep sharing opt-in and test revocation under [#11](https://github.com/MieleMadness/offline/issues/11).
+5. **Qualify a release.** Complete [Windows accessibility](https://github.com/MieleMadness/offline/issues/7), offline behavior, privacy, restore, compatibility, redistribution and signing checks. Test an installed upgrade and recovery with synthetic profiles before public distribution.
+
+The milestones below preserve the original plan and branch-specific checklists. Use the priorities above for current sequencing. Assign the next feature version after the combined baseline passes.
+
 ## Design principles
 - **Social feed first:** Users browse posts, memories, people and dates; raw ZIP names are a secondary troubleshooting area.
 - **Family ready:** Every archive belongs to one profile; private by default. Optional shared memories are opt-in.
@@ -122,5 +144,5 @@
 - Offline-only semantic AI discovery, duplicates and contextual memory search with opt-in local models.
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
-## Next coding order
+## Original preview coding order (historical)
 **First** profile-scoped import ownership and basic profile management. **Then** HTML adapter + common data model. **Then** write regression tests covering family isolation and HTML/JSON parity. Branch per cohesive milestone, batch dependent changes locally, keep Windows CI opt-in until release check. Issue trackers: #5 media, #6 Facebook compatibility, #7 visual acceptance.
