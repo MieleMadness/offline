@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## v0.36.2 · Windows verification retry
+
+The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49016294513) passed frontend, native, portable, install, upgrade, launch, uninstall and MSIX checks. Its final debug WebView2 connection timed out. Require both Windows jobs on the new revision before declaring a baseline.
+
 ## 02 · Integrate Windows packaging and cancellation (unreleased)
 
 - [x] Adapt [#43](https://github.com/MieleMadness/offline/pull/43) to the verified ZIP branch. Add cancellable SHA-256, inventory and preview work. Protect newer profile catalogs and retain encrypted recovery.

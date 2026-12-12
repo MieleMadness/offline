@@ -43,14 +43,24 @@ foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FO
 try {
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1 --disable-gpu"
     $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview'
     $env:OFFLINE_FACE_TEST_CACHE=Join-Path $qaRoot 'unused-model-cache'
-    $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden
+    $stderr=Join-Path $qaRoot 'startup.log'
+    $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
     try {
         $mode=if($WorkspaceLifecycle) { 'workspace' } else { 'history' }
         & $NodeExe (Join-Path $PSScriptRoot 'check-native-history.mjs') $port $fixture $mode $ScreenshotDirectory
-        if($LASTEXITCODE -ne 0) { throw 'Native history acceptance failed.' }
+        if($LASTEXITCODE -ne 0) {
+            $owned.Refresh()
+            if ($owned.HasExited) { Write-Warning "Offline exited with code $($owned.ExitCode)" }
+            else {
+                $children=@(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Where-Object { $_.Parent.Id -eq $owned.Id })
+                Write-Warning "Offline running with $($children.Count) WebView2 child processes."
+            }
+            if ($env:GITHUB_ACTIONS -eq 'true') { Get-Content -LiteralPath $stderr -Tail 16 }
+            throw 'Native history acceptance failed.'
+        }
     } finally {
         if(!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
     }

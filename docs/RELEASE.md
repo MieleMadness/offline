@@ -1,6 +1,6 @@
 # Windows rehearsal for the combined preview
 
-This is an unsigned engineering build. The application version stays at 0.36.1 until the combined baseline passes. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
+This is an unsigned engineering build. Patch 0.36.2 separates WebView2 workspace verification from the installer runner after the 0.36.1 hosted connection failure. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
 
 ## How to verify
 

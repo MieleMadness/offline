@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.36.2 · Windows verification retry (unreleased)
+
+- Give the synthetic workspace checks a fresh Windows runner. Report startup and target discovery failures separately. Keep the full install and upgrade rehearsal on its own runner.
+
 ## Unreleased · Windows packaging and import controls
 
 - Show progress during ZIP verification, inventory and preview parsing. Cancel from the workspace and discard late results without replacing the selected preview.

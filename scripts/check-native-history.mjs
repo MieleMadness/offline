@@ -16,13 +16,17 @@ const fingerprint = async () => {
 const expected=await fingerprint(), owner='fictional-native-history-owner', epoch='12345678-1234-4234-8234-123456789abc';
 const scope={owner,epoch,expected};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let page;
-for(let i=0;i<120&&!page;i++) {
-  try { page=(await(await fetch(`http://127.0.0.1:${port}/json`)).json()).find(item=>item.type==='page'&&/https?:\/\/tauri\.localhost\//.test(item.url)); }
-  catch { /* Owned WebView2 is starting. */ }
+let page, discovery='No response';
+for(let i=0;i<180&&!page;i++) {
+  try {
+    const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)});
+    const targets=await response.json();
+    page=targets.find(item=>item.type==='page'&&/^https?:\/\/tauri\.localhost(?:\/|$)/.test(item.url));
+    discovery=`HTTP ${response.status}, ${targets.length} targets, ${targets.filter(t=>t.type==='page').length} pages`;
+  } catch (error) { discovery=error.cause?.code??error.name; }
   if(!page)await delay(250);
 }
-assert.ok(page,'Owned Offline WebView2 must start');
+assert.ok(page,'Owned Offline WebView2 must start. Last discovery result: '+discovery);
 const socket=new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
 let sequence=0;const requests=new Map();
