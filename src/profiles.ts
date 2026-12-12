@@ -45,18 +45,28 @@ export function deserializeProfiles(raw: string | null): FamilyProfile[] {
   }
 }
 
+function uniqueName(existing: readonly FamilyProfile[], input: string): string {
+  const name = cleanProfileName(input);
+  if (!name) throw new Error("Enter a name for this family profile.");
+  if (existing.some((p) => p.displayName.toLocaleLowerCase() === name.toLocaleLowerCase())) {
+    throw new Error("A profile with that name already exists. Choose a unique name.");
+  }
+  return name;
+}
+
+export function renameProfile(existing: readonly FamilyProfile[], id: string, input: string): FamilyProfile[] {
+  const displayName = uniqueName(existing.filter(p => p.id !== id), input);
+  return existing.map(p => p.id === id ? { ...p, displayName } : p);
+}
+
 export function createProfile(
   existing: readonly FamilyProfile[],
   input: string,
   generateId: () => string,
   now: number,
 ): FamilyProfile {
-  const name = cleanProfileName(input);
-  if (!name) throw new Error("Enter a name for this family profile.");
+  const name = uniqueName(existing, input);
   if (existing.length >= 20) throw new Error("This preview supports up to 20 family profiles.");
-  if (existing.some((p) => p.displayName.toLocaleLowerCase() === name.toLocaleLowerCase())) {
-    throw new Error("A profile with that name already exists. Choose a unique name.");
-  }
   const id = generateId();
   if (!id || existing.some((p) => p.id === id)) throw new Error("Could not create a unique profile ID.");
   return {
@@ -79,13 +89,13 @@ export function safeActiveId(profiles: readonly FamilyProfile[]): string {
   }
 }
 
-export function saveProfiles(profiles: readonly FamilyProfile[], selectedId: string): void {
+export function saveProfiles(profiles: readonly FamilyProfile[], selectedId: string): boolean {
   try {
     window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profiles));
     window.localStorage.setItem(ACTIVE_PROFILE_KEY, selectedId);
+    return true;
   } catch {
-    // WebView localStorage can be blocked. Family profiles still work for this session;
-    // callers should communicate that persistence may be unavailable.
+    return false;
   }
 }
 

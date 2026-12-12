@@ -1,18 +1,18 @@
 import { AlertTriangle, CheckCircle2, FileArchive, FileCode2, FileText, Info } from "lucide-react";
-import { formatNumber } from "../archive";
-import type { ImportedArchive } from "../social-model";
+import { formatCount, formatNumber } from "../archive";
+import { meaningfulCount, type ImportedArchive } from "../social-model";
 
 export default function ImportSummary({ archive, ownerName }: { archive: ImportedArchive; ownerName: string }) {
   const { social } = archive;
-  const recognized = social.jsonFilesRead + social.htmlFilesRead;
+  const records = meaningfulCount(social);
   const skipped = social.filesSkipped;
   return (
     <section className="soc-import-summary" aria-label="Import details">
       <div className="soc-import-summary-title">
-        <CheckCircle2 size={19} aria-hidden="true"/>
+        {records ? <CheckCircle2 size={19} aria-hidden="true"/> : <AlertTriangle size={19} aria-hidden="true"/>}
         <div>
           <strong>{ownerName}'s archive preview</strong>
-          <span>{social.formatHint} content · Scanned locally from a read-only ZIP</span>
+          <span>{social.formatHint} · {records ? "Read-only ZIP" : "No preview records found. Check Archive files."}</span>
         </div>
       </div>
       <div className="soc-import-stat"><FileCode2 size={17} aria-hidden="true"/>
@@ -20,7 +20,7 @@ export default function ImportSummary({ archive, ownerName }: { archive: Importe
       <div className="soc-import-stat"><FileText size={17} aria-hidden="true"/>
         <span>{formatNumber(social.htmlFilesRead)} HTML</span></div>
       <div className="soc-import-stat"><FileArchive size={17} aria-hidden="true"/>
-        <span>{formatNumber(recognized)} files scanned</span></div>
+        <span>{formatCount(records, "preview record")}</span></div>
       {skipped > 0 && <div className="soc-import-stat soc-import-warning">
         <AlertTriangle size={17} aria-hidden="true"/>
         <span>{formatNumber(skipped)} skipped</span></div>}

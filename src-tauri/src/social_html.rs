@@ -23,6 +23,13 @@ fn first_text(node: ElementRef<'_>, selector: &Selector) -> String {
     node.select(selector).next().map(text).unwrap_or_default()
 }
 
+fn block_time(block: ElementRef<'_>, selector: &Selector) -> Option<i64> {
+    block.select(selector).find_map(|node| {
+        node.value().attr("datetime").and_then(time_from_html)
+            .or_else(|| time_from_html(&text(node)))
+    }).filter(|t| (0..=253_402_300_799).contains(t))
+}
+
 /// Some exports use human-readable local time without a zone.
 /// Interpret such timestamps as UTC for approximate sorting ONLY; source dates may differ
 /// from the display timezone. Avoid inventing timestamps when the format is ambiguous.
@@ -96,7 +103,7 @@ pub(super) fn ingest_html(
             thread.messages.push(Message {
                 id: format!("{path}#{index}"),
                 sender: if sender.is_empty() { "Unknown sender".into() } else { sender },
-                timestamp: time_from_html(&first_text(block, &timestamp)),
+                timestamp: block_time(block, &timestamp),
                 text: message,
                 attachments,
             });
@@ -114,7 +121,7 @@ pub(super) fn ingest_html(
             if content.is_empty() && attachments == 0 { continue; }
             posts.push(Post {
                 id: format!("{path}#{index}"),
-                timestamp: time_from_html(&first_text(block, &timestamp)),
+                timestamp: block_time(block, &timestamp),
                 author: if heading_text.is_empty() { None } else { Some(heading_text) },
                 text: content,
                 media_count: attachments,
@@ -138,7 +145,7 @@ pub(super) fn ingest_html(
         if title.is_empty() && detail.is_empty() { continue; }
         cat.records.push(DataRecord {
             title: if title.is_empty() { "Exported entry".into() } else { title },
-            detail, timestamp: time_from_html(&first_text(block, &timestamp)),
+            detail, timestamp: block_time(block, &timestamp),
             source_path: path.into(),
         });
         *record_total += 1;
@@ -148,6 +155,14 @@ pub(super) fn ingest_html(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uses_machine_dates_and_leaves_ambiguous_dates_unknown() {
+        let dom = Html::parse_fragment(r#"<article><time datetime="2020-01-01T01:00:00+01:00">Yesterday</time></article>"#);
+        assert_eq!(block_time(dom.root_element(), &select("time")), Some(1_577_836_800));
+        assert_eq!(time_from_html("01/02/03"), None);
+        assert_eq!(time_from_html(""), None);
+    }
 
     #[test]
     fn parses_familiar_html_post_cards() {

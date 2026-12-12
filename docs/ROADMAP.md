@@ -37,19 +37,21 @@
 - [x] HTML/JSON common model and support levels in `docs/IMPORT_FORMATS.md`.
 
 ### 2B — Family profile foundations
-- [ ] First-run personal vs family library chooser; create, rename and switch local profiles.
-- [ ] Per-profile archive ownership: explicit import target, no automatic cross-profile merging.
-- [ ] Persist profile metadata and index scope locally; prevent stale async import from switching owner.
+- [x] Create, rename and switch local profiles. Save profile metadata when local storage is available.
+- [ ] First-run personal vs family library chooser.
+- [x] Bind imports to the selected profile before opening the picker and reset filters on switches and replacements.
+- [ ] Persist profile-specific indexes after the storage design review in phase 3.
 - [ ] No private data in shared global search, logs, temp files or test fixtures.
-- [ ] UI distinguishes organizational profiles from actual encrypted/password-protected vaults.
-- [ ] Profile deletion requires confirmation, scope warning and backup guidance.
+- [x] UI distinguishes organizational profiles from actual encrypted/password-protected vaults.
+- [x] Profile deletion requires confirmation, scope warning and backup guidance.
 
 ### 2C — HTML + JSON adapters
-- [ ] Auto-detect HTML vs JSON inside ZIP; provide a preview of detected/unsupported sections.
-- [ ] Safe HTML parser (DOM/text, **never** render imported HTML in live WebView).
-- [ ] Extract representative HTML posts, Messenger threads and account/activity entries with timestamps and provenance.
+- [x] Detect HTML, JSON and mixed ZIP content and report file counts, skipped files and preview records.
+- [x] Parse HTML as native DOM/text and extract selected post, Messenger and account layouts.
+- [x] Report each text read limit separately, distinguish invalid files from readable HTML without preview records, and skip empty conversations.
+- [ ] Identify specific unsupported layouts and surface record provenance throughout the UI.
 - [ ] Keep JSON adapter working; normalized output identical by category across formats.
-- [ ] Synthetic fixture matrix for both export formats, missing/ambiguous timestamps, archived threads and multiple parts.
+- [x] Synthetic fixtures for HTML and JSON, unknown dates, Unicode, archived JSON threads and multiple parts in one ZIP.
 - [ ] Import health screen: what was found, imported, skipped, incompatible and why.
 
 **Exit gate:** A family of 3+ profiles can import *different* HTML and JSON synthetic exports without data mixing; core screens populated from both. Rust/frontend tests and an on-demand Windows milestone compile green.
@@ -58,7 +60,8 @@
 - [ ] Profile-scoped SQLite schema, migrations, backups and import/source provenance.
 - [ ] Multiple ZIPs/parts per person and cross-format duplicate detection with review.
 - [ ] Fast full-text search by person, content, date, source and category.
-- [ ] Incremental/background import with progress, cancellation, retry and resource budgets.
+- [x] Run bounded import off the UI thread using one open ZIP.
+- [ ] Add progress, cancellation during parsing and incremental retry.
 - [ ] Preserve archive originals; notify if a moved/missing file affects previews.
 - [ ] Strong per-profile storage/access boundaries. Formal security design before storing sensitive records persistently.
 
@@ -75,7 +78,8 @@
 
 ## Phase 5 — v0.6.x: Conversations and connections
 - [ ] Messenger conversation history complete with sender, dates, media attachments and thread parts.
-- [ ] Search across people/conversations; filter by date, attachments and participant.
+- [x] Search imported conversations, senders and text. Page through imported history.
+- [ ] Add date, attachment and participant filters.
 - [ ] Friend/follower/group/event relationship views from exported data.
 - [ ] Conversation output (readable HTML/PDF/text) for the archive owner; no accidental sharing.
 - [ ] Explicit missing encrypted-chat warnings and documented import limitations.
@@ -104,7 +108,8 @@
 - [ ] More Facebook export vintages, HTML layouts and JSON schemas; multiple selected data categories; multipart ZIP.
 - [ ] Documented compatibility matrix with synthetic fixtures, safe fallbacks and accuracy checks.
 - [ ] 10k/100k+ content performance benchmarks, thumbnail budgets, search scale and stress tests.
-- [ ] Browser-like accessibility audit, dark/light focus and contrast, 900/1280/1440 resolutions.
+- [x] Automated Edge accessibility, contrast, focus and overflow checks across 900/1280/1440 layouts in both themes, including simulated zoom.
+- [ ] Verify native text scaling, full keyboard flow, focus visibility and screen reader announcements on Windows.
 - [ ] Backup/restore testing, corrupted archive and crash recovery, disk-space management.
 - [ ] Developer-facing instructions and end-user help for every feature.
 
@@ -123,4 +128,7 @@
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
 ## Next coding order
-**First** profile-scoped import ownership and basic profile management. **Then** HTML adapter + common data model. **Then** write regression tests covering family isolation and HTML/JSON parity. Branch per cohesive milestone, batch dependent changes locally, keep Windows CI opt-in until release check. Issue trackers: #5 media, #6 Facebook compatibility, #7 visual acceptance.
+1. Finish the [0.3.1 Windows gates](RELEASE.md), including three-profile desktop acceptance and visual checks (#7).
+2. Expand paired HTML/JSON fixtures (#6), report unsupported layouts, and test large archives before raising preview limits.
+3. Review profile storage, backup and deletion semantics before implementing SQLite. Keep archive content in memory meanwhile.
+4. Add verified local media previews (#5) after source provenance is reliable.

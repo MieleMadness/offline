@@ -58,6 +58,10 @@ export function formatNumber(value: number): string {
   return new Intl.NumberFormat().format(value);
 }
 
+export function formatCount(value: number, singular: string): string {
+  return formatNumber(value) + " " + singular + (value === 1 ? "" : "s");
+}
+
 export function filterEntries(
   entries: readonly ArchiveEntry[],
   section: ActiveSection,

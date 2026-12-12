@@ -1,6 +1,20 @@
 # Changelog
 
-## v0.3.0 — In development (family and HTML/JSON import)
+## v0.3.1 — Unreleased Windows preview
+
+- Improve text contrast in both themes. Make scrollable content keyboard accessible and provide a navigation dialog at high zoom.
+- Check the production frontend with axe and headless Edge using synthetic records at three window sizes, two zoom levels and both themes.
+
+- Combine the Windows dialog, launch and path settings in one manifest and verify the local preview ZIP against its input files.
+- Distinguish invalid input from each read limit and report HTML pages without preview records. Avoid empty conversations from unrecognized pages.
+
+- Open each ZIP once and run inventory and parsing on a background worker. Count actual bytes read against the aggregate budget and warn about potential mixed-format duplicates.
+- Fix stale timeline filters after profile switches and replacement imports. Add rename, confirmed removal and a warning when preferences cannot be saved.
+- Show matching messages and page through imported history beyond the latest 500 messages.
+- Recognize unnumbered message.json files, audio_files, later thread titles and HTML time elements with datetime attributes.
+- Lock npm and Cargo dependencies. Build only the Rust library needed by the desktop executable, avoiding the Windows GNU DLL export limit.
+
+## v0.3.0 — Family and HTML/JSON import
 
 - Introduced family profile names, selectable accent avatars and a visible profile switcher.
 - Assigned each in-memory ZIP preview to an explicit family profile; separated content on switching.

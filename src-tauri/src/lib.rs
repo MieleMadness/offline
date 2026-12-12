@@ -5,7 +5,7 @@ mod social;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![archive::inspect_archive, social::read_social_archive])
+        .invoke_handler(tauri::generate_handler![archive::import_archive])
         .run(tauri::generate_context!())
         .expect("failed to launch Offline desktop application");
 }

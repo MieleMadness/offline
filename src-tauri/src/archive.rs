@@ -1,5 +1,4 @@
-//! Read-only ZIP inventory. Never extracts, decompresses, renders, or writes archive members.
-//! The importer is deliberately conservative until format-aware parsing is implemented.
+//! Read-only ZIP import. Inventory precedes bounded in-memory content parsing.
 
 use serde::Serialize;
 use std::{
@@ -54,10 +53,21 @@ pub struct ArchiveReport {
     sections: Vec<SectionSummary>,
 }
 
-/// Called through local Tauri IPC after a native file picker selection.
-/// No path or archive contents are transmitted to any web service.
+#[derive(Serialize)]
+pub struct ImportedArchive {
+    report: ArchiveReport,
+    social: crate::social::SocialArchive,
+}
+
+/// Keep both passes off the WebView thread and on the same open ZIP.
 #[tauri::command]
-pub fn inspect_archive(path: String) -> Result<ArchiveReport, String> {
+pub async fn import_archive(path: String) -> Result<ImportedArchive, String> {
+    tauri::async_runtime::spawn_blocking(move || read_archive(path))
+        .await
+        .map_err(|_| "Archive processing stopped unexpectedly.".to_owned())?
+}
+
+fn read_archive(path: String) -> Result<ImportedArchive, String> {
     let source = Path::new(&path);
     if !source.is_file() {
         return Err("Choose an existing ZIP file on your computer.".into());
@@ -71,14 +81,16 @@ pub fn inspect_archive(path: String) -> Result<ArchiveReport, String> {
     }
     let input = File::open(source)
         .map_err(|_| "The archive could not be opened. Check file permissions and try again.")?;
-    let zip = ZipArchive::new(input)
+    let mut zip = ZipArchive::new(input)
         .map_err(|_| "This ZIP cannot be read. It may be damaged or use an unsupported format.")?;
     let name = source
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("Archive.zip")
         .to_owned();
-    scan_zip(zip, name)
+    let report = scan_zip(&mut zip, name)?;
+    let social = crate::social::scan(zip)?;
+    Ok(ImportedArchive { report, social })
 }
 
 fn safe_entry_name(name: &str) -> Option<String> {
@@ -131,7 +143,7 @@ fn classify(path: &str) -> &'static str {
 }
 
 fn scan_zip<R: Read + Seek>(
-    mut archive: ZipArchive<R>,
+    archive: &mut ZipArchive<R>,
     archive_name: String,
 ) -> Result<ArchiveReport, String> {
     if archive.len() > MAX_ZIP_ENTRIES {
@@ -238,6 +250,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires scripts/new-acceptance-fixtures.ps1 and OFFLINE_FIXTURE_DIR"]
+    fn reads_generated_acceptance_archives_without_changing_them() {
+        let directory = std::env::var("OFFLINE_FIXTURE_DIR").expect("fixture directory");
+        for (profile, keyword, format, messages, skipped) in [
+            ("Alex", "Apricot", "JSON", 501, 0),
+            ("Bailey", "Blueberry", "HTML", 1, 0),
+            ("Casey", "Cherry", "Mixed JSON and HTML", 1, 1),
+        ] {
+            let path = Path::new(&directory).join(format!("{profile}.zip"));
+            let original = std::fs::read(&path).unwrap();
+            let imported = read_archive(path.to_str().unwrap().to_owned()).unwrap();
+            assert_eq!(original, std::fs::read(&path).unwrap());
+            let payload = serde_json::to_value(imported).unwrap();
+            assert_eq!(payload["report"]["archiveName"], format!("{profile}.zip"));
+            let social = &payload["social"];
+            assert_eq!(social["formatHint"], format);
+            assert_eq!(social["filesSkipped"], skipped);
+            assert!(social["posts"][0]["text"].as_str().unwrap().contains(keyword));
+            assert!(social["dataCategories"][0]["records"][0].to_string().contains(keyword));
+            let thread = &social["conversations"][0];
+            assert_eq!(thread["title"], "Book club");
+            assert_eq!(thread["messages"].as_array().unwrap().len(), messages);
+            assert!(thread["messages"][0]["text"].as_str().unwrap().contains(keyword));
+        }
+    }
+
+    #[test]
     fn recognizes_categories() {
         assert_eq!(classify("your_facebook_activity/posts/your_posts_1.json"), "posts");
         assert_eq!(classify("messages/inbox/A/message_1.json"), "messages");
@@ -257,12 +296,14 @@ mod tests {
 
     #[test]
     fn inspects_synthetic_archives_without_extracting_members() {
-        let zip = fixture(&[
+        let mut zip = fixture(&[
             ("your_facebook_activity/posts/your_posts_1.json", b"{}"),
             ("messages/inbox/person/message_1.json", b"[]"),
             ("photos/childhood.jpg", b"fake-image"),
         ]);
-        let report = scan_zip(zip, "test.zip".into()).expect("inspect zip");
+        let report = scan_zip(&mut zip, "test.zip".into()).expect("inspect zip");
+        let social = crate::social::scan(zip).expect("read same ZIP after inspection");
+        assert_eq!(social.json_files_read, 2);
         assert_eq!(report.total_files, 3);
         assert_eq!(report.total_uncompressed_bytes, 14);
         assert_eq!(report.displayed_files, 3);
@@ -273,7 +314,7 @@ mod tests {
 
     #[test]
     fn reports_unknown_file_types_in_other_files() {
-        let report = scan_zip(fixture(&[("misc/metadata.xml", b"abc")]), "unknown.zip".into())
+        let report = scan_zip(&mut fixture(&[("misc/metadata.xml", b"abc")]), "unknown.zip".into())
             .expect("inspect zip");
         assert_eq!(report.format_hint, "ZIP archive");
         assert_eq!(report.entries[0].section, "other");

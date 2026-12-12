@@ -1,4 +1,4 @@
-name: Offline 0.3.0 · Verify
+name: Offline 0.3.1 · Verify
 
 on:
   pull_request:
@@ -9,12 +9,12 @@ permissions:
 
 # Fast checks run on PRs; Windows compilation is explicitly opt-in.
 concurrency:
-  group: offline-0.3.0-${{ github.head_ref || github.ref_name }}
+  group: offline-0.3.1-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   frontend:
-    name: 0.3.0 · Fast frontend verification
+    name: 0.3.1 · Fast frontend verification
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install frontend packages
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: TypeScript check
         run: npm run check
       - name: Frontend unit tests
@@ -34,7 +34,7 @@ jobs:
   windows:
     # Dispatch manually for release, or add [windows] to a PR title.
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.title, '[windows]')
-    name: 0.3.0 · Windows compile (on demand)
+    name: 0.3.1 · Windows compile (on demand)
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -44,8 +44,21 @@ jobs:
           node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
       - name: Install frontend packages
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check three synthetic ZIPs through the native importer
+        run: ./scripts/new-acceptance-fixtures.ps1 -Verify
       - name: Build Windows desktop executable
         run: npx tauri build --no-bundle
+      - name: Check the production frontend in Edge
+        run: npm run test:accessibility
+      - name: Verify executable version and print SHA-256
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath src-tauri/target/release/offline.exe -ErrorAction Stop
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if (($exe.VersionInfo.ProductVersion -split '[+-]')[0] -ne $version) {
+            throw "Windows executable version does not match package.json"
+          }
+          Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256

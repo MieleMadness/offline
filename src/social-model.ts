@@ -106,14 +106,16 @@ export function filterPosts(
 export function filterConversations(conversations: readonly Conversation[], search: string): Conversation[] {
   const needle = search.trim().toLocaleLowerCase();
   if (!needle) return [...conversations];
-  return conversations.filter((chat) =>
-    chat.title.toLocaleLowerCase().includes(needle) ||
-    chat.participants.some((name) => name.toLocaleLowerCase().includes(needle)) ||
-    chat.messages.some((message) =>
+  return conversations.flatMap((chat) => {
+    const matches = chat.messages.filter((message) =>
       message.text.toLocaleLowerCase().includes(needle) ||
       message.sender.toLocaleLowerCase().includes(needle),
-    ),
-  );
+    );
+    if (matches.length) return [{ ...chat, messages: matches, lastTimestamp: matches.at(-1)?.timestamp ?? null }];
+    // A title or participant can match even if that person never sent a message.
+    return chat.title.toLocaleLowerCase().includes(needle) ||
+      chat.participants.some(name => name.toLocaleLowerCase().includes(needle)) ? [chat] : [];
+  });
 }
 
 export interface MessageDay {
@@ -127,12 +129,14 @@ export function messageDays(messages: readonly ChatMessage[]): MessageDay[] {
   for (const message of messages) {
     const date = validDate(message.timestamp);
     const key = date ? [date.getFullYear(), date.getMonth() + 1, date.getDate()].join("-") : "unknown";
-    const label = date
-      ? new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: "numeric" }).format(date)
-      : "Date unavailable";
     const last = result[result.length - 1];
     if (last?.key === key) last.messages.push(message);
-    else result.push({ key, label, messages: [message] });
+    else {
+      const label = date
+        ? new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: "numeric" }).format(date)
+        : "Date unavailable";
+      result.push({ key, label, messages: [message] });
+    }
   }
   return result;
 }

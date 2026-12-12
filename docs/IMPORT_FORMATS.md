@@ -6,7 +6,21 @@ Meta's Export/Download Your Information options include **HTML** and **JSON**. T
 - Meta's data portability documentation describes HTML ZIP files with an `index.html` and folders/media, versus machine-readable JSON: https://about.fb.com/wp-content/uploads/2020/08/Facebook-Comments-to-FTC-on-Data-Portability.pdf
 - Meta describes centralized Accounts Center and profile-specific exports: https://about.fb.com/news/2023/10/manage-your-information-across-apps/
 
-## Ingestion pipeline
+## Preview compatibility in 0.3.1
+
+One ZIP per profile is active in memory. Reimport replaces it. The table lists synthetic coverage. A file count indicates readable input and does not guarantee extraction of any records.
+
+| Input | What is covered | Known limits |
+| --- | --- | --- |
+| JSON posts | Arrays and selected post wrappers, nested post text, attachment counts | No media playback |
+| HTML posts and messages | UTF-8 Meta cards with `_a6-g` containers and `_a6-p` bodies, selected text dates and `time[datetime]` | Other layouts can return no records. Zone-free times use UTC for approximate sorting. |
+| JSON messages | Numbered parts and `message.json` under messages folders, archived threads, Unicode and audio references | Folders define threads. Separate ZIPs cannot be combined. |
+| Activity | Selected JSON fields and HTML card text grouped by source | JSON can show file-level summaries. A category is not a complete activity history. |
+| Mixed formats | Both adapters run and the summary warns about possible overlap | No automatic deduplication |
+
+Preview limits include 3,000 posts, 500 threads, 12,000 messages total, 900 activity entries and the first 5,000 inventory paths. Selection follows archive order before sorting. A capped result may omit newer records.
+
+## Planned ingestion pipeline
 `ZIP(s) / extracted folder → read-only source validation → format detection → format-specific adapter → canonical records with provenance → per-profile index → UI`
 
 Every record carries `profile_id`, `import_id`, `source_path`, source format, optional timestamp, and parsing confidence/limitation. The UI may show a partial preview with explicit omitted counts.
@@ -49,4 +63,4 @@ The format dropdown should be **Auto detect** by default, with an override only 
 - **Supported:** representative fixtures and real-world schema variants tested for that category, accessible UI and provenance.
 - **Not supported:** categorized/skipped with clear explanation and link to file inventory.
 
-**Initial 0.2.0 status:** JSON preview only. **0.3.0 target:** first HTML post/message/data adapter, common import report, and profile-specific ownership; no claim of universal HTML/JSON compatibility until test matrix passes.
+**Current level** is preview for both formats. Representative export acceptance is outstanding.

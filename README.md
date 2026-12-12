@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development status:** v0.3.0 family/format preview on `feature/family-formats-0.3.0`. No verified public installer yet. v0.2.0 is the last native-verified baseline.
+> **v0.3.1 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
 
 ## The experience
 
@@ -14,7 +14,13 @@ A privacy-first Windows desktop application for exploring downloadable social hi
 | Messages | Conversation list by name, sender, dates and chronological message bubbles |
 | Your Data | Categorized previews of account, advertising, searches, devices, locations and other exported activity |
 | Archive Files | Read-only ZIP inventory for original filenames, sizes and metadata |
-| Family Profiles (preview) | Create and switch among local family member names; imports belong to one chosen profile |
+| Family Profiles (preview) | Create, rename, switch and remove local profiles. Each holds one ZIP preview per session. |
+
+Select a profile and choose **Import for** to open its ZIP. A successful import replaces that person's preview. Cancelling or encountering an error preserves the previous preview. Removing a profile clears its preview and saved name. Keep your ZIP for future imports.
+
+Press **Ctrl+K** to search the current section and **Esc** to clear the search. Messages shows matching senders or message text. If only the conversation name or participant list matches, the whole imported thread appears. Use **Older** and **Newer** for pages of 100 messages. Clear the search to return to the latest page.
+
+At higher zoom, use **Open navigation** to reach profiles and library sections. Press **Esc** to close the dialog and return to the button. On the first launch, **Set up a profile** takes you directly to the name field.
 
 **Import both Facebook export formats:** ZIP bundles with **JSON** or **HTML** content are recognized and routed to format-specific parsers that populate the same views. This is *initial preview support*, not universal compatibility with every Meta export variation. The import summary explains what was scanned or skipped.
 
@@ -31,8 +37,7 @@ Prerequisites: Node.js 22+, Rust (MSVC), Visual Studio C++ Build Tools, and the 
 ```powershell
 git clone https://github.com/MieleMadness/offline.git
 cd offline
-git checkout feature/family-formats-0.3.0
-npm install
+npm ci
 npm run tauri dev
 ```
 
@@ -48,7 +53,9 @@ When a milestone requires a Windows binary:
 powershell -ExecutionPolicy Bypass -File .\scripts\verify-local.ps1 -BuildDesktop
 ```
 
-GitHub runs lightweight frontend checks on pull requests. The full Windows compilation is opt-in for milestone verification via manual workflow dispatch or a temporary `[windows]` PR title marker. Keep package, Tauri, Cargo, CI and release versions synchronized. Green baseline: 0.2.0 → next feature minor 0.3.0; if 0.3.0 is red, use 0.3.1 for the targeted fix.
+Run `npm run test:accessibility` after building the frontend to check keyboard behavior, contrast and layout in Microsoft Edge. The test uses synthetic records, intercepts requests locally and needs Edge installed.
+
+GitHub runs frontend checks on pull requests. Trigger the full Windows compilation and Edge checks by manual workflow dispatch or a temporary `[windows]` PR title marker.
 
 ## Current safety and limitations
 

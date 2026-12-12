@@ -1,6 +1,6 @@
 # Offline security boundaries — development
 
-## Current version v0.3.0
+## Current version v0.3.1
 Offline is an offline-first Windows app that opens user-owned ZIP exports read-only. It never requests Facebook credentials or intentionally sends archive contents to any server. **Do not put private exports in Git, GitHub Actions, automated logs or screenshots.**
 
 ### Input parsing
@@ -14,7 +14,7 @@ Offline is an offline-first Windows app that opens user-owned ZIP exports read-o
 ### Family profile protection (current)
 - Local profile switcher separates preview state by ID while Offline is open.
 - Family profile names and display colors are saved as local application preferences. Archive content is memory-only and does not persist after restart.
-- There is **no real per-profile login, access control, vault encryption, or secure sharing** in v0.3.0. Someone using the same Windows OS account may switch profiles. Never call this a security lock.
+- There is **no real per-profile login, access control, vault encryption, or secure sharing** in v0.3.1. Someone using the same Windows OS account may switch profiles. Never call this a security lock.
 - Import destination is captured before asynchronous parsing; switching profiles is disabled during an active import.
 - Treat every future profile-scoped database query, full-text index, thumbnail cache and export as a sensitive isolation boundary.
 
