@@ -26,14 +26,17 @@ describe("bounded embedded photo similarity", () => {
   it("sorts supported photos by text-image similarity without sending data off device", async () => {
     const seen: string[] = [];
     const { matches } = await rankLocalPhotoMatches({
-      path: "/synthetic-family.zip", query: "red birthday hat",
+      token: "test-token", query: "red birthday hat",
       shouldStop: () => false, progress: () => {},
       list: async <T>(_cmd: string, args: Record<string, unknown>) => {
-        expect(args.path).toBe("/synthetic-family.zip");
+        expect(args.token).toBe("test-token");
+        expect(args).not.toHaveProperty("path");
         return { entries, total: 3, offset: 0 } as T;
       },
       read: async <T>(cmd: string, args: Record<string, unknown>) => {
         expect(cmd).toBe("read_archive_ai_image");
+        expect(args.token).toBe("test-token");
+        expect(args).not.toHaveProperty("path");
         seen.push(String(args.member));
         return { mime: "image/png", data: encoded } as T;
       },
@@ -50,7 +53,7 @@ describe("bounded embedded photo similarity", () => {
       ({ path: "photos/fake-" + i + ".png", kind:"png", zipIndex:i }));
     let count = 0;
     const { matches } = await rankLocalPhotoMatches({
-      path:"/fictional.zip", query:"beach", shouldStop:() => false,
+      token: "test-token", query:"beach", shouldStop:() => false,
       progress:() => {},
       list: async <T>() => ({entries:many,total:5125,offset:0} as T),
       read: async <T>() => { count++; return {mime:"image/png",data:encoded} as T; },
@@ -64,7 +67,7 @@ describe("bounded embedded photo similarity", () => {
   it("never reads photos after user or family profile cancels", async () => {
     let called = false;
     const result = await rankLocalPhotoMatches({
-      path:"/fictional.zip", query:"pic", shouldStop: () => true,
+      token: "test-token", query:"pic", shouldStop: () => true,
       progress:() => {},
       list: async <T>() => {called=true; return {} as T;},
       read: async <T>() => {called=true; return {} as T;},
@@ -78,7 +81,7 @@ describe("bounded embedded photo similarity", () => {
   it("skips a damaged native image but does not bypass native content-type checks", async () => {
     let readCount=0;
     const common = {
-      path:"/fictional.zip",query:"sun",shouldStop:()=>false,progress:()=>{},
+      token: "test-token",query:"sun",shouldStop:()=>false,progress:()=>{},
       list: async <T>() => ({entries,total:3,offset:0} as T),
       embedText: async () => vector(1,0),
       embedImage: async () => vector(1,0),
@@ -100,7 +103,7 @@ describe("bounded embedded photo similarity", () => {
     let attempts = 0;
     const progress: number[] = [];
     const result = await rankLocalPhotoMatches({
-      path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: done => progress.push(done),
+      token: "test-token", query: "sun", shouldStop: () => false, progress: done => progress.push(done),
       list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
       read: async <T>() => ({ mime: "image/png", data: encoded } as T),
       embedText: async () => vector(1, 0),
@@ -120,7 +123,7 @@ describe("bounded embedded photo similarity", () => {
     try {
       let attempts = 0;
       const result = await rankLocalPhotoMatches({
-        path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: () => {},
+        token: "test-token", query: "sun", shouldStop: () => false, progress: () => {},
         list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
         read: async <T>() => ({ mime: "image/png", data: encoded } as T),
         embedText: async () => vector(1, 0),
@@ -139,7 +142,7 @@ describe("bounded embedded photo similarity", () => {
 
   it("surfaces archive identity and model errors", async () => {
     const options = {
-      path: "/fictional.zip", query: "sun", shouldStop: () => false, progress: () => {},
+      token: "test-token", query: "sun", shouldStop: () => false, progress: () => {},
       list: async <T>() => ({ entries, total: 3, offset: 0 } as T),
       read: async <T>() => ({ mime: "image/png", data: encoded } as T),
       embedText: async () => vector(1, 0),

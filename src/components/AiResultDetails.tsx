@@ -4,7 +4,7 @@ import { dateLabel, type ImportedArchive } from "../social-model";
 import type { TextSearchTarget } from "../text-index";
 import { ArchivePhoto, MediaStrip } from "./ArchivePhoto";
 
-export type AiResultTarget = TextSearchTarget | { kind: "photo"; member: string; zipPath: string };
+export type AiResultTarget = TextSearchTarget | { kind: "photo"; member: string };
 
 export default function AiResultDetails({ archive, target, sourceZip }: {
   archive: ImportedArchive;
@@ -31,7 +31,7 @@ export function AiResultContent({ archive, target, sourceZip }: {
   sourceZip: string | null;
 }) {
   if (target.kind === "photo") {
-    return <ArchivePhoto zipPath={target.zipPath} member={target.member}
+    return <ArchivePhoto sourceToken={sourceZip} member={target.member}
       caption={"Archived photo: " + fileName(target.member)} fullSize/>;
   }
 
@@ -41,7 +41,7 @@ export function AiResultContent({ archive, target, sourceZip }: {
     if (post) return <article className="soc-record">
       <div><strong>{post.author || "Archived post"}</strong><span>{dateLabel(post.timestamp, "full")}</span></div>
       {post.text && <p>{post.text}</p>}
-      <MediaStrip zipPath={sourceZip} paths={post.mediaPaths} count={post.mediaCount}/>
+      <MediaStrip sourceToken={sourceZip} paths={post.mediaPaths} count={post.mediaCount}/>
       {post.mediaCount > 0 && !post.mediaPaths?.length &&
         <p>{formatNumber(post.mediaCount)} media references</p>}
       <p className="soc-record-source">Source: <bdi>{post.sourcePath}</bdi></p>
@@ -53,7 +53,7 @@ export function AiResultContent({ archive, target, sourceZip }: {
       <div><strong>{message.sender}</strong><span>{dateLabel(message.timestamp, "full")}</span></div>
       <p>Conversation: <bdi>{thread.title}</bdi></p>
       {message.text && <p>{message.text}</p>}
-      <MediaStrip zipPath={sourceZip} paths={message.mediaPaths} count={message.attachments} compact/>
+      <MediaStrip sourceToken={sourceZip} paths={message.mediaPaths} count={message.attachments} compact/>
       {message.attachments > 0 && !message.mediaPaths?.length &&
         <p>{formatNumber(message.attachments)} attachment references</p>}
     </article>;

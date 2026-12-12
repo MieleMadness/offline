@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.36.4 · Windows QA paths (unreleased)
+
+- Resolve Windows short and long names before checking the isolated workspace test directory. Retain the direct-child and generated-name requirements.
+
+## v0.36.3 · Windows test host (unreleased)
+
+- Run the synthetic workspace checks in a dedicated WebView2 test host on CI. Keep the local screenshot harness and the independent Windows installer checks.
+
+## v0.36.2 · Windows verification retry (unreleased)
+
+- Give the synthetic workspace checks a fresh Windows runner. Report startup and target discovery failures separately. Keep the full install and upgrade rehearsal on its own runner.
+
+## Unreleased · Windows packaging and import controls
+
+- Show progress during ZIP verification, inventory and preview parsing. Cancel from the workspace and discard late results without replacing the selected preview.
+- Guard profile edits and recovery against a stale family list. Make message history keyboard scrollable, move focus into the new family member form and let the sidebar scroll as a whole when vertical space is tight.
+- Rehearse unsigned Windows packaging with locked dependencies, matching source and synthetic WebView2 checks. Keep installers and signing out of publication.
+
+## Unreleased · Verified ZIP connections
+
+- Use a single read-only Windows handle for import, gallery, inline photos, face scans and both image search providers. Reconnect by SHA-256 and keep the session token outside saved previews.
+- Keep the current connection while reviewing a replacement. Revoke discarded and stale connections on cancellation, lock, profile change or reload. Explain how to use older previews without a source digest.
+- Exercise concurrent reads, closed connections, fixture integrity and gallery behavior in Rust, frontend and Windows WebView2 acceptance tests.
+
 ## v0.36.1 — Bounded saved-history review
 
 - Add a read-only Saved history section for unlocked encrypted workspaces. Read one authenticated batch, show at most 25 records at once, support previous/next records, previous/next batches and direct batch selection, and keep preview-only search separate.

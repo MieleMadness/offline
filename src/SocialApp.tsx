@@ -6,7 +6,7 @@ import {
   ChevronRight, FileArchive, FolderOpen, Image as ImageIcon, Info, LockKeyhole, Menu,
   MessagesSquare, ScrollText, Search, ShieldCheck, X, type LucideIcon,
 } from "lucide-react";
-import { formatNumber, formatSize, type ArchiveReport } from "./archive";
+import { formatNumber, formatSize } from "./archive";
 import { meaningfulCount, type ImportedArchive } from "./social-model";
 import { validateFaceReferences, type FaceReference } from "./face-data";
 import Feed from "./components/Feed";
@@ -19,13 +19,14 @@ import ProfilePicker from "./components/ProfilePicker";
 import ManageProfiles from "./components/ManageProfiles";
 import ImportSummary from "./components/ImportSummary";
 import ImportReview from "./components/ImportReview";
-import { requireUsableImport, type ImportHealth } from "./import-health";
+import type { ImportHealth } from "./import-health";
 import type { TextIndex } from "./text-index";
 import { HistoryStore } from "./history-store";
 import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operations";
 import QuickSearch from "./components/QuickSearch";
 import Photos from "./components/Photos";
-import { sameInventory, photoEntries } from "./archive-images";
+import { WorkspaceMedia, legacyMediaHelp, importStages, type ImportProgress } from "./workspace-media";
+import { photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
 import { recoveredProfileName, requireSessionPreviewConfirmation, validateRecoveredArchive, type PortableBackup } from "./backup";
@@ -68,14 +69,14 @@ export default function SocialApp() {
     const profile = createProfile(profiles, name, () => crypto.randomUUID(), Date.now());
     const next = [...profiles, profile];
     // Do not present an owner identity that would disappear on restart.
-    persistProfileCatalog(next, profile.id);
+    persistProfileCatalog(next, profile.id, undefined, profiles);
     setProfiles(next);
     setActiveProfileId(profile.id);
   }
 
   function renameProfile(id: string, newName: string) {
     const next = renameFamilyProfile(profiles, id, newName);
-    persistProfileCatalog(next, activeProfileId);
+    persistProfileCatalog(next, activeProfileId, undefined, profiles);
     setProfiles(next);
   }
 
@@ -173,13 +174,13 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
   const [view, setView] = useState<View>("feed");
   const [showLicenses, setShowLicenses] = useState(false);
-  // Source ZIP is only a temporary association for this mounted, active profile.
-  // Never place a local filesystem path in the encrypted preview or backups.
+  const media = useRef(new WorkspaceMedia()).current;
   const [sourceZip, setSourceZip] = useState<string | null>(null);
   const [pendingImport, setPendingImport] = useState<{
-    path: string; archive: ImportedArchive; health: ImportHealth;
+    archive: ImportedArchive; health: ImportHealth;
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -188,8 +189,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
 
   useEffect(() => {
     operations.activate();
-    return () => operations.dispose();
-  }, [operations]);
+    return () => { operations.dispose(); media.clear(); };
+  }, [operations, media]);
 
   useEffect(() => {
     let current = true;
@@ -218,6 +219,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   function lock() {
     workspaceLifetime.current = {};
     operations.cancel();
+    setProgress(null);
+    media.clear();
     setBusy(false);
     setEnrolling(false);
     setPendingImport(null);
@@ -302,6 +305,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     setMenuOpen(false);
   }
 
+  function cancelImport() {
+    if (!progress) return;
+    operations.cancel();
+    setProgress(null);
+    setBusy(false);
+    setNotice("Import cancelled. Your preview is unchanged.");
+  }
+
   async function importZip() {
     if (!ready || locked || enrolling || pendingImport) return;
     if (!activeProfile) {
@@ -320,16 +331,17 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.check();
       if (!selected || typeof selected !== "string") return;
-      const imported = await invoke<ImportedArchive>("read_profile_archive", { path: selected });
+      setNotice("");
+      setProgress({ stage: "verify", percent: 0 });
+      const { archive: imported, health } = await media.stage(selected, operation, setProgress);
       operation.check();
-      const health = requireUsableImport(imported);
       if (archive) {
         // A second import must never silently overwrite a preview or encrypted vault.
-        setPendingImport({path: selected, archive: imported, health});
+        setPendingImport({archive: imported, health});
       } else {
         workspaceLifetime.current = {};
         onSessionArchive(imported);
-        setSourceZip(selected);
+        setSourceZip(media.accept());
         setView("feed");
         setQuery("");
         if (health.status === "media-only") {
@@ -341,6 +353,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         cause instanceof Error ? cause.message :
         "Offline couldn't open this ZIP. Check the file and try again.");
     } finally {
+      if (!operation.signal.aborted) setProgress(null);
       finish(operation);
     }
   }
@@ -365,7 +378,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         onSessionArchive(staged.archive);
       }
       workspaceLifetime.current = {};
-      setSourceZip(staged.path);
+      setSourceZip(media.accept());
       setView("feed");
       setQuery("");
       setPendingImport(null);
@@ -378,27 +391,32 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     } finally { finish(operation); }
   }
 
-  async function connectOriginalZip() {
-    if (!archive || locked || enrolling) return;
+  async function connectOriginalZip(): Promise<string | null> {
+    if (!archive || locked || enrolling || pendingImport) return null;
+    if (sourceZip) return sourceZip;
     const operation = begin();
-    if (!operation) return;
+    if (!operation) return null;
     try {
+      if (!archive.sourceSha256) throw new Error(legacyMediaHelp);
       const selected = await open({
         multiple: false, directory: false,
         filters: [{ name: "Original ZIP archive", extensions: ["zip"] }],
       });
       operation.check();
-      if (typeof selected !== "string") return;
-      const candidate = await invoke<ArchiveReport>("inspect_archive", { path: selected });
+      if (typeof selected !== "string") return null;
+      setNotice("Verifying the original ZIP…");
+      const token = await media.reconnect(selected, archive.sourceSha256, operation);
       operation.check();
-      if (!sameInventory(archive.report, candidate)) {
-        throw new Error("This ZIP does not match the current profile's imported file inventory. Choose the same original download.");
-      }
-      setSourceZip(selected);
-      setNotice("Original archive connected for this session. Photos can now be previewed locally.");
+      setSourceZip(token);
+      setNotice("Original ZIP verified. Photos are connected for this session.");
+      return token;
     } catch (cause) {
-      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message : typeof cause === "string" ? cause :
-        "The selected ZIP could not be connected.");
+      if (!operation.signal.aborted) {
+        setNotice("");
+        setError(cause instanceof Error ? cause.message :
+          typeof cause === "string" ? cause : "Could not connect the original ZIP.");
+      }
+      return null;
     } finally { finish(operation); }
   }
 
@@ -479,6 +497,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     } finally { finish(operation); }
   }
 
+  const importLabel = busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" :
+    activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first";
   const counts: Record<View, number> = {
     feed: archive?.social.posts.length ?? 0,
     messages: archive?.social.conversations.length ?? 0,
@@ -519,7 +539,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.36.1 · Development preview</span>
+        <span className="soc-version">Offline v0.36.4 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -537,7 +557,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
               value={query} onChange={(event) => setQuery(event.target.value)}/>
             <kbd>Ctrl K</kbd>
           </label>}
-          {archive && view !== "history" && !sourceZip && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {archive && view !== "history" && view !== "photos" && !sourceZip && !pendingImport && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect photos</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
@@ -545,12 +565,21 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
           {(archive || snapshot && busy) && <button type="button" className="soc-vault-action" disabled={!snapshot && (busy || enrolling)}
             onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? unlocked ? "Lock preview" : "Cancel unlock" : "Save encrypted copy"}</button>}
-          {view !== "history" && <button type="button" className="soc-import" onClick={importZip} disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
+          {view !== "history" && <button type="button" className="soc-import" onClick={importZip}
+            aria-label={importLabel}
+            disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
-            <span>{busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" : activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first"}</span>
+            <span>{importLabel}</span>
           </button>}
         </div>
       </header>
+      {progress && <div className="soc-import-progress">
+        <span role="status">{importStages[progress.stage]}</span>
+        <progress aria-label={importStages[progress.stage]} max={100}
+          value={progress.stage === "organize" ? undefined : progress.percent}/>
+        <span aria-hidden="true">{progress.stage === "organize" ? "" : progress.percent + "%"}</span>
+        <button type="button" className="soc-vault-action" onClick={cancelImport}>Cancel import</button>
+      </div>}
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
         <span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={18}/></button>
       </div>}
@@ -563,7 +592,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         {pendingImport && archive ? <ImportReview candidate={pendingImport.archive}
           assessment={pendingImport.health} previous={archive}
           hasSavedCopy={!!snapshot} ownerName={activeProfile?.displayName ?? "Family member"}
-          busy={busy} onKeep={() => setPendingImport(null)} onReplace={confirmReplacement}/> :
+          busy={busy} onKeep={() => { media.discard(); setPendingImport(null); }} onReplace={confirmReplacement}/> :
         !ready ? <p className="soc-soft-caption" role="status">{error ? "Preview unavailable" : "Opening profile…"}</p> :
           locked || enrolling ? <VaultForm key={locked ? "unlock" : "save"} locked={locked} busy={busy} credential={snapshot?.credential ?? "passphrase"}
             onSubmit={submitPassphrase} onCancel={enrolling ? () => setEnrolling(false) : undefined}/> :
@@ -592,13 +621,13 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>
           {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}/>}
-          {view === "photos" && <Photos report={archive.report} query={query} zipPath={sourceZip}
+          {view === "photos" && <Photos report={archive.report} query={query} sourceToken={sourceZip}
             onConnect={connectOriginalZip} busy={busy} sourceSha256={archive.sourceSha256}
             protectedWorkspace={!!snapshot && !!unlocked} faceReferences={archive.faceReferences ?? []}
             onSaveFaces={saveFaceReferences}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
-          {view === "search" && <QuickSearch key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} sourceZip={sourceZip} onSaveIndex={saveTextIndex}/>}
+          {view === "search" && <QuickSearch onConnect={connectOriginalZip} key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} sourceZip={sourceZip} onSaveIndex={saveTextIndex}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
             owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>

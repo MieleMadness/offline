@@ -6,7 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Mutex},
 };
 use tauri::{Manager, State};
 
@@ -35,17 +35,25 @@ fn model(id: &str) -> Result<Model, String> {
         .ok_or("Unknown local face model.".into())
 }
 fn hash(file: &mut File) -> Result<String, String> {
+    hash_checked(file, |_, _| Ok(()))
+}
+
+fn hash_checked(file: &mut File, mut check: impl FnMut(u64, u64) -> Result<(), String>) -> Result<String, String> {
+    let total = file.metadata().map_err(|_| "Could not read local source size.")?.len();
+    let mut done = 0;
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Could not seek local source.")?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
+        check(done, total)?;
         let count = file
             .read(&mut buffer)
             .map_err(|_| "Could not verify local source.")?;
         if count == 0 {
             break;
         }
+        done += count as u64;
         digest.update(&buffer[..count]);
     }
     file.seek(SeekFrom::Start(0))
@@ -85,87 +93,141 @@ pub struct ImportedSource {
     social: crate::social::SocialArchive,
     source_sha256: String,
 }
+// Keep the ephemeral capability out of ImportedSource, which can be saved or backed up.
+#[derive(Serialize)]
+pub struct ConnectedImport {
+    archive: ImportedSource,
+    token: String,
+}
+
 #[tauri::command]
-pub async fn read_profile_archive(path: String) -> Result<ImportedSource, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn read_profile_archive(
+    job_id: String, webview: tauri::Webview, progress: Option<tauri::ipc::JavaScriptChannelId>,
+    imports: State<'_, crate::import_job::Imports>, path: String, sources: State<'_, MediaSources>,
+) -> Result<ConnectedImport, String> {
+    let generation = sources.generation();
+    let mut job = imports.start(&job_id, progress.map(|p| p.channel_on(webview)))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        job.check()?;
         let mut file = open_locked(&path)?;
-        let source_sha256 = hash(&mut file)?;
+        let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
         let name = Path::new(&path).file_name().and_then(|name| name.to_str())
             .unwrap_or("Archive.zip").to_owned();
-        let report = crate::archive::scan_zip(open_verified_zip(&mut file)?, name)?;
-        let social = crate::social::scan(open_verified_zip(&mut file)?)?;
-        Ok(ImportedSource {
-            report,
-            social,
-            source_sha256,
-        })
-    })
-    .await
-    .map_err(|_| "Archive verification interrupted.")?
+        let report = crate::archive::scan_zip_checked(open_verified_zip(&mut file)?, name,
+            |n, total| job.report("inventory", n as u64, total as u64))?;
+        job.report("organize", 0, 1)?;
+        let social = crate::social::scan_checked(open_verified_zip(&mut file)?, |n, total| {
+            job.report(if total == 0 { "organize" } else { "preview" }, n as u64, total as u64)
+        })?;
+        job.report("preview", 1, 1)?;
+        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file))
+    }).await;
+    imports.stop(Some(&job_id));
+    let (archive, file) = result.map_err(|_| "Archive verification interrupted.")??;
+    Ok(ConnectedImport { archive, token: sources.register(file, generation)? })
 }
 
 #[derive(Default)]
-pub struct FaceSources(Mutex<HashMap<String, Arc<Mutex<File>>>>);
+pub struct MediaSources {
+    generation: AtomicUsize,
+    active: Mutex<HashMap<String, Arc<VerifiedSource>>>,
+}
 
-impl FaceSources {
-    pub(crate) fn source(&self, token: &str) -> Result<Arc<Mutex<File>>, String> {
-        self.0.lock().map_err(|_| "Source session unavailable.")?
+pub(crate) struct VerifiedSource {
+    file: Mutex<File>,
+    closed: AtomicBool,
+}
+
+impl VerifiedSource {
+    fn check(&self) -> Result<(), String> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err("The verified ZIP connection is closed.".into());
+        }
+        Ok(())
+    }
+
+    // Serialize seeks on this handle only. Close never waits on decompression.
+    pub(crate) async fn read<T: Send + 'static>(
+        self: &Arc<Self>,
+        read: impl FnOnce(&mut File) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let source = Arc::clone(self);
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let mut file = source.file.lock().map_err(|_| "Source session unavailable.")?;
+            source.check()?;
+            read(&mut file)
+        }).await.map_err(|_| "Reading the verified ZIP was interrupted.")?;
+        self.check()?;
+        result
+    }
+}
+
+impl MediaSources {
+    pub(crate) fn generation(&self) -> usize {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    // Reload can destroy the renderer without running React cleanup. Revoke
+    // its handles and prevent a verification already in flight from leaking one.
+    pub(crate) fn reset(&self) {
+        if let Ok(mut active) = self.active.lock() {
+            self.generation.fetch_add(1, Ordering::AcqRel);
+            for (_, source) in active.drain() {
+                source.closed.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub(crate) fn register(&self, file: File, generation: usize) -> Result<String, String> {
+        let mut active = self.active.lock().map_err(|_| "Source session unavailable.")?;
+        if generation != self.generation() {
+            return Err("The workspace closed during verification.".into());
+        }
+        if active.len() >= 4 {
+            return Err("Close another ZIP connection before connecting this archive.".into());
+        }
+        let token = uuid::Uuid::new_v4().to_string();
+        active.insert(token.clone(), Arc::new(VerifiedSource {
+            file: Mutex::new(file), closed: AtomicBool::new(false),
+        }));
+        Ok(token)
+    }
+
+    pub(crate) fn source(&self, token: &str) -> Result<Arc<VerifiedSource>, String> {
+        self.active.lock().map_err(|_| "Source session unavailable.")?
             .get(token).cloned()
             .ok_or_else(|| "The verified ZIP connection is closed. Connect the original ZIP again.".into())
     }
 
-    pub(crate) async fn read_zip<T: Send + 'static>(
-        &self, token: &str,
-        read: impl FnOnce(zip::ZipArchive<&mut File>) -> Result<T, String> + Send + 'static,
-    ) -> Result<T, String> {
-        let source = self.source(token)?;
-        tauri::async_runtime::spawn_blocking(move || {
-            let mut file = source.lock().map_err(|_| "Source session unavailable.")?;
-            read(open_verified_zip(&mut file)?)
-        }).await.map_err(|_| "Reading the verified ZIP was interrupted.")?
+    fn close(&self, token: &str) {
+        if let Ok(mut active) = self.active.lock() {
+            if let Some(source) = active.remove(token) {
+                source.closed.store(true, Ordering::Release);
+            }
+        }
     }
 }
 
 pub(crate) fn open_verified_zip(file: &mut File) -> Result<zip::ZipArchive<&mut File>, String> {
     zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.".into())
 }
+
 #[tauri::command]
-pub async fn open_face_source(
-    path: String,
-    expected: String,
-    sources: State<'_, FaceSources>,
+pub async fn open_media_source(
+    path: String, expected: String, sources: State<'_, MediaSources>,
 ) -> Result<String, String> {
     if expected.len() != 64 || !expected.bytes().all(|x| x.is_ascii_hexdigit()) {
         return Err("Re-import this workspace to verify its original ZIP.".into());
     }
+    let generation = sources.generation();
     let file = tauri::async_runtime::spawn_blocking(move || bound_source(&path, &expected))
-        .await
-        .map_err(|_| "Source verification interrupted.")??;
-    let mut active = sources
-        .0
-        .lock()
-        .map_err(|_| "Source session unavailable.")?;
-    if active.len() >= 4 {
-        return Err("Close another ZIP connection before connecting this archive.".into());
-    }
-    let token = uuid::Uuid::new_v4().to_string();
-    active.insert(token.clone(), Arc::new(Mutex::new(file)));
-    Ok(token)
+        .await.map_err(|_| "Source verification interrupted.")??;
+    sources.register(file, generation)
 }
+
 #[tauri::command]
-pub fn close_face_source(token: String, sources: State<'_, FaceSources>) {
-    if let Ok(mut active) = sources.0.lock() {
-        active.remove(&token);
-    }
-}
-#[tauri::command]
-pub async fn read_face_photo(
-    token: String,
-    member: String,
-    index: usize,
-    sources: State<'_, FaceSources>,
-) -> Result<crate::media::ArchiveImage, String> {
-    sources.read_zip(&token, move |zip| crate::media::read_ai_image(zip, &member, Some(index))).await
+pub fn close_media_source(token: String, sources: State<'_, MediaSources>) {
+    sources.close(&token);
 }
 
 fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -326,6 +388,67 @@ mod tests {
         zip.write_all(body.as_bytes()).unwrap();
         zip.finish().unwrap();
         path
+    }
+    #[test]
+    fn renderer_reload_drops_live_sources_and_rejects_late_verification() {
+        let path = fixture("synthetic");
+        let sources = MediaSources::default();
+        let generation = sources.generation();
+        let token = sources.register(File::open(&path).unwrap(), generation).unwrap();
+        sources.reset();
+        assert!(sources.source(&token).is_err());
+        assert!(sources.register(File::open(&path).unwrap(), generation).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn concurrent_media_reads_share_one_handle_and_close_revokes_pending_work() {
+        let path = fixture("synthetic fixture");
+        let expected = hash(&mut File::open(&path).unwrap()).unwrap();
+        let sources = MediaSources::default();
+        let token = sources.register(bound_source(path.to_str().unwrap(), &expected).unwrap(), sources.generation()).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    for _ in 0..16 {
+                        let source = sources.source(&token).unwrap();
+                        let value = tauri::async_runtime::block_on(source.read(|file| {
+                            let mut zip = open_verified_zip(file)?;
+                            let mut text = String::new();
+                            zip.by_name("posts/fixture.json").unwrap().read_to_string(&mut text).unwrap();
+                            Ok(text)
+                        })).unwrap();
+                        assert_eq!(value, "synthetic fixture");
+                    }
+                });
+            }
+        });
+        let queued = sources.source(&token).unwrap();
+        let started = Arc::new(std::sync::Barrier::new(2));
+        let resume = Arc::new(std::sync::Barrier::new(2));
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let source = sources.source(&token).unwrap();
+                let start = Arc::clone(&started);
+                let end = Arc::clone(&resume);
+                tauri::async_runtime::block_on(source.read(move |_| {
+                    start.wait();
+                    end.wait();
+                    Ok("stale result")
+                }))
+            });
+            started.wait();
+            sources.close(&token);
+            resume.wait();
+            assert!(reader.join().unwrap().is_err());
+        });
+        assert!(sources.source(&token).is_err());
+        assert!(tauri::async_runtime::block_on(queued.read::<()>(|_| panic!("closed"))).is_err());
+        drop(queued);
+        assert_eq!(hash(&mut File::open(&path).unwrap()).unwrap(), expected);
+        fs::remove_file(path).unwrap();
     }
     #[test]
     fn same_names_and_sizes_do_not_authenticate_another_sources_content() {

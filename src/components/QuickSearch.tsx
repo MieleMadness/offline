@@ -18,7 +18,8 @@ const filters: { value: PreviewSearchKind; name: string }[] = [
 const labels = { post: "Post", message: "Message", data: "Data record" } as const;
 const icons = { post: CalendarDays, message: MessageCircle, data: ShieldCheck } as const;
 
-export default function QuickSearch({ archive, query, sourceZip, onSaveIndex }: {
+export default function QuickSearch({ archive, query, sourceZip, onConnect, onSaveIndex }: {
+  onConnect: () => Promise<string | null>;
   archive: ImportedArchive; query: string; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
 }) {
   const [filter, setFilter] = useState<PreviewSearchKind>("all");
@@ -107,7 +108,7 @@ export default function QuickSearch({ archive, query, sourceZip, onSaveIndex }: 
     <section className="soc-search-ai" aria-label="Optional AI search">
       <h2>Explore with local AI</h2>
       <p>Search by meaning with a verified packaged model or a compatible model running locally in Ollama. Keyword search works without either.</p>
-      <LocalSearch archive={archive} sourceZip={sourceZip} onSaveIndex={onSaveIndex}/>
+      <LocalSearch onConnect={onConnect} archive={archive} sourceZip={sourceZip} onSaveIndex={onSaveIndex}/>
     </section>
     <p className="soc-soft-caption">Search covers this profile’s currently parsed preview, not every file in Facebook’s export. Imported originals remain unchanged.</p>
   </div>;

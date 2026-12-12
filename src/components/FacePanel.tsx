@@ -40,7 +40,7 @@ function localEngine() {
 }
 export default function FacePanel({
   photos,
-  zipPath,
+  sourceToken,
   sourceSha256,
   protectedWorkspace,
   references,
@@ -48,7 +48,7 @@ export default function FacePanel({
   disabled,
 }: {
   photos: readonly ArchiveEntry[];
-  zipPath: string | null;
+  sourceToken: string | null;
   sourceSha256?: string;
   protectedWorkspace: boolean;
   references: FaceReference[];
@@ -107,7 +107,7 @@ export default function FacePanel({
   async function scan() {
     if (
       pending.current ||
-      !zipPath ||
+      !sourceToken ||
       !sourceSha256 ||
       !protectedWorkspace ||
       !consent
@@ -130,14 +130,7 @@ export default function FacePanel({
     setNames({});
     setError("");
     setNotice("");
-    setBusy("Verifying this workspace's original ZIP…");
-    let token: string | undefined;
     try {
-      token = await invoke<string>("open_face_source", {
-        path: zipPath,
-        expected: sourceSha256,
-      });
-      if (stopped()) return;
       setBusy("Loading local face models…");
       const model = await localEngine();
       if (stopped()) return;
@@ -149,8 +142,8 @@ export default function FacePanel({
         let bytes: Uint8Array | undefined;
         try {
           const image = await invoke<{ mime: string; data: string }>(
-            "read_face_photo",
-            { token, member: photo.path, index: photo.zipIndex },
+            "read_archive_ai_image",
+            { token: sourceToken, member: photo.path, index: photo.zipIndex },
           );
           if (stopped()) break;
           if (!["image/jpeg", "image/png"].includes(image.mime))
@@ -193,7 +186,6 @@ export default function FacePanel({
       if (alive.current)
         setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      if (token) await invoke("close_face_source", { token }).catch(() => {});
       pending.current = false;
       if (alive.current) {
         setBusy("");
@@ -339,7 +331,7 @@ export default function FacePanel({
           older preview.
         </p>
       )}
-      {!zipPath && (
+      {!sourceToken && (
         <p>Connect the original ZIP to analyze the current photo page.</p>
       )}
       <label className="soc-face-consent">
@@ -362,7 +354,7 @@ export default function FacePanel({
             !consent ||
             !protectedWorkspace ||
             !sourceSha256 ||
-            !zipPath ||
+            !sourceToken ||
             !photos.length
           }
         >

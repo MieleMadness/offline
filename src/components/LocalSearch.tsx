@@ -1,22 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { isPrivateDataCategory } from "../data-privacy";
 import type { ImportedArchive } from "../social-model";
-import { sameInventory } from "../archive-images";
 import OfflineModelPack from "./OfflineModelPack";
 import AiResultDetails, { type AiResultTarget } from "./AiResultDetails";
 import { detectEmbeddedBundle, embeddedModelRevision, embedWithBundledModel, type EmbeddedBundle } from "../embedded-ai";
 import { MAX_EMBEDDED_PHOTOS, searchBundledPhotos } from "../embedded-photo-search";
-import type { ArchiveReport } from "../archive";
 import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
 
 interface Match { id: string; reason: string; categoryId?: string; target?: AiResultTarget }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
-export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
+export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex }: {
+  onConnect: () => Promise<string | null>;
   archive: ImportedArchive; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
@@ -147,29 +145,20 @@ export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
     if (!query.trim() || !start("Searching on this computer…")) return;
     clearResults();
     try {
-      let resultZip: string | null = null;
       let matches: Match[];
       let skipped = 0;
       if (images) {
-        const path = await open({ multiple: false, filters: [{ name: "Workspace archive", extensions: ["zip"] }] });
-        if (typeof path !== "string" || stopped()) return;
-        // Image inference must never inspect a different family member's ZIP
-        // simply because the operating system picker can navigate to it.
-        const selected = await invoke<ArchiveReport>("inspect_archive", { path });
-        if (!sameInventory(archive.report, selected)) {
-          throw new Error("Choose the original ZIP for this family profile. This file's inventory does not match.");
-        }
-        if (stopped()) return;
+        const token = sourceZip ?? await onConnect();
+        if (!token || stopped()) return;
         if (embedded) {
-          const comparison = await searchBundledPhotos(embedded, path, query, stopped, (done, total) => {
+          const comparison = await searchBundledPhotos(embedded, token, query, stopped, (done, total) => {
             if (!stopped()) setBusy("Comparing local photos " + done + " of " + total + "…");
           });
           matches = comparison.matches;
           skipped = comparison.skipped;
         } else {
-          matches = await invoke<Match[]>("ai_image_search", { query, path });
+          matches = await invoke<Match[]>("ai_image_search", { query, token });
         }
-        resultZip = path;
       } else {
         const revision = await modelRevision();
         const hash = await fingerprint(chunks);
@@ -185,9 +174,8 @@ export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
         matches = await searchIndex(cache.current!, chunks, batch.vectors[0]!, stopped);
       }
       if (!stopped()) {
-        const zipPath = resultZip;
-        setResults(zipPath ? matches.map<Match>(match => ({
-          ...match, target: { kind: "photo", member: match.id, zipPath },
+        setResults(images ? matches.map<Match>(match => ({
+          ...match, target: { kind: "photo", member: match.id },
         })) : matches);
         setSkippedPhotos(skipped);
         if (!matches.length) setError("No readable text or supported images were found.");
@@ -203,7 +191,7 @@ export default function LocalSearch({ archive, sourceZip, onSaveIndex }: {
     <summary>Local AI search</summary>
     <p>Index all imported posts, messages and account records in this workspace, then search by meaning.
       Saved workspaces keep their index encrypted with the archive. Session indexes stay in memory.
-      Image search first checks that the selected ZIP matches this family profile. The embedded model compares up to {MAX_EMBEDDED_PHOTOS} JPEG/PNG photos per query (4 MiB and 25 megapixels each); the Ollama development fallback checks up to eight.
+      Image search uses this profile’s verified ZIP. If disconnected, choose the original ZIP when prompted. The embedded model compares up to {MAX_EMBEDDED_PHOTOS} JPEG/PNG photos per query (4 MiB and 25 megapixels each); the Ollama development fallback checks up to eight.
       Results may include unrelated items. Image similarity results may be inaccurate; this model does not generate captions.</p>
     {embedded ? <p className="soc-ai-provider" role="status">
       Packaged MediaPipe / EmbeddingGemma 2 assets detected. Text and bounded photo

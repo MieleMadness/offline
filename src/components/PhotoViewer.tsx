@@ -4,12 +4,12 @@ import { fileName, formatNumber, formatSize, type ArchiveEntry } from "../archiv
 import { photoNeighbor } from "../gallery";
 import { ArchivePhoto } from "./ArchivePhoto";
 
-export default function PhotoViewer({ entry, index, total, loading, zipPath, onClose, onNavigate }: {
+export default function PhotoViewer({ entry, index, total, loading, sourceToken, onClose, onNavigate }: {
   entry: ArchiveEntry | null;
   index: number;
   total: number;
   loading: boolean;
-  zipPath: string;
+  sourceToken: string;
   onClose: () => void;
   onNavigate: (delta: -1 | 1) => void;
 }) {
@@ -86,7 +86,7 @@ export default function PhotoViewer({ entry, index, total, loading, zipPath, onC
         </button>
         <div className="soc-viewer-image" aria-label="Selected archived photo">
           {entry
-            ? <ArchivePhoto key={entry.path} member={entry.path} zipPath={zipPath}
+            ? <ArchivePhoto key={entry.path} member={entry.path} sourceToken={sourceToken}
                 zipIndex={entry.zipIndex}
                 caption={"Archived photo: " + fileName(entry.path)} compact fullSize/>
             : <div className="soc-viewer-loading" role="status">

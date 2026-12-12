@@ -68,6 +68,43 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await release(1);await wait(visible);await restore();
   checks.push('A fresh unlock after cancellation opens the correct protected workspace');
 
+  const section=name=>evaluate(`[...document.querySelectorAll('.soc-nav-item')].find(item=>item.querySelector('span').textContent===${JSON.stringify(name)}).click();true`);
+  await section('Photographs');
+  await wait("document.querySelector('.soc-photo-help')?.textContent.includes('verifies the file')");
+  assert.equal(await evaluate("document.querySelector('.soc-photo-open')?.disabled"),true);
+  assert.equal(await evaluate("document.querySelector('.soc-photo-open img')===null"),true);
+  await command('Emulation.setDeviceMetricsOverride',{width:900,height:620,deviceScaleFactor:1,mobile:false});
+  const reachable=await evaluate(`(async()=>{
+    const sidebar=document.querySelector('.soc-sidebar'), nav=sidebar.querySelector('.soc-nav');
+    const entries=[...nav.querySelectorAll('button')];
+    if(!entries.length || nav.scrollHeight>nav.clientHeight+1)return false;
+    for(const control of [...entries,sidebar.querySelector('.soc-restore-nav')]) {
+      control.focus();
+      await new Promise(requestAnimationFrame);
+      const rect=control.getBoundingClientRect();
+      if(document.activeElement!==control || rect.top<0 || rect.bottom>innerHeight || rect.height<36)return false;
+    }
+    sidebar.scrollTop=0;
+    return sidebar.scrollWidth<=sidebar.clientWidth+1;
+  })()`);
+  assert.ok(reachable,'Every library section and restore control must be reachable at 900 × 620');
+  checks.push('Minimum-size keyboard navigation keeps the full section list and restore control reachable');
+  for(const width of [1320,900,600]) {
+    await command('Emulation.setDeviceMetricsOverride',{width,height:820,deviceScaleFactor:1,mobile:false});
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))).then(()=>true)');
+    if(width===600)await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
+    assert.equal(await evaluate(`[...document.querySelectorAll('.soc-top-controls button,.soc-photo-toolbar button')].every(item=>{
+      const rect=item.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth&&rect.width>0;
+    })`),true,'Media controls must fit at '+width);
+    if(screenshotDirectory) {
+      const screenshot=await command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(screenshotDirectory,`media-reconnect-${width}.png`),Buffer.from(screenshot.data,'base64'));
+    }
+  }
+  await command('Emulation.setDeviceMetricsOverride',{width:1320,height:820,deviceScaleFactor:1,mobile:false});
+  await section('My timeline');await wait(visible);
+  checks.push('Saved previews show reconnect guidance and withhold image bytes until verified');
+
   await click('Change PIN or passphrase');await wait("document.querySelectorAll('.soc-vault-form input').length===2");
   await gate();await fill(['Fictional changed secret','Fictional changed secret']);await submit();await wait('window.__qaKeyJobs.length===1');
   if(screenshotDirectory) {

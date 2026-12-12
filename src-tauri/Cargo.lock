@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "offline"
-version = "0.36.1"
+version = "0.36.4"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2321,6 +2321,8 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "uuid",
+ "webview2-com",
+ "windows-core",
  "zip",
 ]
 

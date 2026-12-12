@@ -4,11 +4,18 @@ import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { imageDataUrl, type ArchiveImageResponse } from "../archive-images";
 import { fileName } from "../archive";
 
-/** The active Library owns the ZIP path. Source paths and decoded images never persist. */
-export function ArchivePhoto({ zipPath, member, caption, compact = false, fullSize = false, zipIndex }: {
-  zipPath: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean;
+/** The active Library owns the verified ZIP token. Source paths and decoded images never persist. */
+interface PhotoProps {
+  sourceToken: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean;
   zipIndex?: number;
-}) {
+}
+
+export function ArchivePhoto(props: PhotoProps) {
+  // Never paint the preceding source's decoded pixels while effects are switching.
+  return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex])} {...props}/>;
+}
+
+function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex }: PhotoProps) {
   const node = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
@@ -16,7 +23,7 @@ export function ArchivePhoto({ zipPath, member, caption, compact = false, fullSi
   useEffect(() => {
     setUrl("");
     setStatus("waiting");
-    if (!zipPath) return;
+    if (!sourceToken) return;
     let active = true;
     const target = node.current;
     if (!target) return;
@@ -24,7 +31,7 @@ export function ArchivePhoto({ zipPath, member, caption, compact = false, fullSi
       if (!active) return;
       setStatus("loading");
       try {
-        const response = await invoke<ArchiveImageResponse>("read_archive_image", { path: zipPath, member, index: zipIndex ?? null });
+        const response = await invoke<ArchiveImageResponse>("read_archive_image", { token: sourceToken, member, index: zipIndex ?? null });
         if (active) { setUrl(imageDataUrl(response)); setStatus("ready"); }
       } catch {
         if (active) setStatus("failed");
@@ -41,7 +48,7 @@ export function ArchivePhoto({ zipPath, member, caption, compact = false, fullSi
     }, { rootMargin: "160px" });
     observer.observe(target);
     return () => { active = false; observer.disconnect(); };
-  }, [zipPath, member, zipIndex]);
+  }, [sourceToken, member, zipIndex]);
 
   return <div ref={node} className={"soc-photo-frame " + (compact ? "soc-photo-compact " : "") + (fullSize ? "soc-photo-full" : "")}>
     {status === "ready" && url
@@ -49,21 +56,21 @@ export function ArchivePhoto({ zipPath, member, caption, compact = false, fullSi
           loading="lazy" decoding="async" onError={() => { setUrl(""); setStatus("failed"); }}/>
       : <div className="soc-photo-empty" role="status">
           {status === "failed" ? <ImageOff size={24} aria-hidden="true"/> : <ImageIcon size={24} aria-hidden="true"/>}
-          <span>{!zipPath ? "Connect original ZIP to view" : status === "failed" ? "Preview unavailable" :
+          <span>{!sourceToken ? "Connect original ZIP to view" : status === "failed" ? "Preview unavailable" :
             status === "loading" ? "Opening photo…" : "Photo from archive"}</span>
         </div>}
     {!compact && <span className="soc-photo-caption" title={member}>{fileName(member)}</span>}
   </div>;
 }
 
-export function MediaStrip({ zipPath, paths, count, compact = false }: {
-  zipPath: string | null; paths: readonly string[] | undefined; count: number; compact?: boolean;
+export function MediaStrip({ sourceToken, paths, count, compact = false }: {
+  sourceToken: string | null; paths: readonly string[] | undefined; count: number; compact?: boolean;
 }) {
   if (!paths?.length) return null;
   const items = paths.slice(0, compact ? 2 : 4);
   return <div className={"soc-inline-photos " + (compact ? "soc-inline-photos-compact" : "")}
     aria-label={items.length + " archived image references"}>
-    {items.map(path => <ArchivePhoto key={path} zipPath={zipPath} member={path} compact={compact}/>)}
+    {items.map(path => <ArchivePhoto key={path} sourceToken={sourceToken} member={path} compact={compact}/>)}
     {count > items.length && <p className="soc-photo-unavailable">
       {count - items.length} additional media reference{count - items.length === 1 ? "" : "s"} not previewed
     </p>}

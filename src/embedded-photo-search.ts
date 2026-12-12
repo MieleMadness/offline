@@ -65,7 +65,7 @@ async function isPhotoDecodeFailure(error: unknown, bytes: Uint8Array, mime: str
 }
 
 interface SearchOptions {
-  path: string;
+  token: string;
   query: string;
   shouldStop: () => boolean;
   progress: (done: number, total: number) => void;
@@ -76,8 +76,8 @@ interface SearchOptions {
 }
 
 export async function rankLocalPhotoMatches(options: SearchOptions): Promise<PhotoSearchResult> {
-  const { path, query, shouldStop, progress, list, read, embedText, embedImage } = options;
-  if (!path || !query.trim() || query.length > 250) {
+  const { token, query, shouldStop, progress, list, read, embedText, embedImage } = options;
+  if (!token || !query.trim() || query.length > 250) {
     throw new Error("Enter a short photo search phrase and select the current workspace's ZIP.");
   }
   // Enumerate metadata only, never extract ZIP contents. Exclude GIF/WebP and
@@ -87,7 +87,7 @@ export async function rankLocalPhotoMatches(options: SearchOptions): Promise<Pho
        selected.length < MAX_EMBEDDED_PHOTOS;) {
     if (shouldStop()) return { matches: [], skipped: 0 };
     const page = await list<PhotoPage>("list_archive_photos", {
-      path, offset, limit: 50, query: "",
+      token, offset, limit: 50, query: "",
     });
     if (shouldStop()) return { matches: [], skipped: 0 };
     if (!Number.isSafeInteger(page.total) || page.total < 0 ||
@@ -120,7 +120,7 @@ export async function rankLocalPhotoMatches(options: SearchOptions): Promise<Pho
     let photo: ArchiveImage;
     try {
       photo = await read<ArchiveImage>("read_archive_ai_image", {
-        path, member: item.path, index: item.zipIndex,
+        token, member: item.path, index: item.zipIndex,
       });
     } catch (error) {
       // A damaged or too-large photo should not abort unrelated family photos.
@@ -164,11 +164,11 @@ export async function rankLocalPhotoMatches(options: SearchOptions): Promise<Pho
 
 /** Production adapter: only local Tauri IPC and the packaged in-app model. */
 export async function searchBundledPhotos(
-  bundle: EmbeddedBundle, path: string, query: string,
+  bundle: EmbeddedBundle, token: string, query: string,
   shouldStop: () => boolean, progress: (done: number, total: number) => void,
 ): Promise<PhotoSearchResult> {
   return rankLocalPhotoMatches({
-    path, query, shouldStop, progress,
+    token, query, shouldStop, progress,
     list: <T>(cmd: string, args: Record<string, unknown>) => invoke<T>(cmd, args),
     read: <T>(cmd: string, args: Record<string, unknown>) => invoke<T>(cmd, args),
     embedText: async text => {

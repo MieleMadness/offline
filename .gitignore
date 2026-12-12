@@ -19,6 +19,7 @@ imports/
 private-fixtures/
 local-data/
 # Tool/build output
+/crates/local-ai-contract/Cargo.lock
 node_modules/
 dist/
 target/

@@ -16,7 +16,7 @@ Enter a search phrase and select **Search text**. The query is embedded locally 
 
 ## Image search (experimental)
 
-Select **Search images in ZIP**, then pick the **original ZIP belonging to the active profile**. The app checks that ZIP's inventory against the imported owner inventory before looking at its images. This is a metadata check, **not** a cryptographic authenticity guarantee. The packaged provider compares up to 24 JPEG/PNG photos from the first 250 candidates. The Ollama fallback considers up to eight supported JPEG/PNG photos. Both limit each photo to 4 MiB and 25 megapixels. The local EmbeddingGemma 2 model creates image vectors and ranks them against your text query in one shared embedding space. It does not generate photo captions. Unsupported HEIC, video, GIF, WebP and other formats are not indexed by this feature.
+Select **Search images in ZIP**. If disconnected, choose the original ZIP for this profile. Offline compares its SHA-256 digest with the saved fingerprint and searches through the verified handle. Older previews without a fingerprint require a new import. The packaged provider compares up to 24 JPEG/PNG photos from the first 250 candidates. The Ollama fallback considers up to eight supported JPEG/PNG photos. Both limit each photo to 4 MiB and 25 megapixels. The local EmbeddingGemma 2 model creates image vectors and ranks them against your text query in one shared embedding space. It does not generate photo captions. Unsupported HEIC, video, GIF, WebP and other formats are not indexed by this feature.
 
 ## Offline boundaries
 

@@ -59,7 +59,7 @@ export default function Feed({ archive, query, sourceZip }: { archive: ImportedA
               <span className="soc-post-origin">Archived post</span>
             </div>
             {post.text && <p className="soc-post-text">{post.text}</p>}
-            {post.mediaPaths?.length ? <MediaStrip zipPath={sourceZip} paths={post.mediaPaths} count={post.mediaCount}/> : null}
+            {post.mediaPaths?.length ? <MediaStrip sourceToken={sourceZip} paths={post.mediaPaths} count={post.mediaCount}/> : null}
             {post.mediaCount > 0 && !post.mediaPaths?.length && <div className="soc-media-placeholder">
               <ImageIcon size={27} aria-hidden="true"/>
               <div><strong>{formatNumber(post.mediaCount)} media reference{post.mediaCount === 1 ? "" : "s"}</strong>

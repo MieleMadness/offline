@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [string]$NodeExe='node',
     [switch]$WorkspaceLifecycle,
+    [switch]$InProcess,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
@@ -9,7 +10,11 @@ $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $expectedVersion=(Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 $metadata=(Get-Item -LiteralPath $nativeExe).VersionInfo
-if((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
+if ($InProcess) {
+    if ($nativeExe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$' -or $ScreenshotDirectory) {
+        throw 'Use the debug workspace_qa example without screenshot capture.'
+    }
+} elseif((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
     throw 'Use the current Offline debug executable built with scripts/native-history-qa.tauri.json.'
 }
 $qaRoot=Join-Path ([IO.Path]::GetTempPath()) ('offline-native-history-'+[guid]::NewGuid().ToString())
@@ -26,26 +31,57 @@ try {
             $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $posts -Compress -Depth 4))
             $stream.Write($bytes,0,$bytes.Length)
         } finally { $stream.Dispose() }
+        $image=$zip.CreateEntry('photos/test.png',[IO.Compression.CompressionLevel]::NoCompression).Open()
+        try {
+            $pixel=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==')
+            $image.Write($pixel,0,$pixel.Length)
+        } finally { $image.Dispose() }
         $padding=$zip.CreateEntry('media/fictional-padding.bin',[IO.Compression.CompressionLevel]::NoCompression).Open()
         try { $chunk=New-Object byte[] (1024*1024); for($i=0;$i -lt 64;$i++) { $padding.Write($chunk,0,$chunk.Length) } }
         finally { $padding.Dispose() }
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
 $saved=@{}
-foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE')) {
+foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE','OFFLINE_SYNTHETIC_ROOT')) {
     $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
 }
 try {
-    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
-    $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1"
     $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview'
     $env:OFFLINE_FACE_TEST_CACHE=Join-Path $qaRoot 'unused-model-cache'
-    $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden
+    $stderr=Join-Path $qaRoot 'startup.log'
+    if ($InProcess) {
+        $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
+        $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
+        try {
+            if (!$owned.WaitForExit(150000)) { throw 'Workspace test timed out' }
+            $owned.WaitForExit()
+            if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
+                throw "Workspace test failed with exit code $($owned.ExitCode)"
+            }
+        } finally {
+            if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+            Get-Content -LiteralPath $stderr -Tail 50
+        }
+        return
+    }
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start(); $port=$listener.LocalEndpoint.Port; $listener.Stop()
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=$port --remote-debugging-address=127.0.0.1 --disable-gpu"
+    $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
     try {
         $mode=if($WorkspaceLifecycle) { 'workspace' } else { 'history' }
         & $NodeExe (Join-Path $PSScriptRoot 'check-native-history.mjs') $port $fixture $mode $ScreenshotDirectory
-        if($LASTEXITCODE -ne 0) { throw 'Native history acceptance failed.' }
+        if($LASTEXITCODE -ne 0) {
+            $owned.Refresh()
+            if ($owned.HasExited) { Write-Warning "Offline exited with code $($owned.ExitCode)" }
+            else {
+                $children=@(Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Where-Object { $_.Parent.Id -eq $owned.Id })
+                Write-Warning "Offline running with $($children.Count) WebView2 child processes."
+            }
+            if ($env:GITHUB_ACTIONS -eq 'true') { Get-Content -LiteralPath $stderr -Tail 16 }
+            throw 'Native history acceptance failed.'
+        }
     } finally {
         if(!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
     }
@@ -58,6 +94,12 @@ try {
         throw 'Refusing cleanup outside the owned native acceptance directory.'
     }
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
-    try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop }
-    catch { Write-Warning "Fictional acceptance files retained because WebView2 is still releasing its profile: $resolved" }
+    for ($attempt=0; $attempt -lt 10; $attempt++) {
+        if (-not (Test-Path -LiteralPath $resolved)) { break }
+        try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop; break }
+        catch {
+            if ($attempt -eq 9) { Write-Warning "Fictional WebView2 profile retained: $resolved" }
+            else { Start-Sleep -Milliseconds 300 }
+        }
+    }
 }

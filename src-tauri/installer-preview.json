@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "licenseFile": "../scripts/licenses/LICENSE.txt",
+    "resources": {
+      "../scripts/licenses/LICENSE.txt": "LICENSE.txt",
+      "../docs/PRIVACY.md": "PRIVACY.md",
+      "../out/distribution/Offline-source.zip": "Offline-source.zip",
+      "../out/distribution/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

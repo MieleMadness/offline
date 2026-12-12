@@ -104,7 +104,7 @@ function ConversationPane({ current, query, sourceZip }: {
         ? current.participants.join(", ") : "Participants not included"}</span></div>
       <span className="soc-chat-count">{formatNumber(current.messages.length)} messages</span>
     </header>
-    <div className="soc-chat-filters" aria-label="Filter messages in this conversation">
+    <div className="soc-chat-filters" role="group" aria-label="Filter messages in this conversation">
       <label className="soc-chat-search"><Search size={16} aria-hidden="true"/>
         <span className="sr-only">Search within this conversation</span>
         <input type="search" value={messageSearch} placeholder="Search within conversation"
@@ -160,7 +160,7 @@ function ConversationPane({ current, query, sourceZip }: {
       {query && (searchMatches.length > 0 ? " · Filtered by conversation search" : " · Matched by conversation name or participant")}
       {advancedCount > 0 && !showExtra ? " · " + advancedCount + " extra filters active" : ""}
     </div>
-    <div className="soc-chat-messages" ref={scroll}>
+    <div className="soc-chat-messages" ref={scroll} tabIndex={0} role="region" aria-label="Message history">
       {filtered.length > visibleMessages.length && <button type="button" className="soc-chat-load-older"
         onClick={loadOlder}>
         Show {formatNumber(Math.min(250, filtered.length - visibleMessages.length))} older messages
@@ -181,7 +181,7 @@ function ConversationPane({ current, query, sourceZip }: {
               <time dateTime={timeISOString(message.timestamp)}>{clockLabel(message.timestamp)}</time></div>
             <div className="soc-message-bubble">
               {message.text && <p>{message.text}</p>}
-              {message.mediaPaths?.length ? <MediaStrip zipPath={sourceZip} paths={message.mediaPaths}
+              {message.mediaPaths?.length ? <MediaStrip sourceToken={sourceZip} paths={message.mediaPaths}
                 count={message.attachments} compact/> : null}
               {message.attachments > 0 && !message.mediaPaths?.length && <span className="soc-attachment">
                 <File size={14} aria-hidden="true"/>

@@ -1,5 +1,41 @@
 # Offline — Product Roadmap
 
+## v0.36.4 · Windows temporary folder identity
+
+[0.36.3](https://github.com/MieleMadness/offline/actions/runs/49019087201) rejected the hosted runner's short path before the workspace checks began. Compare resolved paths and require a direct temporary child with the generated fixture name.
+
+## v0.36.3 · Isolated WebView2 test host
+
+The [0.36.2 retry](https://github.com/MieleMadness/offline/actions/runs/49017749481) started WebView2 but the local test connection was refused on the hosted runner. Use the WebView2 controller on a separate test build with a fresh fictional profile. Run the same workspace assertions as the local harness and test the packaged release independently.
+
+## v0.36.2 · Windows verification retry
+
+The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49016294513) passed frontend, native, portable, install, upgrade, launch, uninstall and MSIX checks. Its final debug WebView2 connection timed out. Require both Windows jobs on the new revision before declaring a baseline.
+
+## 02 · Integrate Windows packaging and cancellation (unreleased)
+
+- [x] Adapt [#43](https://github.com/MieleMadness/offline/pull/43) to the verified ZIP branch. Add cancellable SHA-256, inventory and preview work. Protect newer profile catalogs and retain encrypted recovery.
+- [x] Exercise cancellation and immediate retry on a fictional 64 MiB ZIP through WebView2. Verify keyboard access to message history, all seven library sections and backup restore at the minimum window size.
+- [x] Bring forward the portable, NSIS and MSIX checks. Generate notices against the combined npm and Cargo dependency sets.
+- [ ] Require a single green Windows run for the combined revision, including installation, upgrade, launch and uninstall. Record hashes and reconcile superseded reviews before closure.
+- [ ] Resolve [release exclusions and attribution](RELEASE.md) before any distribution.
+
+## 03 · Recover partial indexes after restart
+
+- [x] Compare [earlier checkpoints](https://github.com/MieleMadness/offline/commit/7d9f1f62e75fb093f1aeaae800fcd40034d40533) with the combined workspace. Unfinished text batches live in the search component. A snapshot revision change remounts it. Image comparison currently has no durable image index.
+- [ ] Preserve a completed index while saving bounded, encrypted partial batches. Bind resume to owner, archive generation, ZIP digest, text content and model revision. Two ZIPs can have identical indexed text.
+- [ ] Test cold restart, stale writes, lock, profile switch, PIN rotation, backup limits and legacy recovery. Keep image indexing independent of the saved-history cursor.
+
+Full-history import depends on its own restart and browsing checks. Signing and release qualification remain separate.
+
+## P1 · Original ZIP identity (unreleased)
+
+See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md).
+
+- [x] Verify reconnect against the saved SHA-256 digest. Use one held read-only file for inline images, gallery pages, face scans and both image search providers.
+- [x] Close rejected replacements and revoke pending reads on lock, profile changes and reload. Keep live tokens out of saved archives.
+- [ ] Verify the combined installer with the Windows packaging work from [#43](https://github.com/MieleMadness/offline/pull/43). Complete real-model and large-archive performance checks separately.
+
 ## v0.36.1 — Read-only saved-history review
 
 - [x] Add a protected workspace view that reads one encrypted batch, displays 25 records at a time and supports within-batch and direct batch navigation.

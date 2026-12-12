@@ -1,3 +1,4 @@
+import { legacyMediaHelp } from "../workspace-media";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, FolderOpen, Images, Info, LockKeyhole, RefreshCw } from "lucide-react";
@@ -19,11 +20,11 @@ interface LoadedPage {
   page: NativePhotoPage;
 }
 
-export default function Photos({ report, query, zipPath, onConnect, busy, sourceSha256,
+export default function Photos({ report, query, sourceToken, onConnect, busy, sourceSha256,
   protectedWorkspace, faceReferences, onSaveFaces }: {
   report: ArchiveReport;
   query: string;
-  zipPath: string | null;
+  sourceToken: string | null;
   onConnect: () => void;
   busy: boolean;
   sourceSha256?: string;
@@ -40,7 +41,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
   const gallerySession = useRef<Promise<string> | null>(null);
   const requestedQuery = query.trim();
   const [settledQuery, setSettledQuery] = useState(requestedQuery);
-  const waitingForQuery = !!zipPath && requestedQuery !== settledQuery;
+  const waitingForQuery = !!sourceToken && requestedQuery !== settledQuery;
 
   useEffect(() => {
     if (requestedQuery === settledQuery) return;
@@ -49,9 +50,9 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
   }, [requestedQuery, settledQuery]);
 
   useEffect(() => {
-    if (!zipPath) return;
+    if (!sourceToken) return;
     const sessionId = crypto.randomUUID();
-    const ready = invoke("begin_photo_gallery", { path: zipPath, sessionId }).then(() => sessionId);
+    const ready = invoke("begin_photo_gallery", { token: sourceToken, sessionId }).then(() => sessionId);
     // The first page may be delayed while the user is typing.
     void ready.catch(() => {});
     gallerySession.current = ready;
@@ -59,7 +60,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
       gallerySession.current = null;
       void ready.then(() => invoke("end_photo_gallery", { sessionId })).catch(() => {});
     };
-  }, [zipPath, report, retry]);
+  }, [sourceToken, report, retry]);
 
   const foundInSavedInventory = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -67,10 +68,10 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
       !needle || entry.path.toLocaleLowerCase().includes(needle));
   }, [report, query]);
 
-  // A ZIP path is session-only. The gallery key also protects against a
+  // A source token is session-only. The gallery key also protects against a
   // response from another profile, ZIP selection or search arriving too late.
   const galleryKey = JSON.stringify([
-    zipPath, report.archiveName, report.totalFiles,
+    sourceToken, report.archiveName, report.totalFiles,
     report.totalUncompressedBytes, query.trim().toLocaleLowerCase(),
   ]);
   const viewerIndex = viewer?.key === galleryKey ? viewer.index : null;
@@ -106,22 +107,22 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
     });
 
     return () => { cancelled = true; };
-  }, [zipPath, report, galleryKey, requestedPage, requestKey, requestedQuery, waitingForQuery]);
+  }, [sourceToken, report, galleryKey, requestedPage, requestKey, requestedQuery, waitingForQuery]);
 
   useEffect(() => {
     // Changing source or query must close the old photo even if its filename
     // happens to exist in a different family member's download.
     setViewer(null);
-  }, [zipPath, report, query]);
+  }, [sourceToken, report, query]);
 
   const current = loaded?.requestKey === requestKey ? loaded.page : null;
   const knownTotal = loaded?.galleryKey === galleryKey ? loaded.page.total : undefined;
   const error = failed?.key === requestKey ? failed.message : null;
-  const loading = !!zipPath && !current && !error;
+  const loading = !!sourceToken && !current && !error;
 
-  const total = zipPath ? (current?.total ?? knownTotal ?? 0) : savedPage.total;
+  const total = sourceToken ? (current?.total ?? knownTotal ?? 0) : savedPage.total;
   const totalPages = Math.max(1, Math.ceil(total / GALLERY_PAGE_SIZE));
-  const rows: readonly ArchiveEntry[] = zipPath ? (current?.entries ?? []) : savedPage.items;
+  const rows: readonly ArchiveEntry[] = sourceToken ? (current?.entries ?? []) : savedPage.items;
   const selected = viewerIndex === null || !current ? null :
     current.entries[viewerIndex % GALLERY_PAGE_SIZE] ?? null;
 
@@ -133,7 +134,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
   }
 
   function openPhoto(index: number) {
-    if (!zipPath || !current) return;
+    if (!sourceToken || !current) return;
     setViewer({ key: galleryKey, index: requestedPage * GALLERY_PAGE_SIZE + index });
   }
 
@@ -159,22 +160,22 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
       <div>
         <strong>{loading && knownTotal === undefined ? "Reading ZIP photo directory…" :
           formatNumber(total) + " previewable image" + (total === 1 ? "" : "s")}</strong>
-        <span>{zipPath ? "Indexed across the connected ZIP" :
+        <span>{sourceToken ? "Indexed across the connected ZIP" :
           "Only the saved first " + formatNumber(report.displayedFiles) + " file paths are shown"}
         </span>
       </div>
-      {!zipPath && <button type="button" className="soc-primary" onClick={onConnect} disabled={busy}>
+      {!sourceToken && <button type="button" className="soc-primary" onClick={onConnect} disabled={busy}>
         <FolderOpen size={17} aria-hidden="true"/> Connect original ZIP
       </button>}
     </div>
     <FacePanel key={requestKey + ":" + protectedWorkspace + ":" + sourceSha256}
-      photos={rows} zipPath={zipPath} sourceSha256={sourceSha256} protectedWorkspace={protectedWorkspace}
+      photos={rows} sourceToken={sourceToken} sourceSha256={sourceSha256} protectedWorkspace={protectedWorkspace}
       references={faceReferences} onSave={onSaveFaces} disabled={busy || loading || !!error}/>
-    {!zipPath && <div className="soc-photo-help" role="status">
+    {!sourceToken && <div className="soc-photo-help" role="status">
       <LockKeyhole size={18} aria-hidden="true"/>
-      <p>Connect this profile's original ZIP to discover photos throughout the archive, including
-        beyond the saved 5,000-file inventory. The selected path stays in memory and disconnects
-        when you lock or switch family profiles.</p>
+      <p>{sourceSha256
+        ? "Connect this profile’s original ZIP to browse all supported photos. Offline verifies the file and disconnects it when you lock or switch profiles."
+        : legacyMediaHelp}</p>
     </div>}
     {error && <div className="soc-photo-index-error" role="alert">
       <Info size={19} aria-hidden="true"/>
@@ -189,7 +190,7 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
     </div>}
     {!loading && !error && total === 0
       ? <EmptyState icon={Images} title={report.totalFiles ? "No previewable photos found" : "Your photos will appear here"}>
-          {zipPath ? "This ZIP has no supported images under the 4 MiB preview limit." :
+          {sourceToken ? "This ZIP has no supported images under the 4 MiB preview limit." :
             "Only the saved file inventory is visible until you connect the original ZIP."}
         </EmptyState>
       : null}
@@ -198,10 +199,10 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
         {rows.map((entry, index) => <article className="soc-photo-card"
           key={entry.zipIndex ?? entry.path}>
           <button type="button" className="soc-photo-open"
-            disabled={!zipPath || !current}
+            disabled={!sourceToken || !current}
             aria-label={"View archived photo " + fileName(entry.path) + " full size"}
             onClick={() => openPhoto(index)}>
-            <ArchivePhoto zipPath={zipPath} member={entry.path} zipIndex={entry.zipIndex}
+            <ArchivePhoto sourceToken={sourceToken} member={entry.path} zipIndex={entry.zipIndex}
               caption={fileName(entry.path)}/>
           </button>
         </article>)}
@@ -223,9 +224,9 @@ export default function Photos({ report, query, zipPath, onConnect, busy, source
         </button>
       </div>
     </>}
-    {zipPath && viewerIndex !== null && <PhotoViewer
+    {sourceToken && viewerIndex !== null && <PhotoViewer
       entry={selected} index={viewerIndex} total={total} loading={loading}
-      zipPath={zipPath} onClose={closeViewer} onNavigate={navigatePhoto}/>}
+      sourceToken={sourceToken} onClose={closeViewer} onNavigate={navigatePhoto}/>}
     <p className="soc-soft-caption"><Info size={15} aria-hidden="true"/>
       Photo filenames are indexed in memory while the gallery is open. Each page shows up to {GALLERY_PAGE_SIZE} photo
       records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP files up to 4 MiB

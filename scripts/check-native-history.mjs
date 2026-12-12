@@ -16,15 +16,35 @@ const fingerprint = async () => {
 const expected=await fingerprint(), owner='fictional-native-history-owner', epoch='12345678-1234-4234-8234-123456789abc';
 const scope={owner,epoch,expected};
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-let page;
-for(let i=0;i<120&&!page;i++) {
-  try { page=(await(await fetch(`http://127.0.0.1:${port}/json`)).json()).find(item=>item.type==='page'&&/https?:\/\/tauri\.localhost\//.test(item.url)); }
-  catch { /* Owned WebView2 is starting. */ }
-  if(!page)await delay(250);
+async function connect() {
+  if(port==='in-process') {
+    // The Windows test binary owns these pipes and only its own WebView2.
+    const {createInterface}=await import('node:readline');
+    const stream=createInterface({input:process.stdin});
+    const transport={
+      send:message=>process.stdout.write(message+'\n'),
+      close:()=>{stream.close();process.stdin.destroy()},
+    };
+    stream.on('line',data=>transport.onmessage({data}));
+    stream.on('close',()=>transport.onclose?.());
+    return transport;
+  }
+  let page, discovery='No response';
+  for(let i=0;i<180&&!page;i++) {
+    try {
+      const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(1500)});
+      const targets=await response.json();
+      page=targets.find(item=>item.type==='page'&&/^https?:\/\/tauri\.localhost(?:\/|$)/.test(item.url));
+      discovery=`HTTP ${response.status}, ${targets.length} targets, ${targets.filter(t=>t.type==='page').length} pages`;
+    } catch (error) { discovery=error.cause?.code??error.name; }
+    if(!page)await delay(250);
+  }
+  assert.ok(page,'Owned Offline WebView2 must start. Last discovery result: '+discovery);
+  const socket=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+  return socket;
 }
-assert.ok(page,'Owned Offline WebView2 must start');
-const socket=new WebSocket(page.webSocketDebuggerUrl);
-await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
+const socket=await connect();
 let sequence=0;const requests=new Map();
 socket.onmessage=event=>{
   const message=JSON.parse(event.data),entry=requests.get(message.id);if(!entry)return;
@@ -67,12 +87,13 @@ try {
     export {seal,unseal,saveSnapshot,loadSnapshot,deriveKey} from './src/vault';
     export {persistProfileCatalog,createProfile} from './src/profiles';
     export {createNativeHistoryReader} from './src/history-source';
-    export {invoke} from '@tauri-apps/api/core';
+    export {invoke,Channel} from '@tauri-apps/api/core';
   `},bundle:true,write:false,format:'iife',globalName:'OfflineNativeHistoryQA',platform:'browser'});
   await evaluate(bundle.outputFiles[0].text+'\n;true');
   const result=await evaluate(`(async()=>{
     const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
-    const imported=await window.__TAURI_INTERNALS__.invoke('read_profile_archive',{path:sourcePath});
+    const {archive:imported,token}=await q.invoke('read_profile_archive',{jobId:await q.invoke('reserve_import'),path:sourcePath});
+    await q.invoke('close_media_source',{token});
     if(imported.sourceSha256!==sourceSha)throw Error('Initial verified import fingerprint differs');
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
     const owner='fictional-native-encrypted-owner',snapshot=await q.seal(owner,imported,key,crypto.getRandomValues(new Uint8Array(16)));
@@ -112,9 +133,83 @@ try {
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
   assert.equal(checks.length,9);
+  const cancelled=await evaluate(`(async()=>{
+    const {invoke,Channel}=OfflineNativeHistoryQA, jobId=await invoke("reserve_import");
+    let cancellation;
+    const progress=new Channel(({stage})=>{
+      if(stage==="verify"&&!cancellation)cancellation=invoke("cancel_import",{jobId});
+    });
+    try {
+      const result=await invoke("read_profile_archive",{jobId,progress,path:${JSON.stringify(fixture)}});
+      await invoke("close_media_source",{token:result.token});
+      return false;
+    } catch(error) {
+      await cancellation;
+      return !!cancellation && String(error).includes("cancelled");
+    }
+  })()`);
+  assert.equal(cancelled,true);
+  assert.equal(await writable(),true);
+  checks.push("Cancelling during hash verification releases the original ZIP");
+  const events=await evaluate(`(async()=>{
+    const {invoke,Channel}=OfflineNativeHistoryQA, events=[];
+    const progress=new Channel(value=>events.push(value));
+    const result=await invoke("read_profile_archive",{
+      jobId:await invoke("reserve_import"),progress,path:${JSON.stringify(fixture)}
+    });
+    await invoke("close_media_source",{token:result.token});
+    return events;
+  })()`);
+  assert.deepEqual([...new Set(events.map(event=>event.stage))],["verify","inventory","organize","preview"]);
+  assert.ok(events.length<=404);
+  for(const event of events) {
+    assert.deepEqual(Object.keys(event).sort(),["percent","stage"]);
+    assert.ok(Number.isInteger(event.percent) && event.percent>=0 && event.percent<=100);
+  }
+  assert.equal(events.at(-1).percent,100);
+  assert.equal(await fingerprint(),expected);
+  checks.push("A fresh import reports only bounded progress and leaves the original unchanged");
+  const connection=await invoke('read_profile_archive',{jobId:await invoke('reserve_import'),path:fixture});
+  assert.equal(connection.archive.sourceSha256,expected);
+  assert.ok(!JSON.stringify(connection.archive).includes(connection.token));
+  assert.equal(await writable(),false);
+  const member='photos/test.png',args={offset:0,limit:24,query:''};
+  const inline=await invoke('read_archive_image',{token:connection.token,member,index:null});
+  assert.equal(inline.mime,'image/png');
+  await invoke('close_media_source',{token:connection.token});
+  assert.equal(await writable(),true);
+  checks.push('Import keeps its verified handle for inline photos without saving the token');
+  await assert.rejects(invoke('open_media_source',{path:fixture,expected:'0'.repeat(64)}),/does not match/);
+  assert.equal(await writable(),true);
+  const media=await invoke('open_media_source',{path:fixture,expected});
+  assert.equal(await writable(),false);
+  const sessionId='fictional-gallery';
+  await invoke('begin_photo_gallery',{sessionId,token:media});
+  const page=await invoke('page_photo_gallery',{sessionId,...args});
+  assert.equal(page.total,1);
+  assert.equal(page.entries[0].path,member);
+  assert.deepEqual(await invoke('list_archive_photos',{token:media,...args}),page);
+  const photo={token:media,member,index:page.entries[0].zipIndex};
+  const pair=await Promise.all([invoke('read_archive_image',photo),invoke('read_archive_ai_image',photo)]);
+  assert.deepEqual(pair,[inline,inline]);
+  checks.push('Reconnect verifies SHA-256 and serves the same image to gallery and AI readers');
+  await invoke('close_media_source',{token:media});
+  assert.equal(await writable(),true);
+  await assert.rejects(invoke('page_photo_gallery',{sessionId,...args}),/closed/);
+  await invoke('end_photo_gallery',{sessionId});
+  for(const name of ['read_archive_image','read_archive_ai_image','list_archive_photos','ai_image_search']) {
+    await assert.rejects(invoke(name,{...args,...photo,query:'red'}),/closed/);
+    await assert.rejects(invoke(name,{...args,member,path:fixture,query:'red'}),/token/);
+  }
+  checks.push('Closing revokes cached pages and every media reader rejects closed or missing tokens');
   if(mode==='workspace') {
+    const beforeReload=await invoke('open_media_source',{path:fixture,expected});
+    assert.equal(await writable(),false);
     const {checkWorkspaceLifecycle}=await import('./check-workspace-lifecycle.mjs');
     const lifecycle=await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+    await assert.rejects(invoke('list_archive_photos',{token:beforeReload,...args}),/closed/);
+    assert.equal(await writable(),true);
+    checks.push('Reload releases media connections even without renderer cleanup');
     const {checkHistoryBrowser}=await import('./check-history-browser.mjs');
     try { await checkHistoryBrowser({evaluate,command,checks,screenshotDirectory,...lifecycle}); }
     catch(error) {
@@ -127,5 +222,5 @@ try {
     }
   }
   assert.equal(await fingerprint(),expected,'UI acceptance must also preserve the original fictional ZIP');
-  console.log(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
+  (port==='in-process'?console.error:console.log)(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
 } finally {socket.close()}

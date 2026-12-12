@@ -115,7 +115,31 @@ describe("family profile isolation helpers", () => {
     expect(mixed.getItem("offline.familyProfiles.v1")).toContain("missing-label");
     const empty = store();
     expect(saveProfiles([], "", empty)).toBe(true);
-    expect(empty.getItem("offline.familyProfiles.v1")).toBe("[]");
+    expect(empty.getItem("offline.familyProfiles.v1")).toBeNull();
+  });
+
+  it("leaves a newer catalog untouched on mount, rename and removal", async () => {
+    const storage = store();
+    const newer = { ...first, displayName: "Morgan" };
+    persistProfileCatalog([newer], newer.id, storage);
+    expect(saveProfiles([first], first.id, storage)).toBe(false);
+    expect(() => persistProfileCatalog([first], first.id, storage, [first])).toThrow(/changed/);
+    let called = false;
+    await expect(commitCatalogBackedChange([first], first.id, [], "", async () => {
+      called = true;
+    }, storage)).rejects.toThrow(/changed/);
+    expect(called).toBe(false);
+    expect(deserializeProfiles(storage.getItem("offline.familyProfiles.v1"))).toEqual([newer]);
+  });
+
+  it("preserves intervening edits when a failed vault operation rolls back", async () => {
+    const storage = store();
+    const changed = { ...first, displayName: "Riley" };
+    await expect(commitCatalogBackedChange([], "", [first], first.id, async () => {
+      persistProfileCatalog([changed], first.id, storage);
+      throw Error("Fictional failure");
+    }, storage)).rejects.toThrow(/could not be restored/);
+    expect(deserializeProfiles(storage.getItem("offline.familyProfiles.v1"))).toEqual([changed]);
   });
 
   it("detects silent storage failures and protects corrupt existing owner metadata", () => {

@@ -10,7 +10,7 @@ This file documents the planned and development-stage AI model dependency. It is
 - **Upstream model weights:** https://huggingface.co/google/embeddinggemma-2
 - **Development Ollama model:** https://ollama.com/library/embeddinggemma-2:440m
 - **License:** Apache License, Version 2.0 — see `third_party/licenses/Apache-2.0.txt`
-- **Current status:** Model selected and integrated into a local Ollama development bridge; **no AI model weights or inference runtime are included in this repository or the unsigned Windows preview artifact yet**.
+- **Current status:** Model selected and integrated into a local Ollama development bridge; **ordinary previews omit model weights and the MediaPipe WASM runtime. They include the ONNX Runtime Web CPU runtime for optional face analysis**.
 
 EmbeddingGemma 2 is developed and released by Google DeepMind. We retain upstream attribution here for transparency. Offline is not affiliated with, sponsored by, or endorsed by Google, Google DeepMind, Apache, or Ollama. Model names and trademarks remain with their respective owners.
 
