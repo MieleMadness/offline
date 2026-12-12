@@ -7,6 +7,7 @@ import { Avatar, EmptyState, timeISOString } from "./Shared";
 export default function Messages({ archive, query }: { archive: ImportedArchive; query: string }) {
   const chats = useMemo(() => filterConversations(archive.social.conversations, query), [archive, query]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [showSources, setShowSources] = useState(false);
   const current = chats.find((chat) => chat.id === selected) ?? chats[0];
 
   return <div className="soc-content soc-messages-page">
@@ -36,8 +37,10 @@ export default function Messages({ archive, query }: { archive: ImportedArchive;
               ? current.participants.join(", ") : "Participants not included"}</span></div>
             <span className="soc-chat-count">{formatCount(current.messages.length, "message")}</span>
           </header>
-          <MessageHistory key={JSON.stringify([current.id, query])} messages={current.messages}/>
-          <div className="soc-readonly-compose"><LockKeyhole size={16} aria-hidden="true"/> Archived conversation — read only.</div>
+          <MessageHistory key={JSON.stringify([current.id, query])} messages={current.messages} showSources={showSources}/>
+          <div className="soc-readonly-compose"><LockKeyhole size={16} aria-hidden="true"/> Read only
+            <label><input type="checkbox" checked={showSources} onChange={event => setShowSources(event.target.checked)}/> Show source paths</label>
+          </div>
         </> : <EmptyState icon={MessagesSquare} title="Select a conversation">
           Imported conversations appear here, organized by participant and date.
         </EmptyState>}
@@ -50,7 +53,7 @@ export default function Messages({ archive, query }: { archive: ImportedArchive;
 
 const PAGE_SIZE = 100;
 
-function MessageHistory({ messages }: { messages: ChatMessage[] }) {
+function MessageHistory({ messages, showSources }: { messages: ChatMessage[]; showSources: boolean }) {
   const [page, setPage] = useState(0);
   const end = messages.length - page * PAGE_SIZE;
   const start = Math.max(0, end - PAGE_SIZE);
@@ -82,6 +85,7 @@ function MessageHistory({ messages }: { messages: ChatMessage[] }) {
             {message.attachments > 0 && <span className="soc-attachment"><File size={14} aria-hidden="true"/>
               {message.attachments} attachment{message.attachments === 1 ? "" : "s"} referenced</span>}
           </div>
+          {showSources && <bdi className="soc-record-source">{message.sourcePath}</bdi>}
         </div>
       </article>)}
     </div>)}

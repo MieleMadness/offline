@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0 — Unreleased Windows preview
+
+- Show per-file preview counts and skip reasons, searchable by path. Trace posts, activity and individual messages to their source files.
+- Compare paired HTML and JSON exports in tests. Read additional dates, ignore script and style text, and avoid classifying a downloads folder as advertising.
+- Restrict the production WebView to local resources and IPC. Keep the live development server in the development policy.
+- Set MieleMadness publisher details and propose free sharing with matching source and no resale. Include the terms in Windows packages.
+- Add unsigned NSIS installation and upgrade checks on disposable Windows runners and rehearse MSIX packaging for the Microsoft Store. No public release or signing.
+
 ## v0.3.1 — Unreleased Windows preview
 
 - Improve text contrast in both themes. Make scrollable content keyboard accessible and provide a navigation dialog at high zoom.

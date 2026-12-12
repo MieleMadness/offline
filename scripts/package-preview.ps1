@@ -13,7 +13,7 @@ try {
         throw 'This preview package requires an x64 Windows executable.'
     }
 } finally { $reader.Dispose() }
-$files = @($exe.FullName, (Join-Path $root 'README.md'), (Join-Path $root 'docs/RELEASE.md'))
+$files = @($exe.FullName, (Join-Path $root 'LICENSE'), (Join-Path $root 'README.md'), (Join-Path $root 'docs/RELEASE.md'))
 $loader = Join-Path $release 'WebView2Loader.dll'
 if (Test-Path -LiteralPath $loader) { $files += $loader }
 

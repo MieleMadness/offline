@@ -6,7 +6,7 @@ Meta's Export/Download Your Information options include **HTML** and **JSON**. T
 - Meta's data portability documentation describes HTML ZIP files with an `index.html` and folders/media, versus machine-readable JSON: https://about.fb.com/wp-content/uploads/2020/08/Facebook-Comments-to-FTC-on-Data-Portability.pdf
 - Meta describes centralized Accounts Center and profile-specific exports: https://about.fb.com/news/2023/10/manage-your-information-across-apps/
 
-## Preview compatibility in 0.3.1
+## Preview compatibility in 0.4.0
 
 One ZIP per profile is active in memory. Reimport replaces it. The table lists synthetic coverage. A file count indicates readable input and does not guarantee extraction of any records.
 
@@ -19,6 +19,10 @@ One ZIP per profile is active in memory. Reimport replaces it. The table lists s
 | Mixed formats | Both adapters run and the summary warns about possible overlap | No automatic deduplication |
 
 Preview limits include 3,000 posts, 500 threads, 12,000 messages total, 900 activity entries and the first 5,000 inventory paths. Selection follows archive order before sorting. A capped result may omit newer records.
+
+**Source files and results** lists the first 1,000 HTML and JSON paths in ZIP order. The totals include later files. A navigation index, an unrecognized HTML layout, invalid JSON, undecodable HTML and a read limit have distinct results. “No preview records” means the adapter added nothing, including when a record cap was reached. It does not prove that the account or file was empty. Paths appear as local text. Messages keep their own source path even when several files contribute to one thread.
+
+Paired synthetic fixtures cover a post, a message and a search record across JSON and HTML. Selected English dates with “at” and numeric strings in JSON are recognized. The adapters can still differ for other fields, locales and layouts.
 
 ## Planned ingestion pipeline
 `ZIP(s) / extracted folder → read-only source validation → format detection → format-specific adapter → canonical records with provenance → per-profile index → UI`

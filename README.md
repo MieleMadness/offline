@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **v0.3.1 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
+> **v0.4.0 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
 
 ## The experience
 
@@ -19,6 +19,8 @@ A privacy-first Windows desktop application for exploring downloadable social hi
 Select a profile and choose **Import for** to open its ZIP. A successful import replaces that person's preview. Cancelling or encountering an error preserves the previous preview. Removing a profile clears its preview and saved name. Keep your ZIP for future imports.
 
 Press **Ctrl+K** to search the current section and **Esc** to clear the search. Messages shows matching senders or message text. If only the conversation name or participant list matches, the whole imported thread appears. Use **Older** and **Newer** for pages of 100 messages. Clear the search to return to the latest page.
+
+Open **Source files and results** above the preview to search HTML and JSON paths or isolate files that contributed no records. Posts and activity show the original path. In Messages, turn on **Show source paths** to see which part each message came from. Filenames can contain private names, so leave them out of bug reports.
 
 At higher zoom, use **Open navigation** to reach profiles and library sections. Press **Esc** to close the dialog and return to the button. On the first launch, **Set up a profile** takes you directly to the name field.
 
@@ -55,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify-local.ps1 -BuildDeskto
 
 Run `npm run test:accessibility` after building the frontend to check keyboard behavior, contrast and layout in Microsoft Edge. The test uses synthetic records, intercepts requests locally and needs Edge installed.
 
-GitHub runs frontend checks on pull requests. Trigger the full Windows compilation and Edge checks by manual workflow dispatch or a temporary `[windows]` PR title marker.
+GitHub runs frontend checks on pull requests. Manual workflow dispatch or a temporary `[windows]` PR title marker also requests Windows compilation, Edge checks, package verification and disposable installer tests. These checks publish no binaries.
 
 ## Current safety and limitations
 
@@ -79,4 +81,8 @@ GitHub runs frontend checks on pull requests. Trigger the full Windows compilati
 - [Required three design skills](docs/DESIGN_SKILLS.md)
 - [Changelog](CHANGELOG.md)
 
-The application's open-source license is still to be selected. Bundled third-party skill files retain their own licenses.
+## Free use and sharing
+
+Copyright © 2026 MieleMadness. The [proposed license](LICENSE) makes Offline free and source-available. Anyone, including a business, can use and modify it. Redistributors must provide matching source, keep the terms and notices, identify changes and share for free. Selling copies or forks, charging for access and including Offline in paid bundles are prohibited. Optional paid services and voluntary donations are allowed. Third-party components retain their licenses. Your archives and your output remain yours.
+
+These custom terms await owner review before release. The no-sale restriction falls outside the [Open Source Definition](https://opensource.org/osd). See [Windows distribution](docs/RELEASE.md) for packaging and signing status.

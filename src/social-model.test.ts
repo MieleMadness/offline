@@ -11,8 +11,8 @@ const posts: FeedPost[] = [
 const chats: Conversation[] = [{
   id: "a", title: "Pat", participants: ["Pat", "Robin"], lastTimestamp: 1700000000,
   messages: [
-    { id: "1", sender: "Pat", text: "Coffee tomorrow?", timestamp: 1699999900, attachments: 0 },
-    { id: "2", sender: "Robin", text: "Sure!", timestamp: 1700000000, attachments: 0 },
+    { id: "1", sender: "Pat", text: "Coffee tomorrow?", timestamp: 1699999900, attachments: 0, sourcePath: "message_1.json" },
+    { id: "2", sender: "Robin", text: "Sure!", timestamp: 1700000000, attachments: 0, sourcePath: "message_1.json" },
   ],
 }];
 
@@ -39,7 +39,7 @@ describe("social archive UI helpers", () => {
     expect(avatarInitials("Robin Doe")).toBe("RD");
     expect(avatarInitials(null)).toBe("A");
     const archive: SocialArchive = {
-      posts, conversations: chats, dataCategories: [], filesRead: 2, jsonFilesRead: 2, htmlFilesRead: 0, formatHint: "JSON", filesSkipped: 0, warnings: [],
+      posts, conversations: chats, sources: [], dataCategories: [], filesRead: 2, jsonFilesRead: 2, htmlFilesRead: 0, formatHint: "JSON", filesSkipped: 0, warnings: [],
     };
     expect(meaningfulCount(archive)).toBe(4);
   });

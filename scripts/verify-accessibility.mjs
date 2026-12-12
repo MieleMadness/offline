@@ -18,6 +18,10 @@ function mockDesktop() {
           entries: [{ path: "posts/summer.json", bytes: 234, section: "posts", kind: "json" }],
         },
         social: {
+          sources: [
+            { path: "posts/summer.json", outcome: "Previewed", records: 1 },
+            { path: "posts/unreadable.json", outcome: "Invalid JSON", records: 0 },
+          ],
           filesRead: 1, jsonFilesRead: 1, htmlFilesRead: 0, formatHint: "JSON", filesSkipped: 1,
           warnings: ["Skipped 1 file (invalid JSON or non-UTF-8 HTML)."],
           posts: [{ id: "a", text: "Summer trip", author: "Alex", mediaCount: 1,
@@ -27,6 +31,7 @@ function mockDesktop() {
           conversations: [{ id: "chat", participants: ["Lee"], title: "Summer book club",
             messages: Array.from({ length: 101 }, (_, i) => ({
               id: String(i), sender: "Lee", text: "Edition " + i, timestamp: 1700000000 + i, attachments: 0,
+              sourcePath: "inbox/book_club/message_1.json",
             })) }],
         },
       };
@@ -75,6 +80,14 @@ async function verify(width, height, zoom, colorScheme) {
   await page.keyboard.press("Enter");
   await button("Choose your Facebook ZIP").click();
   await page.getByText("Summer trip").waitFor();
+  const sourceToggle = page.getByText("Source files and results", { exact: true });
+  await sourceToggle.click();
+  const sourceList = page.getByRole("list", { name: "Source files" });
+  await sourceList.getByText("Invalid JSON").waitFor();
+  await page.getByLabel("Only files without preview records").check();
+  assert.equal(await sourceList.getByRole("listitem").count(), 1);
+  await audit("Import details");
+  await sourceToggle.click();
   const openMenu = button("Open navigation");
   if (compact) {
     await openMenu.focus();
@@ -91,6 +104,8 @@ async function verify(width, height, zoom, colorScheme) {
     await audit(title);
     if (title === "Messages") {
       await button("Older").click();
+      await page.getByLabel("Show source paths").check();
+      await page.getByText("inbox/book_club/message_1.json", { exact: true }).waitFor();
       await page.locator("article").getByText("Edition 0", { exact: true }).waitFor();
       await audit("Older");
     }

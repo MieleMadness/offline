@@ -34,6 +34,7 @@ async function load(name: string, text: string, count = 0) {
     archiveName: "fixture.zip", totalFiles: 1, totalUncompressedBytes: 100,
   };
   const social = {
+    sources: [{ path: "posts.json", outcome: "Previewed", records: 1 }],
     filesRead: 1, jsonFilesRead: 1, htmlFilesRead: 0, filesSkipped: 0, warnings: [],
     dataCategories: [], formatHint: "JSON",
     posts: [{ id: "1", text, mediaCount: 0, sourcePath: "posts.json", timestamp: null }],
@@ -41,6 +42,7 @@ async function load(name: string, text: string, count = 0) {
       id: "chat", title: "Book club", participants: ["Lee"],
       messages: Array.from({ length: count }, (_, i) => ({
         id: String(i), text: i ? "Message " + i : "First edition", sender: "Lee", timestamp: null, attachments: 0,
+        sourcePath: i ? "chat/message_1.json" : "chat/message_2.json",
       })),
     }] : [],
   };
@@ -136,6 +138,9 @@ it("finds messages beyond the previous 500-message cutoff and resets paging", as
   const search = screen.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "EDITION" } });
   expect(chat.getByText("First edition")).toBeTruthy();
+  expect(chat.queryByText("chat/message_2.json")).toBeNull();
+  click("Show source paths");
+  expect(chat.getByText("chat/message_2.json")).toBeTruthy();
   expect(chat.queryByText("Message 400")).toBeNull();
   fireEvent.change(search, { target: { value: "" } });
   expect(chat.getByText("Message 500")).toBeTruthy();

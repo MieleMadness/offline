@@ -30,7 +30,9 @@
 
 **Exit gate:** GitHub Windows and frontend success; completed as technical development baseline, not a production release.
 
-## Phase 2 — v0.3.x: Family identities and both import formats (CURRENT)
+## Phase 2 — v0.3.x: Family identities and both import formats
+
+The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/runs/48936672034) passed Windows compilation and the [local synthetic acceptance exercise](PREVIEW-0.3.1-QA.md). The following checklist also records follow-up work in 0.4.0.
 ### 2A — Product/brand contracts
 - [x] Define brand, semantic palette, typography, layout, tone and family identity cues in `docs/BRAND_GUIDE.md`.
 - [x] Define permissions/data ownership, sharing defaults, and actual security boundary in `docs/FAMILY_ARCHITECTURE.md`.
@@ -49,14 +51,16 @@
 - [x] Detect HTML, JSON and mixed ZIP content and report file counts, skipped files and preview records.
 - [x] Parse HTML as native DOM/text and extract selected post, Messenger and account layouts.
 - [x] Report each text read limit separately, distinguish invalid files from readable HTML without preview records, and skip empty conversations.
-- [ ] Identify specific unsupported layouts and surface record provenance throughout the UI.
+- [x] Surface ZIP source paths on posts, messages and activity records. Flag unrecognized HTML layouts.
+- [ ] Distinguish additional export layouts and variants with versioned fixtures.
+- [x] Compare normalized posts, messages and search activity across paired synthetic HTML and JSON exports.
 - [ ] Keep JSON adapter working; normalized output identical by category across formats.
 - [x] Synthetic fixtures for HTML and JSON, unknown dates, Unicode, archived JSON threads and multiple parts in one ZIP.
-- [ ] Import health screen: what was found, imported, skipped, incompatible and why.
+- [x] Add a filterable import report with per-file counts, skip reasons and an explicit detail limit.
 
 **Exit gate:** A family of 3+ profiles can import *different* HTML and JSON synthetic exports without data mixing; core screens populated from both. Rust/frontend tests and an on-demand Windows milestone compile green.
 
-## Phase 3 — v0.4.x: Durable local library and search
+## Phase 3 — v0.4.x: Durable local library and search (IN PROGRESS)
 - [ ] Profile-scoped SQLite schema, migrations, backups and import/source provenance.
 - [ ] Multiple ZIPs/parts per person and cross-format duplicate detection with review.
 - [ ] Fast full-text search by person, content, date, source and category.
@@ -116,6 +120,9 @@
 **Exit gate:** User acceptance against representative redacted exports and offline-first security checklist.
 
 ## Phase 9 — v1.0.0: Public desktop release
+- [x] Configure MieleMadness publisher metadata and add unsigned NSIS and MSIX packaging checks to the opt-in Windows workflow.
+- [ ] Confirm the proposed no-sale terms, review dependencies and supply matching source with each build.
+- [ ] Reserve the Store identity and test the signed Store build, including offline startup and update behavior.
 - [ ] Windows installer, icon, publisher details, code signing (when available), reproducible release workflow and checksum.
 - [ ] App license decided; third-party skill licenses and bundled runtime attribution retained.
 - [ ] Manual multi-profile acceptance, HTML+JSON acceptance, security/privacy audit, accessibility and uninstall/backup tests.
@@ -128,7 +135,7 @@
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
 ## Next coding order
-1. Finish the [0.3.1 Windows gates](RELEASE.md), including three-profile desktop acceptance and visual checks (#7).
-2. Expand paired HTML/JSON fixtures (#6), report unsupported layouts, and test large archives before raising preview limits.
+1. Finish the [0.4.0 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
+2. Expand paired HTML/JSON fixtures (#6) to more layouts and test large archives before raising preview limits.
 3. Review profile storage, backup and deletion semantics before implementing SQLite. Keep archive content in memory meanwhile.
 4. Add verified local media previews (#5) after source provenance is reliable.

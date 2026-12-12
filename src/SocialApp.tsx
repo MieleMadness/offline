@@ -179,7 +179,7 @@ export default function SocialApp() {
         <div className="soc-private"><LockKeyhole size={17} aria-hidden="true"/>
           <span><strong>Local archive preview</strong><small>Profile switch is not a security lock.</small></span>
         </div>
-        <span className="soc-version">Offline v0.3.1 · Development preview</span>
+        <span className="soc-version">Offline v0.4.0 · Development preview</span>
       </div>
   </>;
 

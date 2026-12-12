@@ -11,6 +11,7 @@ export interface FeedPost {
 
 export interface ChatMessage {
   id: string;
+  sourcePath: string;
   sender: string;
   timestamp: number | null;
   text: string;
@@ -40,6 +41,7 @@ export interface DataCategory {
 }
 
 export interface SocialArchive {
+  sources: { path: string; outcome: string; records: number }[];
   posts: FeedPost[];
   conversations: Conversation[];
   dataCategories: DataCategory[];

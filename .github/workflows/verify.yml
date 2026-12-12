@@ -1,4 +1,4 @@
-name: Offline 0.3.1 · Verify
+name: Offline 0.4.0 · Verify
 
 on:
   pull_request:
@@ -9,12 +9,12 @@ permissions:
 
 # Fast checks run on PRs; Windows compilation is explicitly opt-in.
 concurrency:
-  group: offline-0.3.1-${{ github.head_ref || github.ref_name }}
+  group: offline-0.4.0-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   frontend:
-    name: 0.3.1 · Fast frontend verification
+    name: 0.4.0 · Fast frontend verification
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,7 +34,7 @@ jobs:
   windows:
     # Dispatch manually for release, or add [windows] to a PR title.
     if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.title, '[windows]')
-    name: 0.3.1 · Windows compile (on demand)
+    name: 0.4.0 · Windows build and installer checks (on demand)
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -43,6 +43,8 @@ jobs:
         with:
           node-version: '22'
       - uses: dtolnay/rust-toolchain@stable
+      - name: Record the build toolchain
+        run: rustc -vV
       - name: Install frontend packages
         run: npm ci --no-audit --no-fund
       - name: Rust unit tests
@@ -61,4 +63,22 @@ jobs:
           if (($exe.VersionInfo.ProductVersion -split '[+-]')[0] -ne $version) {
             throw "Windows executable version does not match package.json"
           }
-          Get-FileHash -LiteralPath $exe.FullName -Algorithm SHA256
+          Write-Host "Offline $version SHA-256 $((Get-FileHash -LiteralPath $exe.FullName).Hash)"
+      - name: Verify portable ZIP
+        run: ./scripts/package-preview.ps1
+      - name: Build unsigned per-user installer
+        run: npm run tauri -- bundle --bundles nsis --config "$PWD/src-tauri/installer-preview.json" --ci --no-sign --no-binary-patching
+      - name: Check out the verified 0.3.1 upgrade baseline
+        uses: actions/checkout@v4
+        with:
+          ref: 31597853af95052178f4995d6bc24011fff755df
+          path: out/baseline
+          persist-credentials: false
+      - name: Test install, upgrade, WebView2 and uninstall
+        timeout-minutes: 25
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./scripts/verify-installer.ps1
+      - name: Validate and unpack unsigned Store package
+        if: success() || failure()
+        run: ./scripts/package-msix.ps1

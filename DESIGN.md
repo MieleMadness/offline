@@ -1,4 +1,4 @@
-# Offline desktop design system · v0.3.1
+# Offline desktop design system · v0.4.0
 
 **Product promise:** Your memories, on your terms.
 

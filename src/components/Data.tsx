@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Check, ChevronRight, FileText, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { fileName, formatCount } from "../archive";
+import { formatCount } from "../archive";
 import { dateLabel, type ImportedArchive } from "../social-model";
 import { EmptyState, timeISOString } from "./Shared";
 
@@ -41,7 +41,7 @@ export default function Data({ archive, query }: { archive: ImportedArchive; que
             <div><strong>{record.title}</strong>
               {record.timestamp !== null && <time dateTime={timeISOString(record.timestamp)}>{dateLabel(record.timestamp)}</time>}</div>
             <p>{record.detail}</p>
-            <span className="soc-record-source"><FileText size={13} aria-hidden="true"/> {fileName(record.sourcePath)}</span>
+            <span className="soc-record-source"><FileText size={13} aria-hidden="true"/> <bdi>{record.sourcePath}</bdi></span>
           </article>)}
           {records.length === 0 && <div className="soc-record-empty">No matching entries in this category.</div>}
         </>}
