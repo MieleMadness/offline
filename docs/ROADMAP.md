@@ -3,12 +3,18 @@
 ## 02 · Integrate Windows packaging and cancellation (unreleased)
 
 - [x] Adapt [#43](https://github.com/MieleMadness/offline/pull/43) to the verified ZIP branch. Add cancellable SHA-256, inventory and preview work. Protect newer profile catalogs and retain encrypted recovery.
-- [x] Exercise cancellation and immediate retry on a fictional 64 MiB ZIP through WebView2. Include keyboard access to message history.
+- [x] Exercise cancellation and immediate retry on a fictional 64 MiB ZIP through WebView2. Verify keyboard access to message history, all seven library sections and backup restore at the minimum window size.
 - [x] Bring forward the portable, NSIS and MSIX checks. Generate notices against the combined npm and Cargo dependency sets.
 - [ ] Require a single green Windows run for the combined revision, including installation, upgrade, launch and uninstall. Record hashes and reconcile superseded reviews before closure.
 - [ ] Resolve [release exclusions and attribution](RELEASE.md) before any distribution.
 
-Next, compare the separate index checkpoint work and test restart recovery before enabling full-history import. Keep signing and release qualification separate.
+## 03 · Recover partial indexes after restart
+
+- [x] Compare [earlier checkpoints](https://github.com/MieleMadness/offline/commit/7d9f1f62e75fb093f1aeaae800fcd40034d40533) with the combined workspace. Unfinished text batches live in the search component. A snapshot revision change remounts it. Image comparison currently has no durable image index.
+- [ ] Preserve a completed index while saving bounded, encrypted partial batches. Bind resume to owner, archive generation, ZIP digest, text content and model revision. Two ZIPs can have identical indexed text.
+- [ ] Test cold restart, stale writes, lock, profile switch, PIN rotation, backup limits and legacy recovery. Keep image indexing independent of the saved-history cursor.
+
+Full-history import depends on its own restart and browsing checks. Signing and release qualification remain separate.
 
 ## P1 · Original ZIP identity (unreleased)
 

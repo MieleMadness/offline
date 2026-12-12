@@ -73,6 +73,22 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await wait("document.querySelector('.soc-photo-help')?.textContent.includes('verifies the file')");
   assert.equal(await evaluate("document.querySelector('.soc-photo-open')?.disabled"),true);
   assert.equal(await evaluate("document.querySelector('.soc-photo-open img')===null"),true);
+  await command('Emulation.setDeviceMetricsOverride',{width:900,height:620,deviceScaleFactor:1,mobile:false});
+  const reachable=await evaluate(`(async()=>{
+    const sidebar=document.querySelector('.soc-sidebar'), nav=sidebar.querySelector('.soc-nav');
+    const entries=[...nav.querySelectorAll('button')];
+    if(!entries.length || nav.scrollHeight>nav.clientHeight+1)return false;
+    for(const control of [...entries,sidebar.querySelector('.soc-restore-nav')]) {
+      control.focus();
+      await new Promise(requestAnimationFrame);
+      const rect=control.getBoundingClientRect();
+      if(document.activeElement!==control || rect.top<0 || rect.bottom>innerHeight || rect.height<36)return false;
+    }
+    sidebar.scrollTop=0;
+    return sidebar.scrollWidth<=sidebar.clientWidth+1;
+  })()`);
+  assert.ok(reachable,'Every library section and restore control must be reachable at 900 × 620');
+  checks.push('Minimum-size keyboard navigation keeps the full section list and restore control reachable');
   for(const width of [1320,900,600]) {
     await command('Emulation.setDeviceMetricsOverride',{width,height:820,deviceScaleFactor:1,mobile:false});
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))).then(()=>true)');

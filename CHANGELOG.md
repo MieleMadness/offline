@@ -3,7 +3,7 @@
 ## Unreleased · Windows packaging and import controls
 
 - Show progress during ZIP verification, inventory and preview parsing. Cancel from the workspace and discard late results without replacing the selected preview.
-- Guard profile edits and recovery against a stale family list. Make message history keyboard scrollable and move focus into the new family member form.
+- Guard profile edits and recovery against a stale family list. Make message history keyboard scrollable, move focus into the new family member form and let the sidebar scroll as a whole when vertical space is tight.
 - Rehearse unsigned Windows packaging with locked dependencies, matching source and synthetic WebView2 checks. Keep installers and signing out of publication.
 
 ## Unreleased · Verified ZIP connections

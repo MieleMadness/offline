@@ -8,6 +8,18 @@ Use a clean checkout and the Windows workflow on a pull request with [windows] i
 
 The disposable hosted runner installs the pinned 0.3.1 baseline, launches WebView2, upgrades to this preview, verifies bundled resources and preserves a synthetic preference through default uninstall. A separate unpack verifies the unsigned MSIX payload. A hidden debug WebView2 window exercises synthetic workspace data and cancellation. Debug UI tests and the installer launch prove different things. The upgrade marker does not establish migration of a real encrypted workspace.
 
+## Review map for the integration branch
+
+The December 12 comparison found the heads of #12, #14–24, #26, #28–32, #41 and #42 in the integration history. Check current behavior before closing older reviews.
+
+| Separate work | Replacement to verify |
+| --- | --- |
+| #13 and #27 | Verify credential rotation and local search against the current model. The text index port starts at 9616017 and 9f613bf. Restart recovery remains open. |
+| #25 | 3839d5e brought in the 5,125-photo ZIP test. Repeat it with the verified original handle. |
+| #33–40 | 1844de4 integrated the eight audit fixes. Keep the newer encrypted recovery, privacy, message search, result navigation and gallery tests. |
+| #43 | Carry over selected cancellation and packaging work. Keep encrypted profiles and recovery. Review the application license, remaining accessibility checks and Store identity separately. |
+| #44 | Keep the main-branch roadmap separate until the integration target is chosen. |
+
 ## Distribution remains blocked
 
 - The license resource is a rehearsal file. Review the proposed terms in PR #43 with the owner before replacing it. No application license is adopted here.
