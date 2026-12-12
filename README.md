@@ -4,7 +4,7 @@
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **v0.5.0 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
+> **v0.5.1 development preview.** Public distribution is pending Windows acceptance, export compatibility checks and installer verification. See the [release checklist](docs/RELEASE.md).
 
 ## The experience
 

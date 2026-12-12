@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.5.1 — Unreleased Windows preview
+
+- Request plain Cargo output for dependency matching even when CI forces color. Run the MSIX check only after its source and notice inputs are ready.
+
 ## v0.5.0 — Unreleased Windows preview
 
 - Adopt the Offline Free Use and Sharing License 1.0. Choose Microsoft Store MSIX signing and separate test packaging from assigned Store identities.

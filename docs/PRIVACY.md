@@ -1,6 +1,6 @@
 # Offline privacy notice
 
-MieleMadness • December 12, 2026 • Windows preview 0.5.0
+MieleMadness • December 12, 2026 • Windows preview 0.5.1
 
 ## Your archives
 

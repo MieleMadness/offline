@@ -62,7 +62,7 @@ The [0.3.1 technical baseline](https://github.com/MieleMadness/offline/actions/r
 
 ## Phase 3 — v0.4.x onward: Durable local library and search (IN PROGRESS)
 
-The [0.4.0 Windows baseline](https://github.com/MieleMadness/offline/actions/runs/48939099454) passed installation, upgrade and uninstall checks. The 0.5.0 preview continues import recovery and distribution work. Persistent indexes and media playback are still planned.
+The [0.4.0 Windows baseline](https://github.com/MieleMadness/offline/actions/runs/48939099454) passed installation, upgrade and uninstall checks. The 0.5.1 preview continues import recovery and distribution work. Persistent indexes and media playback are still planned.
 - [ ] Profile-scoped SQLite schema, migrations, backups and import/source provenance.
 - [ ] Multiple ZIPs/parts per person and cross-format duplicate detection with review.
 - [ ] Fast full-text search by person, content, date, source and category.
@@ -140,7 +140,7 @@ The [0.4.0 Windows baseline](https://github.com/MieleMadness/offline/actions/run
 - Cross-device family sync only if opt-in encryption and trustworthy sharing can be built.
 
 ## Next coding order
-1. Finish the [0.5.0 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
+1. Finish the [0.5.1 Windows gates](RELEASE.md), including native accessibility, package lifecycle and compatibility checks (#7).
 2. Expand paired HTML/JSON fixtures (#6) to more layouts and test large archives before raising preview limits.
 3. Review profile storage, backup and deletion semantics before implementing SQLite. Keep archive content in memory meanwhile.
 4. Add verified local media previews (#5) after source provenance is reliable.

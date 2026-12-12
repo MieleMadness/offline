@@ -11,7 +11,8 @@ const read = file => readFileSync(file, "utf8").replace(/\r\n/g, "\n").trim();
 const json = file => JSON.parse(read(file));
 const target = process.argv[2] ?? run("rustc", "-vV").match(/^host: (.+)$/m)?.[1];
 if (!/^x86_64-pc-windows-(gnu|msvc)$/.test(target)) throw Error("Expected a Windows x64 target");
-const args = ["--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml"];
+// CI may force terminal styling even on a pipe. Keep machine inputs plain.
+const args = ["--color", "never", "--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml"];
 const { packages } = JSON.parse(run("cargo", "metadata", ...args, "--format-version", "1", "--filter-platform", target));
 const tree = new Set(run("cargo", "tree", ...args, "--target", target, "-e", "normal", "--prefix", "none", "-f", "{p}")
   .trim().split(/\r?\n/).map(line => line.split(" (")[0]));

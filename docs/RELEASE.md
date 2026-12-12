@@ -1,4 +1,4 @@
-# Offline 0.5.0 Windows release checklist
+# Offline 0.5.1 Windows release checklist
 
 **Status — development preview.** Keep public distribution on hold until the gates below have evidence for the same revision. A local executable alone does not establish installer readiness.
 
