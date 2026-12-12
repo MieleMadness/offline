@@ -21,7 +21,7 @@ try{
     const invoke=window.__TAURI_INTERNALS__.invoke;
     if(JSON.parse(localStorage.getItem('offline.familyProfiles.v1')||'[]').length)throw Error('Native QA profile was not isolated');
     if(!await invoke('face_models_ready'))throw Error('Verified QA model cache unavailable');
-    const {archive:imported,token:initial}=await invoke('read_profile_archive',{path:${JSON.stringify(fixture)}});
+    const {archive:imported,token:initial}=await invoke('read_profile_archive',{jobId:await invoke('reserve_import'),path:${JSON.stringify(fixture)}});
     await invoke('close_media_source',{token:initial});
     let wrongRejected=false;try{await invoke('open_media_source',{path:${JSON.stringify(fixture)},expected:'0'.repeat(64)});}catch{wrongRejected=true;}
     if(!wrongRejected)throw Error('Wrong source fingerprint was accepted');

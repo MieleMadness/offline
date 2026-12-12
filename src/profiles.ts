@@ -87,6 +87,15 @@ function existingCatalogIsValid(raw: string | null): boolean {
   } catch { return false; }
 }
 
+function matchesCatalog(raw: string | null, expected: readonly FamilyProfile[]) {
+  const saved = deserializeProfiles(raw);
+  return saved.length === expected.length && saved.every((p, i) => {
+    const other = expected[i]!;
+    return p.id === other.id && p.displayName === other.displayName &&
+      p.createdAt === other.createdAt && p.accent === other.accent;
+  });
+}
+
 /**
  * Best-effort active profile preference persistence.
  * Never rewrite a corrupt owner catalog on mount, even when it parses as an
@@ -98,12 +107,11 @@ export function saveProfiles(
 ): boolean {
   try {
     const store = storage ?? window.localStorage;
-    if (!existingCatalogIsValid(store.getItem(PROFILE_STORAGE_KEY))) return false;
-    const serialized = JSON.stringify(profiles);
-    store.setItem(PROFILE_STORAGE_KEY, serialized);
+    const raw = store.getItem(PROFILE_STORAGE_KEY);
+    if (!existingCatalogIsValid(raw) || !matchesCatalog(raw, profiles)) return false;
+    if (selectedId && !profiles.some(profile => profile.id === selectedId)) return false;
     store.setItem(ACTIVE_PROFILE_KEY, selectedId);
-    return store.getItem(PROFILE_STORAGE_KEY) === serialized &&
-      store.getItem(ACTIVE_PROFILE_KEY) === selectedId;
+    return store.getItem(ACTIVE_PROFILE_KEY) === selectedId;
   } catch {
     // A selection can remain usable for this session without pretending a
     // persistent encrypted owner identity was committed.
@@ -123,6 +131,7 @@ export type ProfileCatalogStorage = Pick<Storage, "getItem" | "setItem" | "remov
 
 export function persistProfileCatalog(
   profiles: readonly FamilyProfile[], selectedId: string, storage?: ProfileCatalogStorage,
+  expected?: readonly FamilyProfile[],
 ): void {
   if (selectedId && !profiles.some(profile => profile.id === selectedId)) {
     throw new Error("The selected family member is not present in this library.");
@@ -150,6 +159,10 @@ export function persistProfileCatalog(
     throw new Error("The saved family profile catalog is damaged. Export/recover your saved previews before changing profiles.");
   }
 
+  if (expected && !matchesCatalog(before, expected)) {
+    throw new Error("Family profiles changed in another window. Reopen Offline before editing profiles.");
+  }
+
   try {
     store.setItem(PROFILE_STORAGE_KEY, next);
     store.setItem(ACTIVE_PROFILE_KEY, selectedId);
@@ -160,6 +173,12 @@ export function persistProfileCatalog(
   } catch {
     let rolledBack = false;
     try {
+      const current = store.getItem(PROFILE_STORAGE_KEY);
+      const selected = store.getItem(ACTIVE_PROFILE_KEY);
+      if ((current !== before && current !== next) ||
+          (selected !== previousSelected && selected !== selectedId)) {
+        throw new Error("Family settings changed during the save.");
+      }
       if (before === null) store.removeItem(PROFILE_STORAGE_KEY);
       else store.setItem(PROFILE_STORAGE_KEY, before);
       if (previousSelected === null) store.removeItem(ACTIVE_PROFILE_KEY);
@@ -183,11 +202,11 @@ export async function commitCatalogBackedChange(
   next: readonly FamilyProfile[], nextSelected: string,
   commit: () => Promise<void>, storage?: ProfileCatalogStorage,
 ): Promise<void> {
-  persistProfileCatalog(next, nextSelected, storage);
+  persistProfileCatalog(next, nextSelected, storage, before);
   try {
     await commit();
   } catch (cause) {
-    try { persistProfileCatalog(before, beforeSelected, storage); }
+    try { persistProfileCatalog(before, beforeSelected, storage, next); }
     catch {
       throw new Error("The encrypted operation did not complete, but family profile settings could not be restored. Keep your original ZIPs and backups and reopen Offline.");
     }

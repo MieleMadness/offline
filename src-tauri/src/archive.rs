@@ -131,8 +131,16 @@ fn classify(path: &str) -> &'static str {
 }
 
 pub(crate) fn scan_zip<R: Read + Seek>(
+    archive: ZipArchive<R>,
+    archive_name: String,
+) -> Result<ArchiveReport, String> {
+    scan_zip_checked(archive, archive_name, |_, _| Ok(()))
+}
+
+pub(crate) fn scan_zip_checked<R: Read + Seek>(
     mut archive: ZipArchive<R>,
     archive_name: String,
+    mut check: impl FnMut(usize, usize) -> Result<(), String>,
 ) -> Result<ArchiveReport, String> {
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(format!(
@@ -155,6 +163,7 @@ pub(crate) fn scan_zip<R: Read + Seek>(
     let mut looks_like_facebook = false;
 
     for index in 0..archive.len() {
+        check(index, archive.len())?;
         // by_index reads the ZIP directory metadata. No uncompression is performed.
         let entry = archive
             .by_index(index)

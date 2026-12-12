@@ -25,7 +25,7 @@ import { HistoryStore } from "./history-store";
 import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operations";
 import QuickSearch from "./components/QuickSearch";
 import Photos from "./components/Photos";
-import { WorkspaceMedia, legacyMediaHelp } from "./workspace-media";
+import { WorkspaceMedia, legacyMediaHelp, importStages, type ImportProgress } from "./workspace-media";
 import { photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
@@ -69,14 +69,14 @@ export default function SocialApp() {
     const profile = createProfile(profiles, name, () => crypto.randomUUID(), Date.now());
     const next = [...profiles, profile];
     // Do not present an owner identity that would disappear on restart.
-    persistProfileCatalog(next, profile.id);
+    persistProfileCatalog(next, profile.id, undefined, profiles);
     setProfiles(next);
     setActiveProfileId(profile.id);
   }
 
   function renameProfile(id: string, newName: string) {
     const next = renameFamilyProfile(profiles, id, newName);
-    persistProfileCatalog(next, activeProfileId);
+    persistProfileCatalog(next, activeProfileId, undefined, profiles);
     setProfiles(next);
   }
 
@@ -180,6 +180,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     archive: ImportedArchive; health: ImportHealth;
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -218,6 +219,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   function lock() {
     workspaceLifetime.current = {};
     operations.cancel();
+    setProgress(null);
     media.clear();
     setBusy(false);
     setEnrolling(false);
@@ -303,6 +305,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     setMenuOpen(false);
   }
 
+  function cancelImport() {
+    if (!progress) return;
+    operations.cancel();
+    setProgress(null);
+    setBusy(false);
+    setNotice("Import cancelled. Your preview is unchanged.");
+  }
+
   async function importZip() {
     if (!ready || locked || enrolling || pendingImport) return;
     if (!activeProfile) {
@@ -321,7 +331,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.check();
       if (!selected || typeof selected !== "string") return;
-      const { archive: imported, health } = await media.stage(selected, operation);
+      setNotice("");
+      setProgress({ stage: "verify", percent: 0 });
+      const { archive: imported, health } = await media.stage(selected, operation, setProgress);
       operation.check();
       if (archive) {
         // A second import must never silently overwrite a preview or encrypted vault.
@@ -341,6 +353,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         cause instanceof Error ? cause.message :
         "Offline couldn't open this ZIP. Check the file and try again.");
     } finally {
+      if (!operation.signal.aborted) setProgress(null);
       finish(operation);
     }
   }
@@ -560,6 +573,13 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </button>}
         </div>
       </header>
+      {progress && <div className="soc-import-progress">
+        <span role="status">{importStages[progress.stage]}</span>
+        <progress aria-label={importStages[progress.stage]} max={100}
+          value={progress.stage === "organize" ? undefined : progress.percent}/>
+        <span aria-hidden="true">{progress.stage === "organize" ? "" : progress.percent + "%"}</span>
+        <button type="button" className="soc-vault-action" onClick={cancelImport}>Cancel import</button>
+      </div>}
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
         <span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={18}/></button>
       </div>}

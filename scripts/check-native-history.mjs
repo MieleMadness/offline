@@ -67,12 +67,12 @@ try {
     export {seal,unseal,saveSnapshot,loadSnapshot,deriveKey} from './src/vault';
     export {persistProfileCatalog,createProfile} from './src/profiles';
     export {createNativeHistoryReader} from './src/history-source';
-    export {invoke} from '@tauri-apps/api/core';
+    export {invoke,Channel} from '@tauri-apps/api/core';
   `},bundle:true,write:false,format:'iife',globalName:'OfflineNativeHistoryQA',platform:'browser'});
   await evaluate(bundle.outputFiles[0].text+'\n;true');
   const result=await evaluate(`(async()=>{
     const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
-    const {archive:imported,token}=await q.invoke('read_profile_archive',{path:sourcePath});
+    const {archive:imported,token}=await q.invoke('read_profile_archive',{jobId:await q.invoke('reserve_import'),path:sourcePath});
     await q.invoke('close_media_source',{token});
     if(imported.sourceSha256!==sourceSha)throw Error('Initial verified import fingerprint differs');
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
@@ -113,7 +113,43 @@ try {
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
   assert.equal(checks.length,9);
-  const connection=await invoke('read_profile_archive',{path:fixture});
+  const cancelled=await evaluate(`(async()=>{
+    const {invoke,Channel}=OfflineNativeHistoryQA, jobId=await invoke("reserve_import");
+    let cancellation;
+    const progress=new Channel(({stage})=>{
+      if(stage==="verify"&&!cancellation)cancellation=invoke("cancel_import",{jobId});
+    });
+    try {
+      const result=await invoke("read_profile_archive",{jobId,progress,path:${JSON.stringify(fixture)}});
+      await invoke("close_media_source",{token:result.token});
+      return false;
+    } catch(error) {
+      await cancellation;
+      return !!cancellation && String(error).includes("cancelled");
+    }
+  })()`);
+  assert.equal(cancelled,true);
+  assert.equal(await writable(),true);
+  checks.push("Cancelling during hash verification releases the original ZIP");
+  const events=await evaluate(`(async()=>{
+    const {invoke,Channel}=OfflineNativeHistoryQA, events=[];
+    const progress=new Channel(value=>events.push(value));
+    const result=await invoke("read_profile_archive",{
+      jobId:await invoke("reserve_import"),progress,path:${JSON.stringify(fixture)}
+    });
+    await invoke("close_media_source",{token:result.token});
+    return events;
+  })()`);
+  assert.deepEqual([...new Set(events.map(event=>event.stage))],["verify","inventory","organize","preview"]);
+  assert.ok(events.length<=404);
+  for(const event of events) {
+    assert.deepEqual(Object.keys(event).sort(),["percent","stage"]);
+    assert.ok(Number.isInteger(event.percent) && event.percent>=0 && event.percent<=100);
+  }
+  assert.equal(events.at(-1).percent,100);
+  assert.equal(await fingerprint(),expected);
+  checks.push("A fresh import reports only bounded progress and leaves the original unchanged");
+  const connection=await invoke('read_profile_archive',{jobId:await invoke('reserve_import'),path:fixture});
   assert.equal(connection.archive.sourceSha256,expected);
   assert.ok(!JSON.stringify(connection.archive).includes(connection.token));
   assert.equal(await writable(),false);

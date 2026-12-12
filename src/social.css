@@ -70,6 +70,11 @@ button:disabled { cursor: not-allowed; }
 .soc-import { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 40px; padding: 0 14px; border: 1px solid #17634d; background: #17634d; color: #fff; font-size: 12px; font-weight: 700; white-space: nowrap; border-radius: 9px; transition: background-color 140ms ease; }
 .soc-import:not(:disabled):hover { background: var(--accent-hover); }
 .soc-import:disabled { opacity: .65; }
+.soc-chat-messages:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.soc-import-progress { display: flex; align-items: center; gap: 14px; padding: 10px 20px;
+  background: var(--accent-soft); color: var(--ink); border-bottom: 1px solid var(--border); font-size: 13px; }
+.soc-import-progress progress { flex: 1; min-width: 40px; height: 10px; accent-color: var(--accent); }
+.soc-import-progress span[aria-hidden] { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 .soc-error { display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: #fff0eb; color: #77352f; border-bottom: 1px solid #dfaca6; font-size: 12px; line-height: 1.5; }
 .soc-error > span { flex: 1; }
 .soc-error button { display: grid; place-items: center; background: transparent; border: 0; color: inherit; padding: 5px; }

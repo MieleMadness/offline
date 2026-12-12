@@ -35,17 +35,25 @@ fn model(id: &str) -> Result<Model, String> {
         .ok_or("Unknown local face model.".into())
 }
 fn hash(file: &mut File) -> Result<String, String> {
+    hash_checked(file, |_, _| Ok(()))
+}
+
+fn hash_checked(file: &mut File, mut check: impl FnMut(u64, u64) -> Result<(), String>) -> Result<String, String> {
+    let total = file.metadata().map_err(|_| "Could not read local source size.")?.len();
+    let mut done = 0;
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Could not seek local source.")?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
+        check(done, total)?;
         let count = file
             .read(&mut buffer)
             .map_err(|_| "Could not verify local source.")?;
         if count == 0 {
             break;
         }
+        done += count as u64;
         digest.update(&buffer[..count]);
     }
     file.seek(SeekFrom::Start(0))
@@ -94,18 +102,28 @@ pub struct ConnectedImport {
 
 #[tauri::command]
 pub async fn read_profile_archive(
-    path: String, sources: State<'_, MediaSources>,
+    job_id: String, webview: tauri::Webview, progress: Option<tauri::ipc::JavaScriptChannelId>,
+    imports: State<'_, crate::import_job::Imports>, path: String, sources: State<'_, MediaSources>,
 ) -> Result<ConnectedImport, String> {
     let generation = sources.generation();
-    let (archive, file) = tauri::async_runtime::spawn_blocking(move || {
+    let mut job = imports.start(&job_id, progress.map(|p| p.channel_on(webview)))?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        job.check()?;
         let mut file = open_locked(&path)?;
-        let source_sha256 = hash(&mut file)?;
+        let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
         let name = Path::new(&path).file_name().and_then(|name| name.to_str())
             .unwrap_or("Archive.zip").to_owned();
-        let report = crate::archive::scan_zip(open_verified_zip(&mut file)?, name)?;
-        let social = crate::social::scan(open_verified_zip(&mut file)?)?;
+        let report = crate::archive::scan_zip_checked(open_verified_zip(&mut file)?, name,
+            |n, total| job.report("inventory", n as u64, total as u64))?;
+        job.report("organize", 0, 1)?;
+        let social = crate::social::scan_checked(open_verified_zip(&mut file)?, |n, total| {
+            job.report(if total == 0 { "organize" } else { "preview" }, n as u64, total as u64)
+        })?;
+        job.report("preview", 1, 1)?;
         Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file))
-    }).await.map_err(|_| "Archive verification interrupted.")??;
+    }).await;
+    imports.stop(Some(&job_id));
+    let (archive, file) = result.map_err(|_| "Archive verification interrupted.")??;
     Ok(ConnectedImport { archive, token: sources.register(file, generation)? })
 }
 

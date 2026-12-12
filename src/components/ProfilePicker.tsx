@@ -31,7 +31,7 @@ export default function ProfilePicker({
   const active = profiles.find((profile) => profile.id === activeId);
   const canAdd = profiles.length < 20;
 
-  return <div className="soc-profile-picker" aria-label="Family members">
+  return <div className="soc-profile-picker" role="group" aria-label="Family members">
     <div className="soc-profile-heading"><Users size={15} aria-hidden="true"/> FAMILY LIBRARY</div>
     {active && <label className="soc-profile-select">
       <span className="sr-only">Choose family profile</span>
@@ -45,7 +45,7 @@ export default function ProfilePicker({
     </label>}
     {adding || !active ? <form className="soc-profile-create" onSubmit={submit}>
       <label htmlFor="new-profile-name">Profile name</label>
-      <input id="new-profile-name" value={name} maxLength={50} disabled={disabled}
+      <input id="new-profile-name" autoFocus={adding} value={name} maxLength={50} disabled={disabled}
         placeholder="e.g. Alex" onChange={(event) => setName(event.target.value)} autoComplete="off" required/>
       {error && <p className="soc-profile-error" role="alert">{error}</p>}
       <div className="soc-profile-create-actions">

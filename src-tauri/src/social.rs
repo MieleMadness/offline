@@ -300,7 +300,7 @@ fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Ve
     balanced_text_order_checked(archive, || Ok(()))
 }
 
-fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, check: impl Fn() -> Result<(), String>) -> Result<Vec<usize>, String> {
+fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, mut check: impl FnMut() -> Result<(), String>) -> Result<Vec<usize>, String> {
     let mut groups: [VecDeque<usize>; 3] = Default::default();
     let mut message_pages = Vec::new();
     for index in 0..archive.len() {
@@ -467,7 +467,13 @@ pub fn read_social_archive(path: String) -> Result<SocialArchive, String> {
     scan(archive)
 }
 
-pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialArchive, String> {
+pub(crate) fn scan<R: Read + Seek>(archive: ZipArchive<R>) -> Result<SocialArchive, String> {
+    scan_checked(archive, |_, _| Ok(()))
+}
+
+pub(crate) fn scan_checked<R: Read + Seek>(
+    mut archive: ZipArchive<R>, mut check: impl FnMut(usize, usize) -> Result<(), String>,
+) -> Result<SocialArchive, String> {
     if archive.len() > MAX_ENTRIES {
         return Err("This ZIP exceeds the 250,000-entry safety limit.".into());
     }
@@ -486,7 +492,9 @@ pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialA
     let mut capped_files = [0_usize; 3];
     let (mut oversized_files, mut file_budget_files, mut byte_budget_files, mut invalid_files) = (0, 0, 0, 0);
 
-    for i in balanced_text_order(&mut archive)? {
+    let order = balanced_text_order_checked(&mut archive, || check(0, 0))?;
+    for (position, &i) in order.iter().enumerate() {
+        check(position, order.len())?;
         let mut file = archive.by_index(i)
             .map_err(|_| "Could not inspect ZIP file metadata.".to_owned())?;
         if file.is_dir() { continue; }

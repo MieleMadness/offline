@@ -19,7 +19,8 @@ const archive: ImportedArchive = {
 function setup() {
   const operations = new WorkspaceOperations();
   const call = vi.fn().mockResolvedValue(undefined);
-  const media = new WorkspaceMedia(call);
+  const media = new WorkspaceMedia((command, args) =>
+    command === "reserve_import" ? Promise.resolve("job" as never) : call(command, args));
   const closed = () => call.mock.calls.filter(([name]) => name === "close_media_source")
     .map(([, args]) => args.token);
   return { operations, call, media, closed };
@@ -73,14 +74,41 @@ describe("media ownership in a single mounted workspace", () => {
     expect(() => media.accept()).toThrow();
   });
 
+  it("releases a reservation cancelled before the read starts", async () => {
+    const { operations, call, media } = setup();
+    const pending = media.stage("fictional.zip", operations.begin()!);
+    operations.cancel();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(call.mock.calls).toEqual([["cancel_import", { jobId: "job" }]]);
+  });
+
+  it("stops a running job and preserves the previous preview", async () => {
+    const { operations, call, media, closed } = setup();
+    const op = operations.begin()!;
+    call.mockResolvedValueOnce("live");
+    await media.reconnect("first.zip", archive.sourceSha256, op);
+    call.mockResolvedValueOnce({ archive, token: "late" });
+    const pending = media.stage("candidate.zip", op);
+    await Promise.resolve();
+    operations.cancel();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(call).toHaveBeenCalledWith("cancel_import", { jobId: "job" });
+    expect(closed()).toEqual(["late"]);
+    media.clear();
+    expect(closed()).toEqual(["late", "live"]);
+  });
+
   it.each(["import", "reconnect"])("closes a late %s after switching profiles", async kind => {
     const { operations, call, media, closed } = setup();
     const op = operations.begin()!;
-    call.mockResolvedValueOnce(kind === "import" ? { archive, token: "late" } : "late");
+    let resolve!: (value: unknown) => void;
+    call.mockReturnValueOnce(new Promise(done => { resolve = done; }));
     const pending = kind === "import" ? media.stage("old.zip", op)
       : media.reconnect("old.zip", archive.sourceSha256, op);
+    await Promise.resolve();
     operations.dispose();
     media.clear();
+    resolve(kind === "import" ? { archive, token: "late" } : "late");
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
     expect(closed()).toEqual(["late"]);
     expect(() => media.accept()).toThrow();
