@@ -1,10 +1,11 @@
 //! Bounded on-demand image reads directly from the selected Facebook ZIP.
 //! No extraction, temp files, source HTML execution or network requests.
+use crate::faces::{open_verified_zip, MediaSources};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::{
-    collections::HashSet, fs::File, io::{Read, Seek}, path::Path,
-    sync::{Arc, Mutex}, time::SystemTime,
+    collections::HashSet, fs::File, io::{Read, Seek},
+    sync::{Arc, Mutex},
 };
 use zip::ZipArchive;
 
@@ -157,65 +158,51 @@ impl PhotoDirectory {
     }
 }
 
-#[derive(PartialEq, Eq)]
-struct ArchiveStamp { bytes: u64, modified: SystemTime }
-
-impl ArchiveStamp {
-    fn read(path: &str) -> Result<Self, String> {
-        let meta = std::fs::metadata(path)
-            .map_err(|_| "The original ZIP could not be opened.".to_string())?;
-        if !meta.is_file() {
-            return Err("Connect the original ZIP archive to view photos.".into());
-        }
-        Ok(Self {
-            bytes: meta.len(),
-            modified: meta.modified().map_err(|_| "The original ZIP could not be inspected.".to_string())?,
-        })
-    }
-}
-
 struct CachedDirectory {
-    stamp: ArchiveStamp,
     // Very large sets of paths keep the original bounded-memory paging behavior.
     directory: Option<PhotoDirectory>,
 }
 
 struct GallerySession {
     id: String,
-    path: String,
+    token: String,
     cache: Mutex<Option<CachedDirectory>>,
 }
 
 impl GallerySession {
-    fn page(&self, offset: usize, limit: usize, query: &str) -> Result<PhotoPage, String> {
+    fn page(&self, file: &mut File, offset: usize, limit: usize, query: &str) -> Result<PhotoPage, String> {
         validate_photo_page(offset, limit, query)?;
         let mut cache = self.cache.lock().map_err(|_| "The photo directory is unavailable.".to_string())?;
-        let stamp = ArchiveStamp::read(&self.path)?;
-        if cache.as_ref().map_or(true, |cached| cached.stamp != stamp) {
-            // Drop old filenames before opening a replacement archive.
-            *cache = None;
-            let directory = PhotoDirectory::build(open_original_zip(&self.path)?, MAX_INDEX_PATH_BYTES)?;
-            if ArchiveStamp::read(&self.path)? != stamp {
-                return Err("The original ZIP changed while the photo directory was being read. Try again.".into());
-            }
-            *cache = Some(CachedDirectory { stamp, directory });
+        if cache.is_none() {
+            let directory = PhotoDirectory::build(open_verified_zip(file)?, MAX_INDEX_PATH_BYTES)?;
+            *cache = Some(CachedDirectory { directory });
         }
         if let Some(directory) = cache.as_ref().and_then(|cached| cached.directory.as_ref()) {
             return Ok(directory.page(offset, limit, query));
         }
-        list_photo_members(open_original_zip(&self.path)?, offset, limit, query)
+        list_photo_members(open_verified_zip(file)?, offset, limit, query)
     }
 }
 
 #[derive(Default)]
 pub struct PhotoGalleryState(Mutex<Option<Arc<GallerySession>>>);
 
+impl PhotoGalleryState {
+    pub(crate) fn reset(&self) {
+        if let Ok(mut current) = self.0.lock() {
+            *current = None;
+        }
+    }
+}
+
 #[tauri::command]
 pub fn begin_photo_gallery(
-    state: tauri::State<'_, PhotoGalleryState>, session_id: String, path: String,
+    state: tauri::State<'_, PhotoGalleryState>, session_id: String,
+    token: String, sources: tauri::State<'_, MediaSources>,
 ) -> Result<(), String> {
+    sources.source(&token)?;
     let mut current = state.0.lock().map_err(|_| "The photo gallery is unavailable.".to_string())?;
-    *current = Some(Arc::new(GallerySession { id: session_id, path, cache: Mutex::new(None) }));
+    *current = Some(Arc::new(GallerySession { id: session_id, token, cache: Mutex::new(None) }));
     Ok(())
 }
 
@@ -230,36 +217,25 @@ pub fn end_photo_gallery(state: tauri::State<'_, PhotoGalleryState>, session_id:
 
 #[tauri::command]
 pub async fn page_photo_gallery(
+    sources: tauri::State<'_, MediaSources>,
     state: tauri::State<'_, PhotoGalleryState>, session_id: String, offset: usize, limit: usize, query: String,
 ) -> Result<PhotoPage, String> {
     let session = state.0.lock()
         .map_err(|_| "The photo gallery is unavailable.".to_string())?
         .as_ref().filter(|session| session.id == session_id).cloned()
         .ok_or_else(|| "This photo gallery is no longer open.".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || session.page(offset, limit, &query))
-        .await.map_err(|_| "The photo directory scan was interrupted.".to_string())?
-}
-
-fn open_original_zip(path: &str) -> Result<ZipArchive<File>, String> {
-    let source = Path::new(path);
-    if !source.is_file() || !source.extension().and_then(|x| x.to_str())
-        .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
-    {
-        return Err("Connect the original ZIP archive to view photos.".into());
-    }
-    let input = File::open(source)
-        .map_err(|_| "The original ZIP could not be opened.".to_string())?;
-    ZipArchive::new(input)
-        .map_err(|_| "The original ZIP is damaged or unsupported.".to_string())
+    let source = sources.source(&session.token)?;
+    source.read(move |file| session.page(file, offset, limit, &query)).await
 }
 
 #[tauri::command]
-pub fn list_archive_photos(
-    path: String, offset: usize, limit: usize, query: String
+pub async fn list_archive_photos(
+    sources: tauri::State<'_, MediaSources>, token: String, offset: usize, limit: usize, query: String,
 ) -> Result<PhotoPage, String> {
-    list_photo_members(open_original_zip(&path)?, offset, limit, &query)
+    sources.source(&token)?.read(move |file| {
+        list_photo_members(open_verified_zip(file)?, offset, limit, &query)
+    }).await
 }
-
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -343,10 +319,10 @@ fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_inde
 }
 
 #[tauri::command]
-pub fn read_archive_image(
-    path: String, member: String, index: Option<usize>
+pub async fn read_archive_image(
+    sources: tauri::State<'_, MediaSources>, token: String, member: String, index: Option<usize>
 ) -> Result<ArchiveImage, String> {
-    read_image(open_original_zip(&path)?, &member, index)
+    sources.source(&token)?.read(move |file| read_image(open_verified_zip(file)?, &member, index)).await
 }
 
 /// A separate, strictly bounded decode gate for local embedding inference.
@@ -372,10 +348,10 @@ pub(crate) fn read_ai_image<R: Read + Seek>(
 }
 
 #[tauri::command]
-pub fn read_archive_ai_image(
-    path: String, member: String, index: Option<usize>
+pub async fn read_archive_ai_image(
+    sources: tauri::State<'_, MediaSources>, token: String, member: String, index: Option<usize>
 ) -> Result<ArchiveImage, String> {
-    read_ai_image(open_original_zip(&path)?, &member, index)
+    sources.source(&token)?.read(move |file| read_ai_image(open_verified_zip(file)?, &member, index)).await
 }
 
 #[cfg(test)]
@@ -436,12 +412,13 @@ mod tests {
 
         let gallery = GallerySession {
             id: "synthetic-gallery".into(),
-            path: path.to_str().expect("fixture path must be Unicode").into(),
+            token: "synthetic-source".into(),
             cache: Mutex::new(None),
         };
         // The first ZIP member is index.html; member 5,101 is photo #5,100.
         // Exercise the session index against a generated ZIP on disk.
-        let page = gallery.page(5_100, 24, "synthetic")
+        let mut file = File::open(&path).unwrap();
+        let page = gallery.page(&mut file, 5_100, 24, "synthetic")
             .expect("list images past the old 5,000-path inventory cutoff");
         assert_eq!(page.total, 5_125);
         assert_eq!(page.offset, 5_100);
@@ -458,7 +435,7 @@ mod tests {
         assert!(bytes.windows(4).any(|part| part == b"IDAT".as_slice()));
 
         assert!(gallery.cache.lock().unwrap().as_ref().unwrap().directory.is_some());
-        let last_page = gallery.page(5_124, 24, "").unwrap();
+        let last_page = gallery.page(&mut file, 5_124, 24, "").unwrap();
         assert_eq!(last_page.total, 5_125);
         assert_eq!(last_page.entries.len(), 1);
         assert_eq!(last_page.entries[0].path, "photos/synthetic_005124.png");

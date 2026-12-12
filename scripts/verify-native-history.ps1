@@ -26,6 +26,11 @@ try {
             $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $posts -Compress -Depth 4))
             $stream.Write($bytes,0,$bytes.Length)
         } finally { $stream.Dispose() }
+        $image=$zip.CreateEntry('photos/test.png',[IO.Compression.CompressionLevel]::NoCompression).Open()
+        try {
+            $pixel=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==')
+            $image.Write($pixel,0,$pixel.Length)
+        } finally { $image.Dispose() }
         $padding=$zip.CreateEntry('media/fictional-padding.bin',[IO.Compression.CompressionLevel]::NoCompression).Open()
         try { $chunk=New-Object byte[] (1024*1024); for($i=0;$i -lt 64;$i++) { $padding.Write($chunk,0,$chunk.Length) } }
         finally { $padding.Dispose() }
@@ -58,6 +63,12 @@ try {
         throw 'Refusing cleanup outside the owned native acceptance directory.'
     }
     Remove-Item -LiteralPath $fixture -Force -ErrorAction SilentlyContinue
-    try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop }
-    catch { Write-Warning "Fictional acceptance files retained because WebView2 is still releasing its profile: $resolved" }
+    for ($attempt=0; $attempt -lt 10; $attempt++) {
+        if (-not (Test-Path -LiteralPath $resolved)) { break }
+        try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop; break }
+        catch {
+            if ($attempt -eq 9) { Write-Warning "Fictional WebView2 profile retained: $resolved" }
+            else { Start-Sleep -Milliseconds 300 }
+        }
+    }
 }

@@ -24,7 +24,7 @@ Other detected face vectors, groups and cropped previews stay in memory. They di
 
 New imports use `read_profile_archive`, which hashes the original ZIP while holding a read-only Windows file handle that denies writes and deletion. The report, parsed preview and SHA-256 therefore refer to the same file. The source digest is retained inside an encrypted saved workspace. Older previews without this digest must be re-imported before face analysis is available.
 
-Each face scan checks the chosen ZIP against that digest, then uses an opaque native session bound to the held file handle. Image reads use the token, exact member path and ZIP index. A ZIP with matching filenames and sizes but different contents is rejected. Closing a scan releases its read lock. Windows read-lock behavior is tested; equivalent guarantees on other platforms are not established. General legacy gallery/media commands still use their existing source checks; this change does not replace every old media API with token-bound reads.
+Face scans reuse the verified connection for this profile. Reads require its token, exact member path and ZIP index. Reconnecting a ZIP with matching filenames and sizes but different contents fails. Ending a scan leaves the connection available to the gallery. Locking or switching profiles closes it. Windows deny-write and deny-delete sharing has been tested. Equivalent behavior on other platforms remains unverified.
 
 Only bounded JPEG/PNG bytes reach the model: 4 MiB per image, at most 25 million pixels, with signature/header checks in Rust and a decoded-pixel check in the browser. The detector downsizes to 640 pixels and keeps at most 20 face candidates per photo. There is no extraction or modification of original archive members.
 

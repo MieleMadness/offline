@@ -68,6 +68,27 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await release(1);await wait(visible);await restore();
   checks.push('A fresh unlock after cancellation opens the correct protected workspace');
 
+  const section=name=>evaluate(`[...document.querySelectorAll('.soc-nav-item')].find(item=>item.querySelector('span').textContent===${JSON.stringify(name)}).click();true`);
+  await section('Photographs');
+  await wait("document.querySelector('.soc-photo-help')?.textContent.includes('verifies the file')");
+  assert.equal(await evaluate("document.querySelector('.soc-photo-open')?.disabled"),true);
+  assert.equal(await evaluate("document.querySelector('.soc-photo-open img')===null"),true);
+  for(const width of [1320,900,600]) {
+    await command('Emulation.setDeviceMetricsOverride',{width,height:820,deviceScaleFactor:1,mobile:false});
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))).then(()=>true)');
+    if(width===600)await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
+    assert.equal(await evaluate(`[...document.querySelectorAll('.soc-top-controls button,.soc-photo-toolbar button')].every(item=>{
+      const rect=item.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth&&rect.width>0;
+    })`),true,'Media controls must fit at '+width);
+    if(screenshotDirectory) {
+      const screenshot=await command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(screenshotDirectory,`media-reconnect-${width}.png`),Buffer.from(screenshot.data,'base64'));
+    }
+  }
+  await command('Emulation.setDeviceMetricsOverride',{width:1320,height:820,deviceScaleFactor:1,mobile:false});
+  await section('My timeline');await wait(visible);
+  checks.push('Saved previews show reconnect guidance and withhold image bytes until verified');
+
   await click('Change PIN or passphrase');await wait("document.querySelectorAll('.soc-vault-form input').length===2");
   await gate();await fill(['Fictional changed secret','Fictional changed secret']);await submit();await wait('window.__qaKeyJobs.length===1');
   if(screenshotDirectory) {

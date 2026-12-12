@@ -1,5 +1,13 @@
 # Offline — Product Roadmap
 
+## P1 · Original ZIP identity (unreleased)
+
+See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md).
+
+- [x] Verify reconnect against the saved SHA-256 digest. Use one held read-only file for inline images, gallery pages, face scans and both image search providers.
+- [x] Close rejected replacements and revoke pending reads on lock, profile changes and reload. Keep live tokens out of saved archives.
+- [ ] Verify the combined installer with the Windows packaging work from [#43](https://github.com/MieleMadness/offline/pull/43). Complete real-model and large-archive performance checks separately.
+
 ## v0.36.1 — Read-only saved-history review
 
 - [x] Add a protected workspace view that reads one encrypted batch, displays 25 records at a time and supports within-batch and direct batch navigation.

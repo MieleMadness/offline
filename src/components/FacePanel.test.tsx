@@ -9,7 +9,7 @@ it("renders one saved person for multiple examples and explains how Forget scope
     photoSha256: "b".repeat(64), member: "fictional.png", box: [0, 0, .2, .2],
     modelRevision: FACE_MODEL_REVISION, embedding: [1, ...Array(127).fill(0)],
   };
-  const html = renderToStaticMarkup(<FacePanel photos={[]} zipPath={null}
+  const html = renderToStaticMarkup(<FacePanel photos={[]} sourceToken={null}
     sourceSha256={first.sourceSha256} protectedWorkspace references={[first,
       { ...first, id: "another-example", name: "FICTIONAL PERSON", photoSha256: "c".repeat(64) }]}
     onSave={async () => {}} disabled={false}/>);

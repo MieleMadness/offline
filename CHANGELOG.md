@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased · Verified ZIP connections
+
+- Use a single read-only Windows handle for import, gallery, inline photos, face scans and both image search providers. Reconnect by SHA-256 and keep the session token outside saved previews.
+- Keep the current connection while reviewing a replacement. Revoke discarded and stale connections on cancellation, lock, profile change or reload. Explain how to use older previews without a source digest.
+- Exercise concurrent reads, closed connections, fixture integrity and gallery behavior in Rust, frontend and Windows WebView2 acceptance tests.
+
 ## v0.36.1 — Bounded saved-history review
 
 - Add a read-only Saved history section for unlocked encrypted workspaces. Read one authenticated batch, show at most 25 records at once, support previous/next records, previous/next batches and direct batch selection, and keep preview-only search separate.

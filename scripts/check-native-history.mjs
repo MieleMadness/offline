@@ -72,7 +72,8 @@ try {
   await evaluate(bundle.outputFiles[0].text+'\n;true');
   const result=await evaluate(`(async()=>{
     const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
-    const imported=await window.__TAURI_INTERNALS__.invoke('read_profile_archive',{path:sourcePath});
+    const {archive:imported,token}=await q.invoke('read_profile_archive',{path:sourcePath});
+    await q.invoke('close_media_source',{token});
     if(imported.sourceSha256!==sourceSha)throw Error('Initial verified import fingerprint differs');
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
     const owner='fictional-native-encrypted-owner',snapshot=await q.seal(owner,imported,key,crypto.getRandomValues(new Uint8Array(16)));
@@ -112,9 +113,47 @@ try {
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
   assert.equal(checks.length,9);
+  const connection=await invoke('read_profile_archive',{path:fixture});
+  assert.equal(connection.archive.sourceSha256,expected);
+  assert.ok(!JSON.stringify(connection.archive).includes(connection.token));
+  assert.equal(await writable(),false);
+  const member='photos/test.png',args={offset:0,limit:24,query:''};
+  const inline=await invoke('read_archive_image',{token:connection.token,member,index:null});
+  assert.equal(inline.mime,'image/png');
+  await invoke('close_media_source',{token:connection.token});
+  assert.equal(await writable(),true);
+  checks.push('Import keeps its verified handle for inline photos without saving the token');
+  await assert.rejects(invoke('open_media_source',{path:fixture,expected:'0'.repeat(64)}),/does not match/);
+  assert.equal(await writable(),true);
+  const media=await invoke('open_media_source',{path:fixture,expected});
+  assert.equal(await writable(),false);
+  const sessionId='fictional-gallery';
+  await invoke('begin_photo_gallery',{sessionId,token:media});
+  const page=await invoke('page_photo_gallery',{sessionId,...args});
+  assert.equal(page.total,1);
+  assert.equal(page.entries[0].path,member);
+  assert.deepEqual(await invoke('list_archive_photos',{token:media,...args}),page);
+  const photo={token:media,member,index:page.entries[0].zipIndex};
+  const pair=await Promise.all([invoke('read_archive_image',photo),invoke('read_archive_ai_image',photo)]);
+  assert.deepEqual(pair,[inline,inline]);
+  checks.push('Reconnect verifies SHA-256 and serves the same image to gallery and AI readers');
+  await invoke('close_media_source',{token:media});
+  assert.equal(await writable(),true);
+  await assert.rejects(invoke('page_photo_gallery',{sessionId,...args}),/closed/);
+  await invoke('end_photo_gallery',{sessionId});
+  for(const name of ['read_archive_image','read_archive_ai_image','list_archive_photos','ai_image_search']) {
+    await assert.rejects(invoke(name,{...args,...photo,query:'red'}),/closed/);
+    await assert.rejects(invoke(name,{...args,member,path:fixture,query:'red'}),/token/);
+  }
+  checks.push('Closing revokes cached pages and every media reader rejects closed or missing tokens');
   if(mode==='workspace') {
+    const beforeReload=await invoke('open_media_source',{path:fixture,expected});
+    assert.equal(await writable(),false);
     const {checkWorkspaceLifecycle}=await import('./check-workspace-lifecycle.mjs');
     const lifecycle=await checkWorkspaceLifecycle({evaluate,command,checks,bundleText:bundle.outputFiles[0].text,screenshotDirectory});
+    await assert.rejects(invoke('list_archive_photos',{token:beforeReload,...args}),/closed/);
+    assert.equal(await writable(),true);
+    checks.push('Reload releases media connections even without renderer cleanup');
     const {checkHistoryBrowser}=await import('./check-history-browser.mjs');
     try { await checkHistoryBrowser({evaluate,command,checks,screenshotDirectory,...lifecycle}); }
     catch(error) {

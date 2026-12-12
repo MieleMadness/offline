@@ -181,7 +181,7 @@ function ConversationPane({ current, query, sourceZip }: {
               <time dateTime={timeISOString(message.timestamp)}>{clockLabel(message.timestamp)}</time></div>
             <div className="soc-message-bubble">
               {message.text && <p>{message.text}</p>}
-              {message.mediaPaths?.length ? <MediaStrip zipPath={sourceZip} paths={message.mediaPaths}
+              {message.mediaPaths?.length ? <MediaStrip sourceToken={sourceZip} paths={message.mediaPaths}
                 count={message.attachments} compact/> : null}
               {message.attachments > 0 && !message.mediaPaths?.length && <span className="soc-attachment">
                 <File size={14} aria-hidden="true"/>

@@ -26,11 +26,11 @@ const matches = [
   { id: "posts.json", reason: "Fictional birthday post", target: { kind: "post", index: 0 } as const },
   { id: "interests.json", reason: "Fictional ad interest", categoryId: "advertising" },
   { id: "photos/one.jpg", reason: "Local image similarity",
-    target: { kind: "photo", member: "photos/one.jpg", zipPath: "private-local-path.zip" } as const },
+    target: { kind: "photo", member: "photos/one.jpg" } as const },
 ];
 
 function renderResults(showPrivate: boolean, results = matches) {
-  return renderToStaticMarkup(<LocalSearchResults archive={archive} sourceZip={null} matches={results}
+  return renderToStaticMarkup(<LocalSearchResults archive={archive} sourceZip="private-token" matches={results}
     showPrivate={showPrivate} onTogglePrivate={() => {}}/>);
 }
 
@@ -46,7 +46,7 @@ describe("AI search result privacy", () => {
     expect(markup).toContain("photos/one.jpg");
     expect(markup).toContain("Open photo");
     expect(markup).not.toContain("View record");
-    expect(markup).not.toContain("private-local-path.zip");
+    expect(markup).not.toContain("private-token");
   });
 
   it("shows private values when requested and offers a way to hide them", () => {

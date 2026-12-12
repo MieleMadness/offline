@@ -193,9 +193,8 @@ pub async fn ai_text_search(
     rank(&client()?, &query, candidates).await
 }
 
-fn image_members(path: &str) -> Result<Vec<(String, String)>, String> {
-    let file = File::open(path).map_err(|_| "Could not open the selected ZIP.")?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|_| "Invalid ZIP.")?;
+fn image_members(file: &mut File) -> Result<Vec<(String, String)>, String> {
+    let mut zip = crate::faces::open_verified_zip(file)?;
     if zip.len() > 250_000 {
         return Err("Too many ZIP entries.".into());
     }
@@ -248,14 +247,22 @@ fn image_members(path: &str) -> Result<Vec<(String, String)>, String> {
 }
 
 #[tauri::command]
-pub async fn ai_image_search(query: String, path: String) -> Result<Vec<Match>, String> {
+pub async fn ai_image_search(
+    query: String, token: String, sources: tauri::State<'_, crate::faces::MediaSources>,
+) -> Result<Vec<Match>, String> {
+    search_verified_images(query, token, &sources).await
+}
+
+async fn search_verified_images(
+    query: String, token: String, sources: &crate::faces::MediaSources,
+) -> Result<Vec<Match>, String> {
+    sources.source(&token)?;
     validate_query(&query)?;
     let client = client()?;
     if !installed(&client, IMAGE_MODEL).await? {
         return Err("Download the image search model first.".into());
     }
-    let images = tauri::async_runtime::spawn_blocking(move || image_members(&path))
-        .await.map_err(|_| "Image scan interrupted.")??;
+    let images = sources.source(&token)?.read(image_members).await?;
     if images.is_empty() { return Ok(Vec::new()); }
     // EmbeddingGemma 2 maps text and images into one embedding space.
     // An embedding model does not produce image captions.
@@ -263,6 +270,7 @@ pub async fn ai_image_search(query: String, path: String) -> Result<Vec<Match>, 
         .await?.remove(0);
     let mut scored = Vec::new();
     for (name, image) in images {
+        sources.source(&token)?;
         let response = client.post("http://127.0.0.1:11434/api/embed")
             .json(&json!({"model":IMAGE_MODEL,"input":[{"image":image}],
                 "truncate":false,"keep_alive":0}))
@@ -276,6 +284,7 @@ pub async fn ai_image_search(query: String, path: String) -> Result<Vec<Match>, 
         scored.push((cosine(&query_vector, &vectors.remove(0)), name));
     }
     scored.sort_by(|a,b| b.0.total_cmp(&a.0));
+    sources.source(&token)?;
     Ok(scored.into_iter().take(8).map(|(score,name)| Match {
         id: name, reason: format!("Visual similarity {score:.3} · EmbeddingGemma 2"),
     }).collect())
@@ -353,7 +362,7 @@ mod tests {
             ("huge.png", &oversized),
             ("photos/valid.png", &png),
         ]);
-        let result = image_members(path.to_str().unwrap());
+        let result = image_members(&mut File::open(&path).unwrap());
         std::fs::remove_file(path).unwrap();
         let images = result.unwrap();
         assert_eq!(images.len(), 1);
@@ -389,10 +398,12 @@ mod tests {
             ("photos/red-square.png", &red),
             ("photos/blue-square.png", &blue),
         ]);
-        let result = tauri::async_runtime::block_on(ai_image_search(
-            "a red square".into(),
-            path.to_str().unwrap().into(),
+        let sources = crate::faces::MediaSources::default();
+        let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+        let result = tauri::async_runtime::block_on(search_verified_images(
+            "a red square".into(), token, &sources,
         ));
+        drop(sources);
         std::fs::remove_file(path).unwrap();
         assert_eq!(result.unwrap()[0].id, "photos/red-square.png");
     }

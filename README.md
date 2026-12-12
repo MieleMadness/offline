@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Verified media connections (unreleased).** Gallery, inline photos, face scans and image search share the original ZIP that Offline verified for this profile. A renamed byte-for-byte copy works. A different download with matching filenames and sizes does not. See [reconnecting a saved preview](#reconnecting-photos).
+
 **v0.36.1 saved history review:** Unlocked encrypted workspaces now have a read-only Saved history section for stored batches, with 25 visible records at a time, source details and per-batch warnings. Account-data records stay hidden until revealed. Locking or leaving the view cancels its reads. Normal imports, timeline, messages and search still use bounded previews; full-history import controls remain disabled. See [scope and verification](docs/VERIFICATION_0.36.1.md).
 
 **v0.35.0 workspace cancellation:** Locking is available during pending workspace actions, including credential changes. Cancel unlock discards a pending attempt; late results cannot reopen the preview or finish a newer action. Snapshot writes can be aborted with their associated history cleanup. The saved revision is reloaded after locking. See [verification and remaining limits](docs/VERIFICATION_0.35.0.md). Full-history import controls and page-backed browsing remain unwired.
@@ -58,7 +60,7 @@ The prior [v0.13.0 Windows build](https://github.com/MieleMadness/offline/action
 
 For **encrypted saved profiles**, the vector index is included inside the same owner-bound AES-GCM encrypted snapshot, using the existing revision-check storage guard. Ordinary session previews keep their index only in memory. Switching profiles or locking removes active index/search data from the visible view. Each workspace supports at most 20,000 text sections and 48 MiB of encoded index data. Older archives without indexes remain readable.
 
-**AI image search** compares up to 24 JPEG/PNG photos with a verified packaged model or up to eight with the Ollama fallback (4 MiB and 25 megapixels each). It compares the selected ZIP inventory to the active profile to reduce accidental cross-family searches. This comparison checks metadata and is **not cryptographic ZIP authentication**. Local model files may need to be downloaded once through Ollama; archived data is not intentionally uploaded to the Internet. Real-model indexing/performance and Windows privacy acceptance remain pending.
+**AI image search** compares up to 24 JPEG/PNG photos with a verified packaged model or up to eight with the Ollama fallback (4 MiB and 25 megapixels each). Image search uses the current verified connection or asks for the original ZIP. Local model files may need to be downloaded once through Ollama; archived data is not intentionally uploaded to the Internet. Real-model indexing/performance and Windows privacy acceptance remain pending.
 
 See the [local AI guide](docs/LOCAL_AI_SEARCH.md) and [release/integration gates](docs/INTEGRATION.md).
 
@@ -87,7 +89,7 @@ The exact Apache 2.0 license text and required model attribution are included in
 
 When you connect the original ZIP, **Photographs** can now browse supported images from anywhere in its directory, including beyond the first **5,000 imported file records**. The gallery requests only 24 filenames at a time, with a count for the currently searched images. Search operates across all eligible ZIP image paths, and Next/Previous can reach photos beyond the saved inventory. The selected photo's exact ZIP entry index is checked when loading its bytes, reducing repeat directory searches.
 
-If the original ZIP is not connected, the gallery still shows only images from the saved first-5,000-file inventory, with a clear prompt to reconnect. Full ZIP photo discovery is read-only and session-scoped; names and images are not stored in an unencrypted persistent index. This does not remove the per-image 4 MiB cap, provide video/HEIC playback, authenticate the ZIP cryptographically or guarantee large-archive performance. While Photographs is open, a bounded in-memory directory serves search and paging. Offline waits briefly after typing before searching. The gallery rescans if the ZIP’s size or modification time changes, and exceptionally large directories use on-demand scanning. The ZIP reader still reopens the directory when loading image bytes.
+Without a connection, the gallery lists only the saved inventory (up to 5,000 file records) and withholds image bytes. While connected, the gallery uses a bounded in-memory directory or scans on demand for very large sets. Individual image reads still parse ZIP metadata. The 4 MiB limit remains, and video and HEIC playback are unsupported.
 
 The import path also restores a missing in-flight operation guard found in code review, preventing overlapping file-picker/import work from proceeding simultaneously.
 
@@ -119,7 +121,11 @@ Inside a Messenger conversation, search the thread's own messages, choose a year
 
 Open **Photographs** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF and WebP up to 4 MiB each. No photos are extracted to disk or uploaded. Videos, HEIC and some export variations are not supported yet.
 
-When reopening a saved encrypted preview, choose **Connect photos** and reselect the original ZIP. Offline compares the indexed inventory, but this comparison is not a cryptographic signature. The source path stays only in the current profile's memory and is disconnected on lock or profile switch. Encrypted backup files do not include original ZIPs or image binaries.
+### Reconnecting photos
+
+Choose **Connect photos** and select the ZIP you originally imported. Offline checks the entire file against the saved SHA-256 fingerprint. This may take time on large archives. Windows prevents changes or deletion while the connection holds the file open. Locking, switching profiles, replacing the preview or leaving the app ends the connection. A read already running can finish before the file is released.
+
+Older previews without a fingerprint still open for text browsing. Back up your preview before re-importing the original ZIP to enable media. Replacing a saved preview replaces its history. Keep the ZIP separately because encrypted preview backups exclude original media.
 
 ## Family profile management (development preview)
 

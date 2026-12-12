@@ -21,14 +21,15 @@ try{
     const invoke=window.__TAURI_INTERNALS__.invoke;
     if(JSON.parse(localStorage.getItem('offline.familyProfiles.v1')||'[]').length)throw Error('Native QA profile was not isolated');
     if(!await invoke('face_models_ready'))throw Error('Verified QA model cache unavailable');
-    const imported=await invoke('read_profile_archive',{path:${JSON.stringify(fixture)}});
-    let wrongRejected=false;try{await invoke('open_face_source',{path:${JSON.stringify(fixture)},expected:'0'.repeat(64)});}catch{wrongRejected=true;}
+    const {archive:imported,token:initial}=await invoke('read_profile_archive',{path:${JSON.stringify(fixture)}});
+    await invoke('close_media_source',{token:initial});
+    let wrongRejected=false;try{await invoke('open_media_source',{path:${JSON.stringify(fixture)},expected:'0'.repeat(64)});}catch{wrongRejected=true;}
     if(!wrongRejected)throw Error('Wrong source fingerprint was accepted');
-    const token=await invoke('open_face_source',{path:${JSON.stringify(fixture)},expected:imported.sourceSha256});
+    const token=await invoke('open_media_source',{path:${JSON.stringify(fixture)},expected:imported.sourceSha256});
     let engine;
     try{
-      const listing=await invoke('list_archive_photos',{path:${JSON.stringify(fixture)},offset:0,limit:24,query:''});const photo=listing.entries[0];
-      const image=await invoke('read_face_photo',{token,member:photo.path,index:photo.zipIndex});
+      const listing=await invoke('list_archive_photos',{token,offset:0,limit:24,query:''});const photo=listing.entries[0];
+      const image=await invoke('read_archive_ai_image',{token,member:photo.path,index:photo.zipIndex});
       const bytes=Uint8Array.from(atob(image.data),char=>char.charCodeAt(0));
       const module=await import('/assets/${engineFile[0]}');
       if(typeof module.createFaceEngine!=='function')throw Error('Compiled face engine factory missing');
@@ -41,7 +42,7 @@ try{
       if((await engine.analyze(bytes,()=>true)).length)throw Error('Cancelled native inference returned faces');
       if(!binary)throw Error('Native model IPC was not binary');
       return {nativeWebView2:true,verifiedSource:true,wrongSourceRejected:true,binaryModelIPC:binary,faces:first.length,dimensions:128,repeatedSimilarity:similarity,cancellation:true};
-    }finally{if(engine)await engine.dispose();await invoke('close_face_source',{token});}
+    }finally{if(engine)await engine.dispose();await invoke('close_media_source',{token});}
   })()`});
   if(response.exceptionDetails)throw Error(response.exceptionDetails.exception?.description??response.exceptionDetails.text);
   const external=requests.filter(url=>/^https?:/.test(url)&&!/^https?:\/\/(tauri|ipc)\.localhost\//.test(url));
