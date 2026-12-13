@@ -1,3 +1,4 @@
+import {checkSavedSearch} from "./check-saved-search.mjs";
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -37,11 +38,16 @@ const harness = `
     };
     window.verifyRows=async()=>{
       const store=await HistoryStore.open(owner,snapshot,key);
-      let ordinal=0, messages=0;
+      let ordinal=0, messages=0, account=0;
       const {manifest}=await store.checkpoint();
       for(let index=0;index<manifest.pages;index++){
         const rows=await store.page(index);
         for(const row of rows){
+          if(row.kind==="data") {
+            if(row.sourceOrdinal!==account || row.value.record.detail!=="Private fixture value "+account) throw Error("Wrong account record");
+            account++;
+            continue;
+          }
           if(row.kind==="message") {
             if(row.value.sourcePath.endsWith("morgan_group/message_1.json") &&
                 row.value.message.text!=="Fictional message "+(12000-row.sourceOrdinal)) throw Error("Wrong message position");
@@ -52,7 +58,7 @@ const harness = `
           ordinal++;
         }
       }
-      return [ordinal,messages];
+      return [ordinal,messages,account];
     };
     window.chooseFixture=path;
     window.gateDigest=()=>{
@@ -157,8 +163,8 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     await click('Resume import');
     await wait(state+"?.includes('Source scan ended')");
     await wait("!!document.querySelector('.soc-history-batches')");
-    assert.deepEqual(await evaluate('inspectHistory()'),[74,22279,true,1,1]);
-    assert.deepEqual(await evaluate('verifyRows()'),[10251,12028]);
+    assert.deepEqual(await evaluate('inspectHistory()'),[76,23184,true,1,1]);
+    assert.deepEqual(await evaluate('verifyRows()'),[10251,12028,905]);
     assert.equal(await evaluate('!!'+button('Resume import')),false);
     await click('Next batch');
     await wait("document.querySelector('[data-history-row] .soc-history-body')?.textContent==='Fictional history row 500'");
@@ -170,6 +176,17 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   if(!first) await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
   const screenshot=await command('Page.captureScreenshot',{format:'png'});
   await fs.writeFile(path.join(path.dirname(fixture),mode+'.png'),Buffer.from(screenshot.data,'base64'));
+  if(first){
+    await click("Search saved library");
+    await wait("!!document.querySelector('.soc-saved-search')");
+    await evaluate(`(()=>{
+      const input=document.querySelector('input[placeholder="Search saved library"]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fictional');
+      input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+    })()`);
+    await wait("document.querySelector('.soc-saved-search .soc-search-summary strong')?.textContent==='500 matches'");
+    await click("Continue in Saved history");
+  }
   await click('View saved timeline');
   const topPost = "document.querySelector('.soc-saved-timeline .soc-post-text')?.textContent";
   const expectRow = n => wait(topPost+"==='Fictional history row "+n+"'");
@@ -278,6 +295,8 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     await click('Lock preview');
     await wait("!!document.querySelector('.soc-vault-form input')");
     assert.equal(await evaluate("document.body.textContent.includes('Earlier HTML message')"),false);
+    await unlock();
+    await checkSavedSearch({click,wait,change,evaluate,command,fixture});
   } else {
     // Hold one real encrypted read across lock, then release it after the view is gone.
     await evaluate(`(()=>{

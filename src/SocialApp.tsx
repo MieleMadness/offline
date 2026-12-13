@@ -10,6 +10,7 @@ import { formatNumber, formatSize } from "./archive";
 import { meaningfulCount, type ImportedArchive } from "./social-model";
 import { validateFaceReferences, type FaceReference } from "./face-data";
 import Feed from "./components/Feed";
+import type {SearchBookmark} from "./saved-search";
 import type {MessageBookmark} from "./saved-conversations";
 import type {TimelineBookmark} from "./saved-timeline";
 import Messages from "./components/Messages";
@@ -177,14 +178,16 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [view, setView] = useState<View>("feed");
   const [savedTimeline, setSavedTimeline] = useState(false);
   const [savedMessages, setSavedMessages] = useState(false);
-  const [historyTarget, setHistoryTarget] = useState<TimelineBookmark | MessageBookmark>();
+  const [savedSearch,setSavedSearch] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<TimelineBookmark | MessageBookmark | SearchBookmark>();
+  const searchTarget = historyTarget && "filter" in historyTarget ? historyTarget : undefined;
   const messageTarget = historyTarget && "conversationId" in historyTarget ? historyTarget : undefined;
   const postTarget = historyTarget && "mediaOnly" in historyTarget ? historyTarget : undefined;
   const scrollRef = useRef<HTMLElement>(null);
   const showingSaved = !!snapshot && !!unlocked &&
-    ((view === "feed" && savedTimeline) || (view === "messages" && savedMessages));
+    ((view === "feed" && savedTimeline) || (view === "messages" && savedMessages) || (view === "search" && savedSearch));
   const searchLabel = showingSaved
-    ? (view === "messages" ? "Search saved messages" : "Search saved posts") : placeholders[view];
+    ? (view === "search" ? "Search saved library" : view === "messages" ? "Search saved messages" : "Search saved posts") : placeholders[view];
   const [showLicenses, setShowLicenses] = useState(false);
   const media = useRef(new WorkspaceMedia()).current;
   const [sourceZip, setSourceZip] = useState<string | null>(null);
@@ -239,7 +242,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     setSourceZip(null);
     setUnlocked(null);
     setQuery("");
-    setSavedTimeline(false); setSavedMessages(false); setHistoryTarget(undefined);
+    setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
     setView("feed");
     setError("");
     setNotice("");
@@ -313,11 +316,11 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     return () => window.removeEventListener("keydown", handleKey);
   }, [archive]);
 
-  function navigate(destination: View, target?: TimelineBookmark | MessageBookmark) {
+  function navigate(destination: View, target?: TimelineBookmark | MessageBookmark | SearchBookmark) {
     setView(destination);
     setHistoryTarget(target);
     scrollRef.current?.scrollTo(0,0);
-    setQuery((destination === "feed" || destination === "messages") && target ? target.query : "");
+    setQuery(destination !== "history" && target ? target.query : "");
     setMenuOpen(false);
   }
 
@@ -358,7 +361,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         workspaceLifetime.current = {};
         onSessionArchive(imported);
         setSourceZip(media.accept());
-        setSavedTimeline(false); setSavedMessages(false); setHistoryTarget(undefined);
+        setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
         setView("feed");
         setQuery("");
         if (health.status === "media-only") {
@@ -396,7 +399,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       }
       workspaceLifetime.current = {};
       setSourceZip(media.accept());
-      setSavedTimeline(false); setSavedMessages(false); setHistoryTarget(undefined);
+      setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
       setView("feed");
       setQuery("");
       setPendingImport(null);
@@ -544,7 +547,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           title={id === "history" && (!snapshot || !unlocked) ? "Unlock an encrypted saved workspace to browse its history" : undefined}
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
-          {archive && id !== "history" && !(id === "feed" && savedTimeline) && !(id === "messages" && savedMessages) && <small>{formatNumber(counts[id])}</small>}
+          {archive && id !== "history" && !(id === "feed" && savedTimeline) && !(id === "messages" && savedMessages) &&
+            !(id === "search" && savedSearch) && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
       <div className="soc-sidebar-bottom">
@@ -558,7 +562,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.41.0 · Development preview</span>
+        <span className="soc-version">Offline v0.42.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -661,10 +665,21 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
           {view === "search" && <QuickSearch onConnect={connectOriginalZip} archive={archive} query={query} sourceZip={sourceZip}
-            protectedPreview={!!snapshot} createIndexWriter={createIndexWriter}/>}
+            protectedPreview={!!snapshot} createIndexWriter={createIndexWriter}
+            history={snapshot && unlocked ? {
+              owner:activeProfileId, snapshot, workspaceKey:unlocked.key, saved:savedSearch, initialSearch:searchTarget,
+              onChange:saved=>{
+                if (saved === savedSearch) return;
+                setSavedSearch(saved); setHistoryTarget(undefined); scrollRef.current?.scrollTo(0,0);
+                if (!saved) setQuery("");
+                searchRef.current?.focus();
+              },
+              onHistory:position=>navigate("history",position),
+            } : undefined}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
             owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key} sourceSha256={archive.sourceSha256}
-            begin={begin} finish={finish} initialRow={historyTarget} fromMessage={!!messageTarget}
+            begin={begin} finish={finish} initialRow={historyTarget} fromMessage={!!messageTarget} fromSearch={!!searchTarget}
+            onSearch={() => { navigate("search",searchTarget); setSavedSearch(true); }}
             onTimeline={() => { navigate("feed",postTarget); setSavedTimeline(true); }}
             onMessages={() => { navigate("messages",messageTarget); setSavedMessages(true); }}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>

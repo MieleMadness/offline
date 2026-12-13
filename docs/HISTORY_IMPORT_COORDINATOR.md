@@ -1,4 +1,4 @@
-# Encrypted history import coordinator · v0.41.0
+# Encrypted history import coordinator · v0.42.0
 
 ## Using Saved history
 
@@ -6,7 +6,7 @@
 2. Choose **Start history import** for a continuous scan or **Import one batch** for a single step. Select the original export. Offline verifies the ZIP contents even if the filename changed.
 3. **Pause import** finishes the current batch. **Cancel import**, locking or leaving Saved history interrupt pending work and keep committed batches. A write that finishes just before cancellation is visible when the view reopens.
 4. Open the same profile and choose **Resume import**. Select the original ZIP again. Offline authenticates the checkpoint before reading further. If another window changed the workspace, lock and reopen the profile.
-5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. Choose **View saved timeline** or **View saved conversations** for chronological browsing. Account views and library search still use the preview.
+5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. Choose **View saved timeline** or **View saved conversations** for chronological browsing. Choose **Search saved library** to search across the committed batches. The separate Your data view still uses the preview.
 
 Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
 
@@ -30,6 +30,16 @@ Open **Messages → Saved messages** in an unlocked profile. **Preview** switche
 - Press **Ctrl K** to search all saved chats in this profile. A sender or text match narrows the chat to matching messages. If only the chat name, folder or participant matches, the whole chat is available. Choose **Show in conversation** to clear the search and filters and focus that message in its surrounding conversation.
 - **View source** opens the matching saved record. **Back to saved message** returns to it with focus, sort and filters restored. **Connect photos** verifies the original ZIP for supported images. Text works without the ZIP.
 - Search rereads encrypted batches one at a time. The in-memory directory stores conversation labels and message positions, dates and attachment flags. Only the selected page loads message bodies for display. Locking or leaving cancels reads. No persistent message index is created. The export can omit encrypted chats or repeat messages across files.
+
+## Searching the saved library
+
+In an unlocked profile choose **Search library → Saved library**. Press **Ctrl K** and enter a name, phrase or source file name. **Preview** retains the original sample and optional local AI tools. Saved library uses local keyword matching without a model. It works without reconnecting the ZIP.
+
+- **Everything** searches saved post text and authors, message text and senders, conversation titles and participants, account titles, categories and details, and saved source paths. A conversation name or participant match shows one summary per folder when no individual message in that thread matches the selected year. Separate folders with identical titles stay separate.
+- Choose **Posts**, **Messages** or **Your data**, pick a local year or **Undated**, and switch the date order. Equal timestamps keep batch and row order. Undated results come last. Use a page number or **Previous** and **Next** to browse all matches in groups of 25.
+- Account titles, excerpts, dates and source paths are hidden by default. **Reveal details** opens one verified record. **Hide details**, another reveal, changing the query, filter, order or page, leaving the view or locking clears the disclosure. Matching counts and year filters can still indicate that a record exists.
+- **View source** opens the record in Saved history, where account content requires a separate reveal. **Back to search results** restores the query, filters, page and keyboard focus with account details hidden.
+- The reader checks the source and encrypted checkpoint throughout a scan. It retains compact match positions and date and grouping information in memory. A new query rereads batches. The search creates no persistent index. Results cover committed fields, including during a partial import. Omitted, clipped and unsupported portions of an export cannot be searched.
 
 ## Coordinator and storage
 
@@ -66,7 +76,7 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 
 ## Not enabled or verified yet
 
-- Library-wide search across saved batches remains open. Saved posts and Saved messages each have their own search.
+- Paired-export comparisons, reconciliation of repeated content across files and large-library performance on disk remain open.
 - Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
 - Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.

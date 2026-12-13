@@ -41,7 +41,7 @@ export async function scanSaved(store: SavedReader, source: string | undefined, 
   return {checkpoint, complete: manifest.completed};
 }
 
-export function orderSaved(rows: readonly SavedReference[], year: string, mediaOnly: boolean, oldest: boolean) {
+export function orderSaved<R extends SavedReference>(rows: readonly R[], year: string, mediaOnly: boolean, oldest: boolean) {
   return rows.filter(ref => (!mediaOnly || ref.media) && (year === "all" || yearOf(ref.timestamp) === year))
     .sort((a,b) => {
       if (a.timestamp === b.timestamp) return a.batch - b.batch || a.row - b.row;
@@ -52,9 +52,9 @@ export function orderSaved(rows: readonly SavedReference[], year: string, mediaO
 }
 
 /** Decrypt each batch needed by the current window just once. */
-export async function readSavedPage<T>(store: SavedReader, checkpoint: HistoryCheckpoint,
-  ordered: readonly SavedReference[], page: number, signal: AbortSignal,
-  project: (record: HistoryRecord, ref: SavedReference) => T): Promise<T[]> {
+export async function readSavedPage<T, R extends SavedReference>(store: SavedReader, checkpoint: HistoryCheckpoint,
+  ordered: readonly R[], page: number, signal: AbortSignal,
+  project: (record: HistoryRecord, ref: R) => T): Promise<T[]> {
   signal.throwIfAborted();
   if (!Number.isSafeInteger(page) || page < 0 || page * HISTORY_VISIBLE_RECORDS >= ordered.length) throw changed();
   const start = page * HISTORY_VISIBLE_RECORDS;
