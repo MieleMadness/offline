@@ -1,5 +1,11 @@
 # Offline native photo search adapter
 
+## Direct requests during indexing · December 13, 2026
+
+Use PhotoWorker.background_photo only for speculative work that can be submitted again. A direct query or photo can take the single waiting slot from a queued background photo. The old ticket reports "Background photo deferred for interactive work". A second background request cannot displace an existing request. Running work keeps the session until it completes or observes cancellation. A direct query can still wait for the current image.
+
+The large_worker_switches probe compared three additional warm pairs against Open Photo on one PC. Each pair used the same generated 24 MP archive member and a queued query. In a standalone debug run, the pairs completed in 15.98, 15.85 and 16.66 seconds. The process reached an observed peak working set of 1,065,009,152 bytes. During a separate Open Photo headless playback trial the pairs took 19.28, 17.51 and 15.84 seconds. Maximum component difference was 2.78e-17. This covers the isolated adapter. Desktop ownership, sustained heterogeneous workloads and installed resource limits remain open.
+
 ## Large images and workspace switching · December 13, 2026
 
 Use one worker per active desktop registry. When switching between registered archives, call `switch_source` with the new verified token before submitting new work. The same thread retires old graphs before loading the new session. Pending and already delivered tickets for the old source become invalid immediately. The desktop owner still closes the old archive token. If switching to an invalid token fails, the old binding remains unchanged. Drop the worker when the registry itself changes.

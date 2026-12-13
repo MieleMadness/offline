@@ -12,6 +12,7 @@ use std::{
 enum Input {
     Query(String),
     Photo(String, usize),
+    BackgroundPhoto(String, usize),
 }
 
 type Output = Result<NativeVector, String>;
@@ -75,7 +76,9 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
             };
             match job.input {
                 Input::Query(text) => search.query(&text, check),
-                Input::Photo(member, index) => search.photo(&member, index, check),
+                Input::BackgroundPhoto(member, index) | Input::Photo(member, index) => {
+                    search.photo(&member, index, check)
+                }
             }
         })();
         let _ = job.reply.send(result);
@@ -154,10 +157,25 @@ impl PhotoWorker {
     }
 
     pub fn photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {
+        self.submit_photo(member, index, Input::Photo)
+    }
+
+    /// Submit speculative work only. A pending background ticket can be
+    /// displaced by a direct query or photo. The caller may resubmit it later.
+    pub fn background_photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {
+        self.submit_photo(member, index, Input::BackgroundPhoto)
+    }
+
+    fn submit_photo(
+        &self,
+        member: &str,
+        index: usize,
+        kind: fn(String, usize) -> Input,
+    ) -> Result<PhotoTicket, String> {
         if member.is_empty() || member.len() > 65535 {
             return Err("Invalid ZIP member length".into());
         }
-        self.submit(Input::Photo(member.into(), index))
+        self.submit(kind(member.into(), index))
     }
 
     fn submit(&self, input: Input) -> Result<PhotoTicket, String> {
@@ -169,11 +187,18 @@ impl PhotoWorker {
                 .slot
                 .lock()
                 .map_err(|_| "Native photo worker stopped")?;
-            if slot
+            if let Some(job) = slot
                 .as_ref()
-                .is_some_and(|job| !job.cancelled.load(Ordering::Acquire))
+                .filter(|job| !job.cancelled.load(Ordering::Acquire))
             {
-                return Err("Native photo queue is full".into());
+                if !matches!(job.input, Input::BackgroundPhoto(..))
+                    || matches!(input, Input::BackgroundPhoto(..))
+                {
+                    return Err("Native photo queue is full".into());
+                }
+                let _ = job
+                    .reply
+                    .send(Err("Background photo deferred for interactive work".into()));
             }
             *slot = Some(Request {
                 owner: self.owner.clone(),
@@ -252,6 +277,17 @@ mod tests {
         assert!(old.try_result().unwrap().is_none());
         worker.switch_source(worker.owner.token.clone()).unwrap();
         assert!(old.try_result().err().unwrap().contains("cancelled"));
+        let background = worker.background_photo("photos/0.png", 0).unwrap();
+        assert!(worker.background_photo("photos/1.png", 1).is_err());
+        let user = worker.query("red square").unwrap();
+        assert!(background.try_result().err().unwrap().contains("deferred"));
+        assert!(worker.photo("photos/1.png", 1).is_err());
+        drop(user);
+        let background = worker.background_photo("photos/0.png", 0).unwrap();
+        let explicit = worker.photo("photos/1.png", 1).unwrap();
+        assert!(background.try_result().err().unwrap().contains("deferred"));
+        assert!(worker.query("red").is_err());
+        drop(explicit);
         let obsolete = worker.query("obsolete").unwrap();
         drop(obsolete);
         let deliver = || {

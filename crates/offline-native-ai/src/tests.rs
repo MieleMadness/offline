@@ -313,6 +313,23 @@ fn large_worker_switches() {
     let query = receive(worker.query(text).unwrap());
     let delta = compare(&report["image"], &photo).max(compare(&report["query"], &query));
     println!("switch + load + 24 MP photo {elapsed:?}, max component delta {delta}");
+    // Reuse a warm session. Queue an explicit query behind each background
+    // photo, validating both results independently on every iteration.
+    for pass in 1..=3 {
+        let start = Instant::now();
+        let background = worker.background_photo(member, 0).unwrap();
+        while worker.has_pending() {
+            wait();
+        }
+        let foreground = worker.query(text).unwrap();
+        let submit = start.elapsed();
+        let delta = compare(&report["image"], &receive(background))
+            .max(compare(&report["query"], &receive(foreground)));
+        println!(
+            "warm pair {pass} submit {submit:?} complete {:?} max delta {delta}",
+            start.elapsed()
+        );
+    }
     let running = worker.photo(member, 0).unwrap();
     while worker.has_pending() {
         wait();

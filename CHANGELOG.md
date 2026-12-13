@@ -2,6 +2,7 @@
 
 ## Unreleased · Native photo worker
 
+- Prioritize direct queries and photos over queued background photos in the opt-in adapter. Report displaced work to the caller.
 - Switch registered sources on one thread, reclaim cancelled queue slots and compare a generated 24 MP archive photo with Open Photo.
 
 - Run the opt-in photo adapter on a dedicated thread. Reject excess work, validate query limits before loading, and invalidate pending results when a ticket, source or worker is dropped or closed.
