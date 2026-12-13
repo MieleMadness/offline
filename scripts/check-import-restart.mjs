@@ -164,6 +164,69 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   if(!first) await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
   const screenshot=await command('Page.captureScreenshot',{format:'png'});
   await fs.writeFile(path.join(path.dirname(fixture),mode+'.png'),Buffer.from(screenshot.data,'base64'));
+  await click('View saved timeline');
+  const topPost = "document.querySelector('.soc-saved-timeline .soc-post-text')?.textContent";
+  const expectRow = n => wait(topPost+"==='Fictional history row "+n+"'");
+  await expectRow(first ? 499 : 10249);
+  assert.equal(await evaluate("document.querySelectorAll('.soc-saved-timeline article').length"),25);
+  assert.equal(await evaluate("document.querySelector('.soc-timeline-info').textContent.includes('Partial import')"),first);
+  assert.ok(await evaluate("[...document.querySelectorAll('.soc-topbar,.soc-feed-main,.soc-timeline-pages')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
+  const timeline=await command('Page.captureScreenshot',{format:'png'});
+  await fs.writeFile(path.join(path.dirname(fixture),mode.replace('history','timeline')+'.png'),Buffer.from(timeline.data,'base64'));
+  const change=async(selector,value)=>evaluate(`(()=>{
+    const field=document.querySelector(${JSON.stringify(selector)});
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,${JSON.stringify(value)});
+    field.dispatchEvent(new Event(field.tagName==='INPUT'?'input':'change',{bubbles:true}));
+    return true;
+  })()`);
+  if (!first) {
+    await click('Next');
+    await expectRow(10224);
+    await click('View source');
+    await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional history row 10224'");
+    await click('Back to saved post');
+    await expectRow(10224);
+    await wait("document.activeElement.textContent==='View source'");
+    assert.equal(await evaluate("document.querySelector('.soc-timeline-pages input').value"),'2');
+    await change('.soc-timeline-pages input','411');
+    await click('Go');
+    await expectRow(10250);
+    assert.equal(await evaluate("document.querySelectorAll('.soc-saved-timeline article').length"),1);
+    await change('[aria-label="Sort saved posts"]','oldest');
+    await expectRow(0);
+    await change('[aria-label="Filter saved posts by year"]','unknown');
+    await expectRow(10250);
+    await change('[aria-label="Filter saved posts by year"]','all');
+    await expectRow(0);
+    await change('input[placeholder="Search saved posts"]','ROW 10249');
+    await expectRow(10249);
+    assert.equal(await evaluate("document.querySelectorAll('.soc-saved-timeline article').length"),1);
+    await click('View source');
+    await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional history row 10249'");
+    assert.equal(await evaluate("document.querySelector('#history-batch-number').value"),'21');
+    await click('Back to saved post');
+    await expectRow(10249);
+    await wait("document.activeElement.textContent==='View source'");
+    assert.equal(await evaluate("document.querySelector('select[aria-label^=Sort]').value"),'oldest');
+    assert.equal(await evaluate("document.querySelector('input[type=search]').value"),'ROW 10249');
+  } else {
+    // Hold one real encrypted read across lock, then release it after the view is gone.
+    await evaluate(`(()=>{
+      const decrypt=crypto.subtle.decrypt.bind(crypto.subtle);
+      crypto.subtle.decrypt=async (...args)=>{
+        crypto.subtle.decrypt=decrypt;
+        await new Promise(resolve=>{window.resumeTimeline=resolve});
+        return decrypt(...args);
+      };
+      return true;
+    })()`);
+    await change('input[placeholder="Search saved posts"]','row 42');
+    await wait('!!window.resumeTimeline');
+    await click('Lock preview');
+    await wait("!!document.querySelector('.soc-vault-form input')");
+    await evaluate("window.resumeTimeline();new Promise(r=>setTimeout(()=>r(true),150))");
+    assert.equal(await evaluate("document.body.textContent.includes('Fictional history row')"),false);
+  }
   assert.equal(await hash(),expected);
   const handle=await fs.open(file,'r+'); await handle.close();
   console.error(JSON.stringify({mode,checkpoint:await evaluate('inspectHistory()'),fictionalDataOnly:true},null,2));

@@ -10,6 +10,7 @@ import { formatNumber, formatSize } from "./archive";
 import { meaningfulCount, type ImportedArchive } from "./social-model";
 import { validateFaceReferences, type FaceReference } from "./face-data";
 import Feed from "./components/Feed";
+import type {TimelineBookmark} from "./saved-timeline";
 import Messages from "./components/Messages";
 import Data from "./components/Data";
 import Files from "./components/Files";
@@ -173,6 +174,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const locked = !!snapshot && !unlocked;
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
   const [view, setView] = useState<View>("feed");
+  const [savedTimeline, setSavedTimeline] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<TimelineBookmark>();
+  const scrollRef = useRef<HTMLElement>(null);
+  const showingSaved = view === "feed" && savedTimeline && !!snapshot && !!unlocked;
   const [showLicenses, setShowLicenses] = useState(false);
   const media = useRef(new WorkspaceMedia()).current;
   const [sourceZip, setSourceZip] = useState<string | null>(null);
@@ -227,6 +232,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     setSourceZip(null);
     setUnlocked(null);
     setQuery("");
+    setSavedTimeline(false); setHistoryTarget(undefined);
     setView("feed");
     setError("");
     setNotice("");
@@ -300,9 +306,11 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     return () => window.removeEventListener("keydown", handleKey);
   }, [archive]);
 
-  function navigate(destination: View) {
+  function navigate(destination: View, target?: TimelineBookmark) {
     setView(destination);
-    setQuery("");
+    setHistoryTarget(target);
+    scrollRef.current?.scrollTo(0,0);
+    setQuery(destination === "feed" && target ? target.query : "");
     setMenuOpen(false);
   }
 
@@ -343,6 +351,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         workspaceLifetime.current = {};
         onSessionArchive(imported);
         setSourceZip(media.accept());
+        setSavedTimeline(false); setHistoryTarget(undefined);
         setView("feed");
         setQuery("");
         if (health.status === "media-only") {
@@ -380,6 +389,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       }
       workspaceLifetime.current = {};
       setSourceZip(media.accept());
+      setSavedTimeline(false); setHistoryTarget(undefined);
       setView("feed");
       setQuery("");
       setPendingImport(null);
@@ -527,7 +537,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           title={id === "history" && (!snapshot || !unlocked) ? "Unlock an encrypted saved workspace to browse its history" : undefined}
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
-          {archive && id !== "history" && <small>{formatNumber(counts[id])}</small>}
+          {archive && id !== "history" && !(id === "feed" && savedTimeline) && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
       <div className="soc-sidebar-bottom">
@@ -541,7 +551,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.39.0 · Development preview</span>
+        <span className="soc-version">Offline v0.40.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -554,20 +564,20 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         </div>
         <div className="soc-top-controls">
           {archive && view !== "history" && <label className="soc-top-search">
-            <Search size={17} aria-hidden="true"/><span className="sr-only">{placeholders[view]}</span>
-            <input ref={searchRef} type="search" placeholder={placeholders[view]}
-              value={query} onChange={(event) => setQuery(event.target.value)}/>
+            <Search size={17} aria-hidden="true"/><span className="sr-only">{showingSaved ? "Search saved posts" : placeholders[view]}</span>
+            <input ref={searchRef} type="search" placeholder={showingSaved ? "Search saved posts" : placeholders[view]}
+              value={query} onChange={event => { setQuery(event.target.value); if (showingSaved) scrollRef.current?.scrollTo(0,0); }}/>
             <kbd>Ctrl K</kbd>
           </label>}
           {archive && view !== "history" && view !== "photos" && !sourceZip && !pendingImport && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect photos</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
-          {unlocked && view !== "history" && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
+          {unlocked && view !== "history" && !showingSaved && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={() => setEnrolling(true)}>Change PIN or passphrase</button>}
           {(archive || snapshot && busy) && <button type="button" className="soc-vault-action" disabled={!snapshot && (busy || enrolling)}
             onClick={snapshot ? lock : () => setEnrolling(true)}>{snapshot ? unlocked ? "Lock preview" : "Cancel unlock" : "Save encrypted copy"}</button>}
-          {view !== "history" && <button type="button" className="soc-import" onClick={importZip}
+          {view !== "history" && !showingSaved && <button type="button" className="soc-import" onClick={importZip}
             aria-label={importLabel}
             disabled={busy || !activeProfile || !ready || locked || enrolling || !!pendingImport}>
             <ArrowDownToLine size={17} aria-hidden="true"/>
@@ -590,7 +600,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" aria-label="Dismiss notice"
           onClick={() => { setNotice(""); onDismissRestoreNotice(); }}><X size={16}/></button>
       </div>}
-      <main className="soc-scroll">
+      <main ref={scrollRef} className="soc-scroll">
         {pendingImport && archive ? <ImportReview candidate={pendingImport.archive}
           assessment={pendingImport.health} previous={archive}
           hasSavedCopy={!!snapshot} ownerName={activeProfile?.displayName ?? "Family member"}
@@ -620,8 +630,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </div>
           <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. JPEG, PNG, GIF and WebP previews require connecting the original ZIP. Video playback and more export variants are planned.</p>
         </div></div> : <>
-          {view !== "history" && <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>}
-          {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}/>}
+          {view !== "history" && !showingSaved && <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>}
+          {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}
+            saved={showingSaved} workspace={snapshot && unlocked ? {owner: activeProfileId, snapshot, workspaceKey: unlocked.key} : undefined}
+            onChange={saved => {
+              if (saved === savedTimeline) return;
+              setSavedTimeline(saved); setQuery(""); scrollRef.current?.scrollTo(0,0);
+            }}
+            initialPost={historyTarget} onHistory={position => navigate("history",position)}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "photos" && <Photos report={archive.report} query={query} sourceToken={sourceZip}
             onConnect={connectOriginalZip} busy={busy} sourceSha256={archive.sourceSha256}
@@ -633,9 +649,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             protectedPreview={!!snapshot} createIndexWriter={createIndexWriter}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
             owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key} sourceSha256={archive.sourceSha256}
-            begin={begin} finish={finish}/>}
+            begin={begin} finish={finish} initialPost={historyTarget}
+            onTimeline={() => { navigate("feed",historyTarget); setSavedTimeline(true); }}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
-            <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
+            {!showingSaved && <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>}
           </footer>
         </>}
       </main>

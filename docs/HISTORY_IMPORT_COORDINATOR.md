@@ -1,4 +1,4 @@
-# Encrypted history import coordinator · v0.39.0
+# Encrypted history import coordinator · v0.40.0
 
 ## Using Saved history
 
@@ -6,11 +6,20 @@
 2. Choose **Start history import** for a continuous scan or **Import one batch** for a single step. Select the original export. Offline verifies the ZIP contents even if the filename changed.
 3. **Pause import** finishes the current batch. **Cancel import**, locking or leaving Saved history interrupt pending work and keep committed batches. A write that finishes just before cancellation is visible when the view reopens.
 4. Open the same profile and choose **Resume import**. Select the original ZIP again. Offline authenticates the checkpoint before reading further. If another window changed the workspace, lock and reopen the profile.
-5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. The timeline, messages, account views and library search still use the preview.
+5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. Choose **View saved timeline** for chronological browsing. Messages, account views and library search still use the preview.
 
 Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
 
 The import stops before the encrypted preview, history metadata and pages exceed 48 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
+
+## Browsing saved posts
+
+In an unlocked profile choose **My timeline → Saved posts**. **Preview** returns to the original sample. **Partial import** means more source material remains to be scanned. You can browse the committed batches before resuming. Text works without reconnecting the ZIP. Use **Connect photos** to see supported local images.
+
+- Choose **Newest first** or **Oldest first**. Dates and years use this computer’s local time. Equal timestamps keep the original batch and record order. Missing or invalid dates appear last in either direction. Choose **Undated** to see only those posts.
+- Search with **Ctrl K**. Search checks saved text and authors across all batches, including text beyond a displayed excerpt. Combine it with the year and media filters. **Posts with media** includes references even when a photo cannot be displayed. **Show full post** reveals the saved text. The importer may have clipped the original field.
+- Use **Next**, **Previous** or a page number. **View source** opens the matching record in Saved history. **Back to saved post** restores the result and keyboard focus. Copies in separate source files remain separate.
+- Changing the search rescans encrypted batches. The view reads one authenticated batch at a time against a fixed checkpoint. It keeps dates, positions and media flags in memory, then reads only batches needed for the visible 25 posts. A changed checkpoint requires a refresh. Locking or leaving the view cancels reads. No timeline index or search terms are written to disk.
 
 ## Coordinator and storage
 
@@ -47,7 +56,7 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 
 ## Not enabled or verified yet
 
-- Timeline and conversation paging and cross-batch keyword search remain open.
+- Conversation paging and library-wide search across saved batches remain open. Post search is scoped to Saved posts.
 - Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
 - Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.

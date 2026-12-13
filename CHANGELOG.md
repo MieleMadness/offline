@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.40.0 · Browse saved posts by date (unreleased)
+
+- Browse all committed posts in an unlocked profile, including partial imports. Choose newest or oldest first. Ties stay in source order and undated posts come last.
+- Search saved text and authors, filter by year or media and jump to any page of 25 posts. Open a source record and return to the same result.
+- Read encrypted batches one at a time and discard stale results after a checkpoint change, lock or navigation. No new persistent index or recovery format is required.
+- Extend the fictional Windows restart test to check chronological browsing, search beyond the preview, source navigation and locking during a read.
+
 ## v0.39.0 · Resumable history import (unreleased)
 
 - Start, pause, cancel and resume encrypted history imports. Offer a single-batch option and verify the original ZIP on every run.
