@@ -1,5 +1,15 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Encoded photos in a verified ZIP
+
+Run Open Photo's ignored `varied_archive_reference` first with the pinned CPU bundle and OP_VARIETY_DIR pointing to a new directory. Set OFFLINE_TEST_GEMMA to that same verified model directory and keep OP_VARIETY_DIR unchanged. From Offline run
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib varied_archive_worker_parity -- --ignored --nocapture --test-threads=1
+
+The opt-in test checks the model key, fixed names and encoded hashes before building a disposable ZIP. It uses the registered source and member index, checks the dimensions and decoded RGB hash, then requests background images and text queries through PhotoWorker. The archive closes and worker admission is released before the test returns.
+
+The 4032 × 3024 JPEG with EXIF orientation 6 decoded to 3024 × 4032. The 4097 × 513 JPEG used orientation 2. The 1537 × 2049 PNG contained four opacity levels. All three pixel hashes matched. The maximum absolute difference over six 512-component CPU vectors was 1.39e-17 against a 1e-5 limit. This checks consistency between the two decoders on synthetic inputs. It does not measure retrieval quality, encrypted archive performance or the installed desktop lifecycle.
+
 ## Search during background photo preparation · December 13, 2026
 
 The worker checks once after decoding a background photo. It can serve one waiting text query for the same registered owner before image inference. The decoded image remains local and is reused. The waiting slot stays reserved during that query. The worker releases the queue mutex before native work and checks ticket identity before delivery. A cancelled or replaced query cannot consume the replacement slot. The resumed photo checks cancellation again. Direct photos and running model calls are uninterrupted. A search arriving after the handoff still waits for the current image.

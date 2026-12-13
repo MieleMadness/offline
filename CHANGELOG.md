@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Photo archive comparisons
+
+- Compare decoded pixels and all image and query vector components with Open Photo for three generated images. This developer test leaves the desktop search engine and existing indexes unchanged.
+
 ## Unreleased · Native photo worker
 
 - Let one pending search use the existing CPU session between background decoding and image analysis. Keep the decoded photo, cancellation and source ownership intact.

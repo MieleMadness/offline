@@ -347,3 +347,70 @@ fn large_worker_switches() {
         wait();
     }
 }
+
+#[test]
+#[ignore = "requires the generated Open Photo oriented archive comparison and verified CPU bundle"]
+fn varied_archive_worker_parity() {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let dir = PathBuf::from(std::env::var_os("OP_VARIETY_DIR").unwrap());
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let reference: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("reference.json")).unwrap()).unwrap();
+    assert_eq!(reference["kind"], "oriented-archive-v1");
+    assert_eq!(reference["syntheticOnly"], true);
+    assert_eq!(reference["key"], format!("{MODEL_KEY}:oriented-v2"));
+    let cases = reference["cases"].as_array().unwrap();
+    let names = ["portrait.jpg", "wide.jpg", "alpha.png"];
+    assert_eq!(cases.len(), names.len());
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, case) in names.iter().zip(cases) {
+        assert_eq!(case["name"], *name);
+        let path = dir.join(name);
+        assert!(fs::metadata(&path).unwrap().len() <= 4 * 1024 * 1024);
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(case["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+        zip.start_file(format!("photos/{name}"), SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    let archive = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+    let sources = Arc::new(MediaSources::default());
+    let token = archive.connect(&sources);
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let wait = || {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let receive = |ticket: PhotoTicket| loop {
+        if let Some(value) = ticket.try_result().unwrap() {
+            break value;
+        }
+        wait();
+    };
+    for (index, (name, case)) in names.iter().zip(cases).enumerate() {
+        let member = format!("photos/{name}");
+        let pixels = decode(&sources.native_photo(&token, &member, index).unwrap()).unwrap();
+        assert_eq!(case["width"], pixels.width());
+        assert_eq!(case["height"], pixels.height());
+        assert_eq!(
+            case["rgbSha256"],
+            format!("{:x}", Sha256::digest(pixels.as_raw()))
+        );
+        drop(pixels);
+        let start = Instant::now();
+        let image = receive(worker.background_photo(&member, index).unwrap());
+        let query = receive(worker.query(case["text"].as_str().unwrap()).unwrap());
+        assert_eq!(image.space(), query.space());
+        let delta = compare(&case["image"], &image).max(compare(&case["query"], &query));
+        println!("{name} {:?} maximum delta {delta}", start.elapsed());
+    }
+    sources.close_native(&token);
+    drop(worker);
+    while ACTIVE.load(Ordering::Acquire) {
+        wait();
+    }
+}

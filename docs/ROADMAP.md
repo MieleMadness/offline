@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Shared AI verification
+
+Open Photo #128 remains in progress. The [verified archive comparison](NATIVE_PHOTO_ADAPTER.md) passed for generated JPEGs with EXIF rotation and mirroring and a PNG with alpha. Keep the worker opt-in pending desktop ownership, representative archive workloads and installed resource measurements.
+
 ## Shared native photo engine · local integration
 
 - [x] Build a [pinned CPU adapter](NATIVE_PHOTO_ADAPTER.md) against the verified ZIP reader and compare generated image and query results with Open Photo.
