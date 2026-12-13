@@ -52,7 +52,12 @@ if ($InProcess) {
     try {
         $historyZip=[IO.Compression.ZipArchive]::new($historyFile,[IO.Compression.ZipArchiveMode]::Create,$true)
         try {
-            $rows=@(0..10250 | ForEach-Object { @{text="Fictional history row $_"} })
+            $rows=@(0..10250 | ForEach-Object {
+                $post=@{text="Fictional history row $_"}
+                if ($_ -lt 10250) { $post.timestamp = 1609459200 + $_ * 3600 }
+                if ($_ -eq 499) { $post.timestamp = 1609459200 + 500 * 3600 }
+                $post
+            })
             $items=[ordered]@{
                 'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
                 'posts/your_posts_2.json'=[Text.Encoding]::UTF8.GetBytes('{malformed')
@@ -95,6 +100,9 @@ try {
             if ($ScreenshotDirectory -and $phase -ne 'workspace') {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
+                if ($phase -like 'history-*') {
+                    Copy-Item -LiteralPath (Join-Path $qaRoot ($phase.Replace('history','timeline')+'.png')) -Destination $folder.FullName
+                }
             }
         }
         return

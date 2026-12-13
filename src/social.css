@@ -1094,3 +1094,65 @@ button:disabled { cursor: not-allowed; }
 .soc-ai-result-detail > div:not([hidden]) { margin-top: 10px; }
 .soc-ai-result-detail .soc-record { margin: 0; overflow-wrap: anywhere; }
 .soc-ai-result-detail .soc-record p { white-space: pre-wrap; }
+
+/* Saved posts share the preview's cards and filters. */
+.soc-timeline-source {
+  display: inline-flex;
+  margin-top: 6px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 11px;
+}
+.soc-timeline-source button, .soc-timeline-pages button, .soc-timeline-pages input {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 38px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 0 11px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.soc-timeline-source button { border: 0; padding: 0 17px; }
+.soc-timeline-source button:hover, .soc-timeline-pages button:not(:disabled):hover { background: var(--accent-soft); }
+.soc-timeline-source button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.soc-timeline-pages button:disabled { opacity: .55; cursor: default; }
+.soc-timeline-pages input { width: 6.5em; }
+.soc-timeline-pages:focus, .soc-history-records li[tabindex]:focus { outline: 2px solid var(--focus); outline-offset: 4px; }
+.soc-timeline-info, .soc-timeline-pages, .soc-timeline-pages form, .soc-timeline-pages label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.soc-timeline-info, .soc-timeline-pages, .soc-timeline-note {
+  font-size: 14px;
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+.soc-timeline-info { justify-content: space-between; margin: -14px 0 12px; }
+.soc-timeline-pages { border-top: 1px solid var(--border); padding: 14px 0 4px; scroll-margin-top: 12px; }
+.soc-timeline-pages > span { margin-right: auto; }
+.soc-saved-timeline .soc-feed-filters { margin-bottom: 16px; }
+.soc-saved-timeline .soc-post-author strong { overflow-wrap: anywhere; }
+.soc-saved-timeline .soc-post-meta { padding: 6px 0; }
+.soc-timeline-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.soc-timeline-link:hover { color: var(--accent-hover); }
+.soc-history-page button.soc-timeline-link { margin-top: 12px; }
