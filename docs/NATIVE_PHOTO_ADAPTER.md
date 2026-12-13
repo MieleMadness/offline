@@ -1,8 +1,21 @@
 # Offline native photo search adapter
 
+## Large images and workspace switching · December 13, 2026
+
+Use one worker per active desktop registry. When switching between registered archives, call `switch_source` with the new verified token before submitting new work. The same thread retires old graphs before loading the new session. Pending and already delivered tickets for the old source become invalid immediately. The desktop owner still closes the old archive token. If switching to an invalid token fails, the old binding remains unchanged. Drop the worker when the registry itself changes.
+
+For a generated 24 MP comparison set `OPENPHOTO_LARGE_REPORT` to a new path outside the verified bundle. With the local variables described below run these separately in their respective checkouts.
+
+```powershell
+cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --lib ai_gemma::profile_tests::large_source_reference -- --exact --ignored --test-threads=1 --nocapture
+cargo test --offline --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib tests::large_worker_switches -- --exact --ignored --test-threads=1 --nocapture
+```
+
+Open Photo generated a 6000 × 4000 RGB gradient. Offline generated the same gradient, encoded it as PNG in a synthetic ZIP, verified the decoded RGB hash and compared 512 image and 512 query components. Maximum absolute difference was 2.78e-17 at a tolerance of 1e-5. One worker switched from A during model loading to B, rejected the running and queued A tickets, then returned to A while another B image was in flight. Peak observed debug process working set was 807,182,336 bytes. Switching, loading and encoding the first large image took 30.44 s. Switching back and querying took 16.72 s. These are individual measurements on a single PC. They include model verification and loading. The separate small image probe confirmed idle revocation. Product activation needs desktop integration and a representative installed workload review.
+
 ## Source-scoped worker · December 13, 2026
 
-Create one `PhotoWorker` for the active verified source. Submit a query or photo and poll its ticket with `try_result` until a value or error arrives. Drop obsolete tickets on query changes. Drop the worker and invalidate the source on workspace changes. Check the current workspace again before displaying results. There is one running operation and one queue slot. A full queue rejects new work. Dropping a queued ticket cancels it when dequeued and does not immediately free the slot.
+Create one `PhotoWorker` for the active verified source. Submit a query or photo and poll its ticket with `try_result` until a value or error arrives. Drop obsolete tickets on query changes. Use the switching procedure above for another source in the same registry. Check the current workspace again before displaying results. There is one running operation and one queue slot. An occupied queue rejects new work. Dropping a queued ticket lets the next submission replace it immediately.
 
 The worker lazily loads one CPU session. Dropping it signals cancellation without blocking the caller. Inference stops at the next checkpoint. A new session can report busy until the previous graphs finish dropping. The idle loop checks source validity every 250 ms. Results are checked again at collection. This library has no desktop command, persisted index or default activation.
 

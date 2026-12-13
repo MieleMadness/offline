@@ -4,6 +4,7 @@
 
 - [x] Build a [pinned CPU adapter](NATIVE_PHOTO_ADAPTER.md) against the verified ZIP reader and compare generated image and query results with Open Photo.
 - [x] Test a source-scoped background worker, bounded queue, cancellation and idle session release with a synthetic archive.
+- [x] Check 24 MP parity, bounded source switching during model load and invalidation of old tickets.
 - [ ] Review desktop ownership and representative memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
 
 ## v0.36.3 · Isolated WebView2 test host

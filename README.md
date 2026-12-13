@@ -1,6 +1,6 @@
 # Offline
 
-**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can queue one operation behind a running search and discard results on workspace changes. The desktop app continues to use its existing search backend.
+**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can replace cancelled requests and switch verified archives on one thread while discarding stale search results. The desktop app continues to use its existing search backend.
 
 **Offline** — *Your memories, on your terms.*
 

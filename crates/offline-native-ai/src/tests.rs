@@ -29,6 +29,9 @@ impl Fixture {
             .unwrap();
         zip.write_all(&vec![0; 4 * 1024 * 1024 + 1]).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
+        Self::from_bytes(bytes)
+    }
+    fn from_bytes(bytes: Vec<u8>) -> Self {
         let path = std::env::temp_dir().join(format!(
             "offline-native-{}-{}.zip",
             std::process::id(),
@@ -239,4 +242,89 @@ fn worker_parity_and_idle_revocation() {
         wait();
     }
     assert!(worker.query("red").is_err());
+}
+
+#[test]
+#[ignore = "requires verified local model and synthetic Open Photo large reference"]
+fn large_worker_switches() {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let report: serde_json::Value = serde_json::from_slice(
+        &fs::read(std::env::var_os("OPENPHOTO_LARGE_REPORT").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["kind"], "generated-gradient-6000x4000-cpu-v1");
+    assert_eq!(report["key"], format!("{MODEL_KEY}:oriented-v2"));
+    assert_eq!(report["syntheticOnly"], true);
+    let large = {
+        let rgb = RgbImage::from_fn(6000, 4000, |x, y| {
+            image::Rgb([(x * 255 / 5999) as u8, (y * 255 / 3999) as u8, 64])
+        });
+        let mut png = Cursor::new(Vec::new());
+        rgb.write_to(&mut png, ImageFormat::Png).unwrap();
+        drop(rgb);
+        assert!(png.get_ref().len() <= 4 * 1024 * 1024);
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("photos/gradient.png", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(png.get_ref()).unwrap();
+        Fixture::from_bytes(zip.finish().unwrap().into_inner())
+    };
+    let small = Fixture::create();
+    let sources = Arc::new(MediaSources::default());
+    let a = small.connect(&sources);
+    let b = large.connect(&sources);
+    let member = "photos/gradient.png";
+    let pixels = decode(&sources.native_photo(&b, member, 0).unwrap()).unwrap();
+    assert_eq!(pixels.dimensions(), (6000, 4000));
+    assert_eq!(
+        report["rgbSha256"],
+        format!("{:x}", Sha256::digest(pixels.as_raw()))
+    );
+    drop(pixels);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let wait = || {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let receive = |ticket: PhotoTicket| loop {
+        if let Some(value) = ticket.try_result().unwrap() {
+            break value;
+        }
+        wait();
+    };
+    let mut worker = PhotoWorker::start(sources.clone(), a.clone(), bundle).unwrap();
+    let text = "a colorful gradient landscape";
+    let old = worker.query(text).unwrap();
+    while !ACTIVE.load(Ordering::Acquire) {
+        wait();
+    }
+    let queued = worker.photo("photos/0.png", 0).unwrap();
+    worker.switch_source(b.clone()).unwrap();
+    for ticket in [old, queued] {
+        assert!(ticket.try_result().err().unwrap().contains("cancelled"));
+    }
+    let start = Instant::now();
+    let photo = receive(worker.photo(member, 0).unwrap());
+    let elapsed = start.elapsed();
+    let query = receive(worker.query(text).unwrap());
+    let delta = compare(&report["image"], &photo).max(compare(&report["query"], &query));
+    println!("switch + load + 24 MP photo {elapsed:?}, max component delta {delta}");
+    let running = worker.photo(member, 0).unwrap();
+    while worker.has_pending() {
+        wait();
+    }
+    let start = Instant::now();
+    worker.switch_source(a.clone()).unwrap();
+    assert!(running.try_result().err().unwrap().contains("cancelled"));
+    compare(&report["query"], &receive(worker.query(text).unwrap()));
+    println!("return to first source and query {:?}", start.elapsed());
+    sources.close_native(&a);
+    sources.close_native(&b);
+    while ACTIVE.load(Ordering::Acquire) {
+        wait();
+    }
 }
