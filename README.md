@@ -1,5 +1,7 @@
 # Offline
 
+**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can queue one operation behind a running search and discard results on workspace changes. The desktop app continues to use its existing search backend.
+
 **Offline** — *Your memories, on your terms.*
 
 **Cancellable imports (unreleased).** Follow verification, inventory and preview progress after selecting a ZIP. Cancel import keeps the previous preview. Reopen Offline before editing profiles if another window changed the family list. See the [Windows rehearsal and remaining checks](docs/RELEASE.md).

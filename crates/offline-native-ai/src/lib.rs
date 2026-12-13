@@ -1,4 +1,4 @@
-//! Blocking, opt-in native photo retrieval. No IPC, storage or download path.
+//! Blocking and worker-based, opt-in native photo retrieval. No IPC, storage or download path.
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits, RgbImage};
 use miele_photo_ai_core::{MODEL_KEY, OUTPUT_DIMENSIONS};
 use miele_photo_ai_native::{Checkpoint, Session, SessionOptions};
@@ -159,3 +159,6 @@ impl<'a> PhotoSearch<'a> {
 }
 #[cfg(test)]
 mod tests;
+
+mod worker;
+pub use worker::{PhotoTicket, PhotoWorker};

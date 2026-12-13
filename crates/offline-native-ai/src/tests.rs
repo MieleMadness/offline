@@ -3,12 +3,12 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::PathBuf};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-struct Fixture {
+pub(super) struct Fixture {
     path: PathBuf,
     hash: String,
 }
 impl Fixture {
-    fn create() -> Self {
+    pub(super) fn create() -> Self {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         for (index, (w, h)) in [(64, 64), (240, 80), (48, 192)].into_iter().enumerate() {
             let image = RgbImage::from_fn(w, h, |x, y| {
@@ -49,7 +49,7 @@ impl Fixture {
     fn path(&self) -> &str {
         self.path.to_str().unwrap()
     }
-    fn connect(&self, sources: &MediaSources) -> String {
+    pub(super) fn connect(&self, sources: &MediaSources) -> String {
         sources.connect_native(self.path(), &self.hash).unwrap()
     }
 }
@@ -199,4 +199,44 @@ fn jpeg_orientation_is_applied_before_rgb_conversion() {
     let exif=b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00";
     bytes.splice(2..2, exif.iter().copied());
     assert_eq!(decode(&bytes).unwrap().dimensions(), (3, 6));
+}
+
+#[test]
+#[ignore = "requires local verified Gemma and synthetic Open Photo report"]
+fn worker_parity_and_idle_revocation() {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let reference: serde_json::Value = serde_json::from_slice(
+        &fs::read(std::env::var_os("OFFLINE_TEST_PARITY").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(reference["syntheticOnly"], true);
+    let f = Fixture::create();
+    let sources = Arc::new(MediaSources::default());
+    let token = f.connect(&sources);
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let wait = || {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let receive = |ticket: PhotoTicket| loop {
+        if let Some(value) = ticket.try_result().unwrap() {
+            break value;
+        }
+        wait();
+    };
+    let query = receive(worker.query("a completely red square").unwrap());
+    let photo = receive(worker.photo("photos/0.png", 0).unwrap());
+    compare(&reference["cases"][0]["query"], &query);
+    compare(&reference["cases"][0]["image"], &photo);
+    assert!(Lease::acquire().is_err());
+    sources.close_native(&token);
+    while Lease::acquire().is_err() {
+        wait();
+    }
+    assert!(worker.query("red").is_err());
 }

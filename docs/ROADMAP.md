@@ -3,7 +3,8 @@
 ## Shared native photo engine · local integration
 
 - [x] Build a [pinned CPU adapter](NATIVE_PHOTO_ADAPTER.md) against the verified ZIP reader and compare generated image and query results with Open Photo.
-- [ ] Review worker integration and memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
+- [x] Test a source-scoped background worker, bounded queue, cancellation and idle session release with a synthetic archive.
+- [ ] Review desktop ownership and representative memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
 
 ## v0.36.3 · Isolated WebView2 test host
 

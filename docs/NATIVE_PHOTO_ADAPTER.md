@@ -1,5 +1,13 @@
 # Offline native photo search adapter
 
+## Source-scoped worker · December 13, 2026
+
+Create one `PhotoWorker` for the active verified source. Submit a query or photo and poll its ticket with `try_result` until a value or error arrives. Drop obsolete tickets on query changes. Drop the worker and invalidate the source on workspace changes. Check the current workspace again before displaying results. There is one running operation and one queue slot. A full queue rejects new work. Dropping a queued ticket cancels it when dequeued and does not immediately free the slot.
+
+The worker lazily loads one CPU session. Dropping it signals cancellation without blocking the caller. Inference stops at the next checkpoint. A new session can report busy until the previous graphs finish dropping. The idle loop checks source validity every 250 ms. Results are checked again at collection. This library has no desktop command, persisted index or default activation.
+
+With the fixture variables below, run `cargo test --offline --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib tests::worker_parity_and_idle_revocation -- --ignored --exact --test-threads=1`. Run the adapter tests separately from model tests to isolate the process-wide session lease. Five ordinary tests passed. The opt-in test compared both 512-component vectors at 1e-5 tolerance against the synthetic reference, then confirmed release after closing the idle source. A repeat debug test process took 30.19 seconds and reached an observed 736,874,496-byte peak working set on this PC. That measurement includes the test host. Desktop integration, representative workloads and installed resource limits remain open.
+
 ## Local scope
 
 This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128). It is a separate Rust library for blocking workers. The standard Offline build has no ORT dependency or new command. MediaPipe, Ollama, AI pack approval and encrypted family storage are unchanged. No existing vector is imported, rewritten or relabeled.

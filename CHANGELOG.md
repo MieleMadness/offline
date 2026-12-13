@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Native photo worker
+
+- Run the opt-in photo adapter on a dedicated thread. Reject excess work, validate query limits before loading, and invalidate pending results when a ticket, source or worker is dropped or closed.
+
 ## Local engineering verification
 
 - Add a separate, opt-in native photo search adapter for generated cross-app checks. The standard backend and saved indexes are unchanged. See [adapter scope](docs/NATIVE_PHOTO_ADAPTER.md).
