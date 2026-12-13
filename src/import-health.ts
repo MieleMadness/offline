@@ -1,4 +1,4 @@
-import type { ImportedArchive } from "./social-model";
+import type { DataRecord, FeedPost, ChatMessage, ImportedArchive } from "./social-model";
 
 /** Reject navigation-only and empty archives before mutating any stored preview. */
 export interface ImportHealth {
@@ -15,15 +15,18 @@ export interface ImportHealth {
 
 const EMPTY_PLACEHOLDER = "Structured export data available in this file.";
 
+export const readablePost = (post: FeedPost) => !!post.text.trim() || post.mediaCount > 0;
+export const readableMessage = (message: ChatMessage) => !!message.text.trim() || message.attachments > 0;
+export const readableRecord = (record: DataRecord) => !!record.detail.trim() && record.detail !== EMPTY_PLACEHOLDER;
+
 export function assessImport(archive: ImportedArchive): ImportHealth {
   const social = archive.social;
-  const posts = social.posts.filter(post => post.text.trim() || post.mediaCount > 0).length;
+  const posts = social.posts.filter(readablePost).length;
   const messages = social.conversations.reduce((sum, chat) =>
-    sum + chat.messages.filter(message => message.text.trim() || message.attachments > 0).length, 0);
+    sum + chat.messages.filter(readableMessage).length, 0);
   // A synthesized placeholder for an unreadable JSON shape is not decoded content.
   const dataRecords = social.dataCategories.reduce((sum, category) => sum +
-    category.records.filter(record => record.detail.trim() &&
-      record.detail !== EMPTY_PLACEHOLDER).length, 0);
+    category.records.filter(readableRecord).length, 0);
   const mediaFiles = archive.report.sections
     .filter(section => section.id === "photos" || section.id === "videos")
     .reduce((sum, section) => sum + section.count, 0);

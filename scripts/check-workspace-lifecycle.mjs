@@ -65,7 +65,22 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
     await command('Emulation.setDeviceMetricsOverride',{width:1320,height:820,deviceScaleFactor:1,mobile:false});
     await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
   }
-  await release(1);await wait(visible);await restore();
+  const dashboard="!!document.querySelector('.dash-counts')";
+  await release(1);await wait(dashboard);await restore();
+  assert.equal(await evaluate(visible),false);
+  await click('Saved batches');
+  await wait("document.querySelector('.dash-counts strong')?.textContent==='501'");
+  await evaluate("document.querySelector('.dash-counts button').click();true");
+  await wait(visible);
+  await click('Dashboard');
+  await wait("!!document.querySelector('.dash-links button')");
+  await evaluate("document.querySelector('.dash-links button').click();true");
+  await wait("!!document.querySelector('.soc-saved-timeline .soc-post-text')");
+  await click('Preview');await wait("!!document.querySelector('.soc-feed-main .soc-post-text')&&!document.querySelector('.soc-saved-timeline')");
+  await click('Dashboard');await click('Clear recent');
+  await wait("!document.querySelector('.dash-links')");
+  await click('Preview');await wait(dashboard);
+  checks.push('Dashboard opens first, counts 501 saved posts and restores or clears a recent saved page');
   checks.push('A fresh unlock after cancellation opens the correct protected workspace');
 
   const section=name=>evaluate(`[...document.querySelectorAll('.soc-nav-item')].find(item=>item.querySelector('span').textContent===${JSON.stringify(name)}).click();true`);
@@ -116,12 +131,16 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   assert.equal(await evaluate(`OfflineNativeHistoryQA.loadSnapshot(${JSON.stringify(owner)}).then(item=>item.revision)`),revision);
   checks.push('Lock during credential work hides records and preserves the saved revision');
 
-  await fill([secret]);await submit();await wait(visible);
+  await fill([secret]);await submit();await wait(dashboard);
+  assert.equal(await evaluate("!!document.querySelector('.dash-links')"),false);
+  await section('My timeline');await wait(visible);
   await click('Change PIN or passphrase');await wait("!!document.querySelector('.soc-vault-form select')");
   await evaluate("(()=>{const select=document.querySelector('.soc-vault-form select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,'pin');select.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
   await fill(['87654321','87654321']);await submit();await locked();
   assert.equal(await evaluate(`OfflineNativeHistoryQA.loadSnapshot(${JSON.stringify(owner)}).then(item=>item.credential)`),'pin');
-  await fill(['87654321']);await submit();await wait(visible);
+  await fill(['87654321']);await submit();await wait(dashboard);
+  assert.equal(await evaluate("!!document.querySelector('.dash-links')"),false);
+  await section('My timeline');await wait(visible);
   checks.push('Successful PIN rotation locks the workspace and the new PIN unlocks it');
 
   await evaluate(`(()=>{const select=document.querySelector('[aria-label="Current family profile"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(other)});select.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);

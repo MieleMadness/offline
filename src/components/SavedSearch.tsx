@@ -9,6 +9,7 @@ import type {PreviewSearchKind} from "../preview-search";
 import {readSearchPage, revealSearchRecord, scanSearch, searchRows, type SavedSearchIndex,
   type SearchBookmark, type SearchDetail, type SearchRef, type SearchResult} from "../saved-search";
 import {timeISOString} from "./Shared";
+import {useVisit} from "../recent";
 import {useSavedScan} from "./useSavedScan";
 import SavedPages from "./SavedPages";
 import SearchFilters from "./SearchFilters";
@@ -118,6 +119,9 @@ function SearchPages(props: Results) {
     top.current?.focus({preventScroll:true});
     top.current?.scrollIntoView({block:"start"});
   }
+  const row = current?.hits && rows[page*HISTORY_VISIBLE_RECORDS];
+  useVisit(row ? {view:"search", query, filter:props.filter, year:props.year,
+    saved:{batch:row.batch, row:row.row, query, filter:props.filter, year:props.year, oldest:props.oldest}} : undefined);
   if (current?.error) return <ReadError refresh={refresh}/>;
   if (!rows.length) return <div role="status" className="soc-search-intro">
     <Search size={25} aria-hidden="true"/><h2>No matches in saved history</h2>

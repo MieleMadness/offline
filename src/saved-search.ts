@@ -1,4 +1,4 @@
-import {readerMember} from "./history-receipt";
+import {savedConversationFolder} from "./saved-conversations";
 import type {HistoryCheckpoint, HistoryRecord} from "./history-store";
 import type {MatchKind, PreviewSearchKind} from "./preview-search";
 import {orderSaved, readSavedPage, savedTimestamp, scanSaved,
@@ -66,8 +66,8 @@ export async function scanSearch(store: SavedReader, source: string | undefined,
     const ref: SearchRef = {batch,row,timestamp,kind:record.kind,media:false};
     if (record.kind === "message") {
       // Only merge metadata matches when the export confirms the same folder.
-      const folder = path.includes("/") ? path.slice(0,path.lastIndexOf("/")) : path;
-      if (readerMember(path) && folder && record.value.conversationId === folder) {
+      const folder = savedConversationFolder(record.value);
+      if (folder) {
         if (!folders.has(folder)) folders.set(folder,nextThread++);
         ref.thread = folders.get(folder)!;
       } else ref.thread = nextThread++;

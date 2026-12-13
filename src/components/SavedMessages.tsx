@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from "react";
+import {useContext, useEffect, useMemo, useRef, useState} from "react";
 import {ChevronLeft, ChevronRight, Paperclip} from "lucide-react";
 import {formatNumber} from "../archive";
 import type {HistoryWorkspace} from "../history-run";
@@ -9,6 +9,7 @@ import {readMessages, scanConversations, type ConversationIndex, type MessageBoo
   type SavedThread} from "../saved-conversations";
 import {orderSaved, type SavedReference} from "../saved-pages";
 import {Avatar} from "./Shared";
+import {RecentContext, useVisit} from "../recent";
 import {useSavedScan} from "./useSavedScan";
 import MessageDays from "./MessageDays";
 import SavedPages from "./SavedPages";
@@ -70,7 +71,9 @@ export default function SavedMessages(props: SavedMessageOptions & Display & {so
 function Inbox(props: Browser) {
   const {threads} = props.index;
   const [bookmark, setBookmark] = useState(props.initialMessage);
-  const [selected,setSelected] = useState(()=>Math.max(0,threads.findIndex(t=>t.id === bookmark?.conversationId)));
+  const {initial} = useContext(RecentContext);
+  const folder = bookmark?.conversationId ?? (initial?.view === "messages" ? initial.id : undefined);
+  const [selected,setSelected] = useState(()=>Math.max(0,threads.findIndex(t=>t.id === folder)));
   const current = threads[selected]!;
   const start = Math.floor(selected/size)*size;
   const list = useRef<HTMLElement>(null);
@@ -183,6 +186,9 @@ function MessagePage({thread,store,index,initialMessage,ordered,year,oldest,atta
       source.current?.scrollIntoView({block:"center"});
     }
   },[current]);
+  const row = current?.messages && ordered[page*size];
+  useVisit(row ? {view:"messages", id:thread.id, title:thread.title, query,
+    saved:{batch:row.batch, row:row.row, conversationId:thread.id, year, oldest, attachments, query}} : undefined);
   if (current?.error) return <ReadError refresh={refresh}/>;
   const rows = current?.messages;
   return <>

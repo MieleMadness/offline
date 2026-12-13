@@ -2,6 +2,10 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Profile dashboard (v0.43.0, unreleased).** Open a profile with an archive to see its preview totals. Pick a year to explore monthly activity, jump to that year’s posts or open one of the most active conversations. Shuffle photographs when the original ZIP is connected. In an unlocked workspace, choose **Saved batches** to count the imported history separately. Partial imports are labeled.
+
+**Pick up where you left off** keeps up to three shortcuts in memory, including filtered timelines, conversations, gallery pages and searches. Search text and account details stay off the dashboard. Clear the list at any time. Locking, changing profiles, replacing the archive or closing the app clears it.
+
 **Search the saved library (v0.42.0, unreleased).** Unlock an encrypted profile and choose **Search library → Saved library**. Press **Ctrl K** to search saved posts, messages, conversations and account records together. Filter by type or year, change date order and open any matching source. Account details stay hidden until you reveal one result. [Search scope and privacy](docs/HISTORY_IMPORT_COORDINATOR.md#searching-the-saved-library).
 
 **Saved conversations (v0.41.0, unreleased).** In an unlocked profile open **Messages → Saved messages** to read all committed conversations, including messages beyond the preview. Switch between oldest and newest first, filter by year or attachments, search across saved chats and jump to the exact source record. [Browsing saved conversations](docs/HISTORY_IMPORT_COORDINATOR.md#browsing-saved-conversations).
@@ -28,7 +32,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.42.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.43.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. Saved history uses this service from v0.39.0. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 

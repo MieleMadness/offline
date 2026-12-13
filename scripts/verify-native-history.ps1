@@ -121,7 +121,7 @@ try {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {
-                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark') {
+                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark','dashboard-1320','dashboard-900','dashboard-375') {
                         Copy-Item -LiteralPath (Join-Path $qaRoot "$screen.png") -Destination $folder.FullName
                     }
                 }

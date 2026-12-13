@@ -3,12 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Archive, ArchiveRestore, ArrowDownToLine, ArrowRight, CalendarDays, Check, Download,
-  ChevronRight, FileArchive, FolderOpen, Image as ImageIcon, Info, LockKeyhole, Menu,
+  ChevronRight, FileArchive, FolderOpen, Image as ImageIcon, Info, LockKeyhole, Menu, LayoutDashboard,
   MessagesSquare, ScrollText, Search, ShieldCheck, X, type LucideIcon,
 } from "lucide-react";
 import { formatNumber, formatSize } from "./archive";
 import { meaningfulCount, type ImportedArchive } from "./social-model";
 import { validateFaceReferences, type FaceReference } from "./face-data";
+import Dashboard from "./components/Dashboard";
+import { RecentContext, remember, type Visit } from "./recent";
 import Feed from "./components/Feed";
 import type {SearchBookmark} from "./saved-search";
 import type {MessageBookmark} from "./saved-conversations";
@@ -38,8 +40,9 @@ import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
 
-type View = "feed" | "messages" | "photos" | "data" | "files" | "search" | "history";
+type View = "dashboard" | "feed" | "messages" | "photos" | "data" | "files" | "search" | "history";
 const navigation: { id: View; name: string; icon: LucideIcon }[] = [
+  { id: "dashboard", name: "Dashboard", icon: LayoutDashboard },
   { id: "feed", name: "My timeline", icon: CalendarDays },
   { id: "messages", name: "Messages", icon: MessagesSquare },
   { id: "photos", name: "Photographs", icon: ImageIcon },
@@ -49,10 +52,10 @@ const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "history", name: "Saved history", icon: Archive },
 ];
 const labels: Record<View, string> = {
-  feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
+  dashboard: "Dashboard", feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
 };
 const placeholders: Record<View, string> = {
-  feed: "Search posts", messages: "Search people or messages", photos: "Search photographs",
+  dashboard: "Search this profile", feed: "Search posts", messages: "Search people or messages", photos: "Search photographs",
   data: "Search collected data", files: "Search filenames", search: "Search this profile", history: "Saved history",
 };
 
@@ -175,7 +178,19 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [vaultRefresh, setVaultRefresh] = useState(0);
   const locked = !!snapshot && !unlocked;
   const archive = ready ? (snapshot ? unlocked?.archive ?? null : sessionArchive) : null;
-  const [view, setView] = useState<View>("feed");
+  const [view, setView] = useState<View>("dashboard");
+  const [dashboardSaved, setDashboardSaved] = useState(false);
+  const recent = useRef<Visit[]>([]);
+  const [shortcuts, setShortcuts] = useState<Visit[]>([]);
+  const [initial, setInitial] = useState<Visit>();
+  function resetDashboard() {
+    recent.current = [];
+    setShortcuts([]);
+    setInitial(undefined);
+    setDashboardSaved(false);
+    setView("dashboard");
+    scrollRef.current?.scrollTo(0,0);
+  }
   const [savedTimeline, setSavedTimeline] = useState(false);
   const [savedMessages, setSavedMessages] = useState(false);
   const [savedSearch,setSavedSearch] = useState(false);
@@ -186,7 +201,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const scrollRef = useRef<HTMLElement>(null);
   const showingSaved = !!snapshot && !!unlocked &&
     ((view === "feed" && savedTimeline) || (view === "messages" && savedMessages) || (view === "search" && savedSearch));
-  const searchLabel = showingSaved
+  const searchLabel = view === "dashboard" && dashboardSaved ? "Search saved library" : showingSaved
     ? (view === "search" ? "Search saved library" : view === "messages" ? "Search saved messages" : "Search saved posts") : placeholders[view];
   const [showLicenses, setShowLicenses] = useState(false);
   const media = useRef(new WorkspaceMedia()).current;
@@ -243,7 +258,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     setUnlocked(null);
     setQuery("");
     setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
-    setView("feed");
+    resetDashboard();
     setError("");
     setNotice("");
     // A transaction may have committed just before cancellation. Reload its
@@ -317,11 +332,23 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   }, [archive]);
 
   function navigate(destination: View, target?: TimelineBookmark | MessageBookmark | SearchBookmark) {
+    setInitial(undefined);
+    if (destination === "dashboard") setShortcuts(recent.current);
     setView(destination);
     setHistoryTarget(target);
     scrollRef.current?.scrollTo(0,0);
     setQuery(destination !== "history" && target ? target.query : "");
     setMenuOpen(false);
+  }
+
+  function openDashboardItem(destination: View, saved: boolean, visit?: Visit) {
+    navigate(destination, visit && "saved" in visit ? visit.saved : undefined);
+    setInitial(visit);
+    setQuery(visit?.query ?? "");
+    if (destination === "feed") setSavedTimeline(saved);
+    if (destination === "messages") setSavedMessages(saved);
+    if (destination === "search") setSavedSearch(saved);
+    scrollRef.current?.focus({preventScroll:true});
   }
 
   function cancelImport() {
@@ -362,7 +389,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         onSessionArchive(imported);
         setSourceZip(media.accept());
         setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
-        setView("feed");
+        resetDashboard();
         setQuery("");
         if (health.status === "media-only") {
           setNotice("Only a media/file inventory was recognized. No posts, messages or account records were decoded.");
@@ -400,7 +427,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       workspaceLifetime.current = {};
       setSourceZip(media.accept());
       setSavedTimeline(false); setSavedMessages(false); setSavedSearch(false); setHistoryTarget(undefined);
-      setView("feed");
+      resetDashboard();
       setQuery("");
       setPendingImport(null);
       setNotice(staged.health.status === "media-only"
@@ -522,6 +549,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const importLabel = busy ? "Reading…" : locked ? "Preview locked" : unlocked ? "Replace saved preview" :
     activeProfile ? "Import for " + activeProfile.displayName : "Create a profile first";
   const counts: Record<View, number> = {
+    dashboard: 0,
     feed: archive?.social.posts.length ?? 0,
     messages: archive?.social.conversations.length ?? 0,
     photos: archive ? photoEntries(archive.report).length : 0,
@@ -547,7 +575,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           title={id === "history" && (!snapshot || !unlocked) ? "Unlock an encrypted saved workspace to browse its history" : undefined}
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
-          {archive && id !== "history" && !(id === "feed" && savedTimeline) && !(id === "messages" && savedMessages) &&
+          {archive && !(view === "dashboard" && dashboardSaved) && id !== "dashboard" && id !== "history" && !(id === "feed" && savedTimeline) && !(id === "messages" && savedMessages) &&
             !(id === "search" && savedSearch) && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
@@ -562,7 +590,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.42.0 · Development preview</span>
+        <span className="soc-version">Offline v0.43.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -577,7 +605,14 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {archive && view !== "history" && <label className="soc-top-search">
             <Search size={17} aria-hidden="true"/><span className="sr-only">{searchLabel}</span>
             <input ref={searchRef} type="search" placeholder={searchLabel}
-              value={query} onChange={event => { setQuery(event.target.value); if (showingSaved) scrollRef.current?.scrollTo(0,0); }}/>
+              value={query} onChange={event => {
+                if (view === "dashboard") {
+                  navigate("search");
+                  setSavedSearch(dashboardSaved);
+                }
+                setQuery(event.target.value);
+                if (showingSaved) scrollRef.current?.scrollTo(0,0);
+              }}/>
             <kbd>Ctrl K</kbd>
           </label>}
           {archive && view !== "history" && view !== "photos" && !sourceZip && !pendingImport && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
@@ -611,7 +646,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" aria-label="Dismiss notice"
           onClick={() => { setNotice(""); onDismissRestoreNotice(); }}><X size={16}/></button>
       </div>}
-      <main ref={scrollRef} className="soc-scroll">
+      <main ref={scrollRef} className="soc-scroll" tabIndex={-1}>
         {pendingImport && archive ? <ImportReview candidate={pendingImport.archive}
           assessment={pendingImport.health} previous={archive}
           hasSavedCopy={!!snapshot} ownerName={activeProfile?.displayName ?? "Family member"}
@@ -640,13 +675,19 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             <div><ShieldCheck size={22} aria-hidden="true"/><strong>Your data</strong><span>See your export</span></div>
           </div>
           <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. JPEG, PNG, GIF and WebP previews require connecting the original ZIP. Video playback and more export variants are planned.</p>
-        </div></div> : <>
-          {view !== "history" && !showingSaved && <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>}
+        </div></div> : <RecentContext.Provider value={{initial, record:visit => {
+          if (renderedLifetime === workspaceLifetime.current) recent.current = remember(recent.current,visit);
+        }}}>
+          {view === "dashboard" && activeProfile && <Dashboard archive={archive} profile={activeProfile}
+            sourceZip={sourceZip} recent={shortcuts} onClear={()=>{recent.current = []; setShortcuts([]);}}
+            workspace={snapshot && unlocked ? {owner:activeProfileId, snapshot, workspaceKey:unlocked.key} : undefined}
+            saved={dashboardSaved} onChange={setDashboardSaved} onOpen={openDashboardItem}/>}
+          {view !== "dashboard" && view !== "history" && !showingSaved && <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>}
           {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}
             saved={showingSaved} workspace={snapshot && unlocked ? {owner: activeProfileId, snapshot, workspaceKey: unlocked.key} : undefined}
             onChange={saved => {
               if (saved === savedTimeline) return;
-              setSavedTimeline(saved); setHistoryTarget(undefined); setQuery(""); scrollRef.current?.scrollTo(0,0);
+              setInitial(undefined); setSavedTimeline(saved); setHistoryTarget(undefined); setQuery(""); scrollRef.current?.scrollTo(0,0);
             }}
             initialPost={postTarget} onHistory={position => navigate("history",position)}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}
@@ -654,7 +695,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
               owner:activeProfileId, snapshot, workspaceKey:unlocked.key, saved:savedMessages, initialMessage:messageTarget,
               onChange:saved=>{
                 if (saved === savedMessages) return;
-                setSavedMessages(saved); setHistoryTarget(undefined); setQuery(""); scrollRef.current?.scrollTo(0,0);
+                setInitial(undefined); setSavedMessages(saved); setHistoryTarget(undefined); setQuery(""); scrollRef.current?.scrollTo(0,0);
               },
               clearQuery:()=>setQuery(""), onHistory:position=>navigate("history",position),
             } : undefined}/>}
@@ -670,7 +711,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
               owner:activeProfileId, snapshot, workspaceKey:unlocked.key, saved:savedSearch, initialSearch:searchTarget,
               onChange:saved=>{
                 if (saved === savedSearch) return;
-                setSavedSearch(saved); setHistoryTarget(undefined); scrollRef.current?.scrollTo(0,0);
+                setInitial(undefined); setSavedSearch(saved); setHistoryTarget(undefined); scrollRef.current?.scrollTo(0,0);
                 if (!saved) setQuery("");
                 searchRef.current?.focus();
               },
@@ -683,9 +724,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onTimeline={() => { navigate("feed",postTarget); setSavedTimeline(true); }}
             onMessages={() => { navigate("messages",messageTarget); setSavedMessages(true); }}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
-            {!showingSaved && <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>}
+            {view !== "dashboard" && !showingSaved && <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>}
           </footer>
-        </>}
+        </RecentContext.Provider>}
       </main>
     </div>
     {showLicenses && <Suspense fallback={<div role="status">Opening offline license details…</div>}>

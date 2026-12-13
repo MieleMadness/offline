@@ -1,14 +1,15 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.42.0 (unreleased)
+## 04 · Resumable history imports · v0.43.0 (unreleased)
 
-Built on [verified 0.41.0](https://github.com/MieleMadness/offline/actions/runs/49129634004). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.42.0](https://github.com/MieleMadness/offline/commit/44b4ab59e03ecef2f003ed95ddc8f96c34ecd12c). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
 - [x] [Browse all saved posts](HISTORY_IMPORT_COORDINATOR.md#browsing-saved-posts) in either date order. Search saved post text and authors, filter by year or media, jump to source records and return. Test a partial import, 411 pages after restart, undated posts and a lock during decryption.
 - [x] [Browse saved conversations](HISTORY_IMPORT_COORDINATOR.md#browsing-saved-conversations) by date. Join split HTML and JSON files by folder, separate identically titled chats, search message bodies and people, filter by year or attachments, open matches in context and return from the source record with focus restored.
 - [x] [Search saved batches](HISTORY_IMPORT_COORDINATOR.md#searching-the-saved-library) across posts, conversations and account records in the active profile. Page every match, preserve source navigation, collapse title-only hits by conversation folder and conceal individual account results by default.
+- [x] Open populated profiles on a dashboard with separate preview and saved totals, monthly activity, direct conversation and timeline links, connected photos and session-only recent shortcuts.
 - [ ] Compare paired HTML, JSON and mixed exports for the same fictional account. Check Unicode, missing dates, repeated content across files and provenance before reconciling duplicates.
 - [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
 

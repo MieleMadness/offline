@@ -1,0 +1,115 @@
+.dash {
+  --post-bar: #237759;
+  --message-bar: #c88737;
+  max-width: 1290px;
+  padding-block: 32px;
+  color: var(--ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+@media (prefers-color-scheme: dark) {
+  .dash { --post-bar: #81d6ac; --message-bar: #efb76f; }
+}
+.dash h2 { display: flex; gap: 9px; align-items: center; margin: 0; font-size: 19px; letter-spacing: -.025em; }
+.dash p { margin: 4px 0 0; font-size: 13px; color: var(--subtle); line-height: 1.5; overflow-wrap: anywhere; }
+.dash-line, .dash-name { display: flex; align-items: center; gap: 8px 16px; }
+.dash-line { flex-wrap: wrap; justify-content: space-between; }
+.dash-name { min-width: 0; flex: 1 1 280px; }
+.dash-name > span {
+  flex: none; display: grid; place-items: center; width: 60px; height: 60px;
+  color: white; border-radius: 50%; font-size: 26px; font-weight: 700;
+}
+.dash .soc-page-heading { margin-bottom: 20px; }
+.dash .soc-page-heading h1 { font-size: clamp(28px,2.6vw,38px); margin: 0; overflow-wrap: anywhere; letter-spacing: -.035em; }
+.dash .soc-timeline-source { margin: 0; }
+.dash :is(.dash-counts,.dash-chats,.dash-legend,.dash-links,.dash-strip,.dash-bars) button,
+.dash .dash-link, .dash .dash-files {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0;
+  color: inherit; border: 0; border-radius: 9px; background: transparent;
+  min-width: 0; text-align: left; font-size: 14px;
+}
+.dash .dash-link, .dash .dash-files { color: var(--accent); font-weight: 650; font-size: 13px; }
+.dash .dash-link:hover, .dash .dash-files:hover { text-decoration: underline; }
+.dash .dash-files { margin: 14px 0; }
+.dash .dash-counts {
+  display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
+  background: var(--panel); border: 1px solid var(--border);
+  padding: 10px; border-radius: 14px; margin-bottom: 24px;
+}
+.dash .dash-counts button { flex-direction: column; align-items: start; gap: 5px; padding: 9px 16px; }
+.dash-counts button span { display: flex; gap: 8px; align-items: center; color: var(--subtle); font-weight: 600; }
+.dash-counts svg, .dash-links svg { color: var(--accent); flex: none; }
+.dash-counts strong { font-size: clamp(24px,2.1vw,32px); line-height: 1.2; overflow-wrap: anywhere; }
+.dash-columns { display: flex; flex-wrap: wrap; gap: 28px; }
+.dash-activity { flex: 2 1 400px; min-width: 0; }
+.dash-activity select {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+  padding: 5px 10px; color: var(--ink); min-height: 44px; cursor: pointer;
+}
+.dash-legend { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.dash .dash-legend button { padding: 0 10px; color: var(--subtle); font-size: 13px; }
+.dash-legend i { width: 11px; height: 11px; border-radius: 3px; }
+.dash .dash-legend button[aria-pressed=true] { color: var(--ink); font-weight: 700; background: var(--accent-soft); }
+.dash-posts { background: var(--post-bar); }
+.dash-messages { background: var(--message-bar); }
+.dash-bars {
+  display: flex; gap: 4px; padding: 5px 3px; overflow-x: auto;
+  scrollbar-width: thin; font-size: 12px; color: var(--subtle);
+}
+.dash .dash-bars > :is(button,div) {
+  display: flex; flex-direction: column; align-items: center; flex: 1 0 48px;
+  font-size: 12px; gap: 7px; padding: 4px 2px; min-width: 46px;
+}
+.dash .dash-bars > div { flex-basis: 40px; min-width: 36px; }
+.dash-bars > button:focus-visible { outline-offset: -2px; }
+.dash-track {
+  width: 100%; height: 144px; padding-top: 26px; display: flex; flex-direction: column;
+  justify-content: end; align-items: center; border-bottom: 1px solid var(--border);
+}
+.dash-track b { color: var(--ink); margin-bottom: 5px; font-size: 13px; flex: none; }
+.dash-track i { flex: none; min-height: 2px; width: min(72%,44px); }
+.dash-track i:first-of-type { border-radius: 6px 6px 0 0; }
+.dash .dash-peak { margin-top: 10px; }
+.dash-peak strong { color: var(--ink); margin-left: 4px; }
+.dash .dash-foot { font-size: 12px; }
+.dash-chats { flex: 1 1 270px; min-width: 0; padding-top: 8px; }
+.dash-chats p { margin: 10px 0 12px; }
+.dash .dash-chats button { width: 100%; gap: 12px; padding: 10px 6px; }
+.dash-chats .person-avatar { width: 36px; height: 36px; flex: none; font-size: 13px; }
+.dash-chats strong, .dash-links strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dash-chats strong { flex: 1; }
+.dash-chats button > span:nth-last-child(2) { color: var(--subtle); }
+.dash-recent { margin-bottom: 22px; }
+.dash-links { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 6px; }
+.dash .dash-links button { padding: 10px 14px; gap: 12px; background: var(--panel); border: 1px solid var(--border); }
+.dash-links button > span { min-width: 0; flex: 1; }
+.dash-links small { display: block; color: var(--subtle); margin-top: 3px; font-size: 12px; }
+.dash-photos { margin-top: 22px; border-top: 1px solid var(--border); padding-top: 14px; }
+.dash-photos h2 { margin-right: auto; }
+.dash-strip { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.dash-strip .soc-photo-frame { width: 100%; aspect-ratio: 1.48; border-radius: 12px; }
+.dash-strip .soc-photo-empty { min-height: 0; font-size: 12px; }
+@media (hover:hover) and (pointer:fine) {
+  .dash :is(.dash-counts,.dash-chats,.dash-links,.dash-legend,.dash-bars) button:hover { background: var(--accent-soft); }
+  .dash .dash-strip button:hover { outline: 2px solid var(--accent); outline-offset: 2px; }
+}
+.dash button:active { opacity: .78; }
+@container (max-width: 740px) {
+  .dash-columns { gap: 18px; }
+  .dash .dash-counts button { padding: 8px; }
+  .dash .dash-counts span { font-size: 13px; }
+  .dash-links { grid-template-columns: 1fr; }
+  .dash-links button > span { display: flex; align-items: center; gap: 8px; }
+  .dash-links small { flex: none; margin-top: 0; }
+  .dash-strip { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@container (max-width: 580px) {
+  .dash .dash-counts { grid-template-columns: 1fr 1fr; }
+  .dash-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .dash-links button > span { display: block; }
+}
+@media (forced-colors:active) {
+  .dash-track i, .dash-legend i { border: 1px solid CanvasText; }
+  .dash-legend button[aria-pressed=true] { outline: 2px solid Highlight; }
+}
