@@ -143,11 +143,28 @@ impl<'a> PhotoSearch<'a> {
         index: usize,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
+        let rgb = self.prepare_photo(member, index, &mut check)?;
+        self.encode_photo(rgb, check)
+    }
+
+    fn prepare_photo(
+        &self,
+        member: &str,
+        index: usize,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<RgbImage, String> {
         check(Checkpoint::PrepareImage)?;
         let bytes = self.sources.native_photo(&self.token, member, index)?;
         check(Checkpoint::PrepareImage)?;
         self.sources.check_native(&self.token)?;
-        let rgb = decode(&bytes)?;
+        decode(&bytes)
+    }
+
+    fn encode_photo(
+        &mut self,
+        rgb: RgbImage,
+        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<NativeVector, String> {
         let vector =
             self.session
                 .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), |point| {

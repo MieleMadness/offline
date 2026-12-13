@@ -42,6 +42,41 @@ impl Owner {
 // queued request never waits for ZIP I/O, decoding, inference or graph teardown.
 type Slot = Arc<Mutex<Option<Request>>>;
 
+// Yield once after decoding a speculative photo, before expensive image inference.
+// Reserve the existing slot for this query, but never hold its lock during inference.
+// Cancellation and source switching can replace it while the model is running.
+fn serve_pending_query(
+    slot: &Slot,
+    owner: &Arc<Owner>,
+    serve: impl FnOnce(&str, &AtomicBool) -> Output,
+) {
+    let (text, cancelled) = {
+        let pending = slot.lock().expect("worker slot");
+        let Some(request) = pending.as_ref() else {
+            return;
+        };
+        let Input::Query(text) = &request.input else {
+            return;
+        };
+        if !Arc::ptr_eq(&request.owner, owner) || request.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        (text.clone(), request.cancelled.clone())
+    };
+    let result = owner
+        .check(&cancelled)
+        .and_then(|()| serve(&text, &cancelled));
+    let mut pending = slot.lock().expect("worker slot");
+    if pending
+        .as_ref()
+        .is_some_and(|job| Arc::ptr_eq(&job.cancelled, &cancelled))
+    {
+        let request = pending.take().expect("reserved query");
+        drop(pending);
+        let _ = request.reply.send(result);
+    }
+}
+
 fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
     let mut engine: Option<(Arc<Owner>, PhotoSearch<'_>)> = None;
     loop {
@@ -76,8 +111,14 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
             };
             match job.input {
                 Input::Query(text) => search.query(&text, check),
-                Input::BackgroundPhoto(member, index) | Input::Photo(member, index) => {
-                    search.photo(&member, index, check)
+                Input::Photo(member, index) => search.photo(&member, index, check),
+                Input::BackgroundPhoto(member, index) => {
+                    let rgb = search.prepare_photo(&member, index, check)?;
+                    serve_pending_query(&slot, &job.owner, |text, cancelled| {
+                        search.query(text, |_| job.owner.check(cancelled))
+                    });
+                    job.owner.check(&job.cancelled)?;
+                    search.encode_photo(rgb, check)
                 }
             }
         })();
@@ -287,6 +328,27 @@ mod tests {
         let explicit = worker.photo("photos/1.png", 1).unwrap();
         assert!(background.try_result().err().unwrap().contains("deferred"));
         assert!(worker.query("red").is_err());
+        drop(explicit);
+        let pending = worker.query("first").unwrap();
+        let mut replacement = None;
+        serve_pending_query(&worker.slot, &worker.owner, |text, _| {
+            assert_eq!(text, "first");
+            assert!(worker.query("full").is_err());
+            drop(pending);
+            replacement = Some(worker.query("replacement").unwrap());
+            Err("stale".into())
+        });
+        let next = replacement.unwrap();
+        assert!(next.try_result().unwrap().is_none());
+        serve_pending_query(&worker.slot, &worker.owner, |text, _| {
+            assert_eq!(text, "replacement");
+            NativeVector::new(vec![0.; 512])
+        });
+        assert!(next.try_result().unwrap().is_some());
+        assert!(!worker.has_pending());
+        let explicit = worker.photo("photos/1.png", 1).unwrap();
+        serve_pending_query(&worker.slot, &worker.owner, |_, _| panic!("took photo"));
+        assert!(worker.has_pending());
         drop(explicit);
         let obsolete = worker.query("obsolete").unwrap();
         drop(obsolete);

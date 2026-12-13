@@ -2,6 +2,7 @@
 
 ## Unreleased · Native photo worker
 
+- Let one pending search use the existing CPU session between background decoding and image analysis. Keep the decoded photo, cancellation and source ownership intact.
 - Prioritize direct queries and photos over queued background photos in the opt-in adapter. Report displaced work to the caller.
 - Switch registered sources on one thread, reclaim cancelled queue slots and compare a generated 24 MP archive photo with Open Photo.
 

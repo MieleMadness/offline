@@ -1,6 +1,6 @@
 # Offline
 
-**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can replace cancelled requests and switch verified archives on one thread while discarding stale search results. Direct searches and requested photos can take the place of a queued background photo. The desktop app continues to use its existing search backend.
+**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can replace cancelled requests and switch verified archives on one thread while discarding stale search results. Direct searches and requested photos can take the place of a queued background photo. A search waiting when a background photo finishes decoding can run before image analysis. The desktop app continues to use its existing search backend.
 
 **Offline** — *Your memories, on your terms.*
 

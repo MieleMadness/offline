@@ -1,5 +1,11 @@
 # Offline native photo search adapter
 
+## Search during background photo preparation · December 13, 2026
+
+The worker checks once after decoding a background photo. It can serve one waiting text query for the same registered owner before image inference. The decoded image remains local and is reused. The waiting slot stays reserved during that query. The worker releases the queue mutex before native work and checks ticket identity before delivery. A cancelled or replaced query cannot consume the replacement slot. The resumed photo checks cancellation again. Direct photos and running model calls are uninterrupted. A search arriving after the handoff still waits for the current image.
+
+In a Windows debug trial, two independent processes each ran large_worker_switches while a headless Open Photo frontend started generated 4K video. Each process retained the one-session limit. Six warm pairs each put a query behind a 24 MP generated gradient. Previously, the query ran last and the pairs completed in 22.12–24.54 s. After the change, the query finished 1.48–1.64 s from pair submission and the pair took 21.17–22.74 s. Maximum vector component difference was 2.78e-17. Each process reported an observed peak working set near 1.06 GB at browser completion. These timings cover a repeated synthetic item and an early query. Keep the opt-in boundary until desktop ownership, representative workloads and resource budgets are verified.
+
 ## Direct requests during indexing · December 13, 2026
 
 Use PhotoWorker.background_photo only for speculative work that can be submitted again. A direct query or photo can take the single waiting slot from a queued background photo. The old ticket reports "Background photo deferred for interactive work". A second background request cannot displace an existing request. Running work keeps the session until it completes or observes cancellation. A direct query can still wait for the current image.

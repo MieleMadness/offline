@@ -6,6 +6,7 @@
 - [x] Test a source-scoped background worker, bounded queue, cancellation and idle session release with a synthetic archive.
 - [x] Check 24 MP parity, bounded source switching during model load and invalidation of old tickets.
 - [x] Exercise foreground queue priority and repeat warm photo/query comparisons while Open Photo plays synthetic UHD media.
+- [x] Check one mid-photo search handoff per background item and measure early query delivery under concurrent 4K startup load.
 - [ ] Review desktop ownership and representative memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
 
 ## v0.36.3 · Isolated WebView2 test host

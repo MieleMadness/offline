@@ -323,10 +323,12 @@ fn large_worker_switches() {
         }
         let foreground = worker.query(text).unwrap();
         let submit = start.elapsed();
-        let delta = compare(&report["image"], &receive(background))
-            .max(compare(&report["query"], &receive(foreground)));
+        let result = receive(foreground);
+        let query_elapsed = start.elapsed();
+        let delta =
+            compare(&report["query"], &result).max(compare(&report["image"], &receive(background)));
         println!(
-            "warm pair {pass} submit {submit:?} complete {:?} max delta {delta}",
+            "warm pair {pass} submit {submit:?} query {query_elapsed:?} complete {:?} max delta {delta}",
             start.elapsed()
         );
     }
