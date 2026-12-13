@@ -7,6 +7,9 @@ import { previewStats, savedStats } from "../dashboard";
 import { remember, type Visit } from "../recent";
 import type { ImportedArchive } from "../social-model";
 import Dashboard from "./Dashboard";
+import Feed from "./Feed";
+import { RecentContext } from "../recent";
+import { countPost, engagementSummary } from "../engagement";
 
 const when = new Date(2024,0,1,0,15).valueOf()/1000;
 const earlier = when - 3600;
@@ -61,13 +64,15 @@ describe("profile dashboard",()=>{
         message:{timestamp,text:"private body"}},
     });
     const head = await store.append(source,null,[message("messages","a",when),
-      {kind:"post",id:"1",value:{timestamp:null}},message("unverified","b",-1)],"next");
+      {kind:"post",id:"1",value:{timestamp:null,engagement:{likes:0,views:13}}},message("unverified","b",-1)],"next");
     expect(await run()).toMatchObject({complete:false,ungrouped:1,conversations:1,total:{messages:2,posts:1}});
     await store.append(source,head.checkpoint,[message("messages","c",earlier),
-      {id:"2",kind:"data",value:{record:{detail:"private detail"}}}],null);
+      {id:"2",kind:"data",value:{categoryId:"engagement",record:{detail:"private detail",interaction:"like"}}}],null);
     const stats = await run();
     expect(stats).toMatchObject({complete:true, top:[{count:2}], records:1,undated:{posts:1,messages:1}});
-    expect(JSON.stringify(stats)).not.toContain("private");
+    expect(stats?.engagement.audience.likes).toMatchObject({total:0n,reporting:1});
+    expect(stats?.engagement.activity.like).toBe(1);
+    expect(JSON.stringify(stats,(_,v)=>typeof v === "bigint" ? String(v) : v)).not.toContain("private");
     await expect(run(undefined,"a".repeat(64))).rejects.toThrow();
     const controller = new AbortController();
     controller.abort();
@@ -86,6 +91,44 @@ describe("profile dashboard",()=>{
     sourceZip={null} profile={{id:"test",displayName:"Demo",accent:"#3B748B",createdAt:0}}
     saved={false} onOpen={vi.fn()} onClear={vi.fn()} onChange={vi.fn()}
     recent={[{view:"search",query:"private query",filter:"all",year:"all"}]}/>);
+  it("separates reported totals, coverage, zeros and profile activity without exposing text",()=>{
+    const enriched: ImportedArchive = {...archive,social:{...archive.social,
+      posts:archive.social.posts.map((post,i)=>({...post,engagement:i ? {views:5} : {views:12,likes:0,comments:3}})),
+      dataCategories:[{id:"engagement",label:"Reactions",fileCount:1,records:[
+        {title:"Private comment",detail:"private body",sourcePath:"comments.json",timestamp:when,interaction:"comment"},
+        {title:"LIKE",detail:"private activity",sourcePath:"likes.json",timestamp:when},
+      ]}],
+    }};
+    const html = render(enriched);
+    expect(html).toContain("<td>17</td><td>2 of 2</td>");
+    expect(html).toContain("<td>0</td><td>1 of 2</td>");
+    expect(html).toContain("<td>3</td><td>1 of 2</td>");
+    expect(html).toContain("<dt>Comments</dt><dd>1</dd>");
+    expect(html).toContain("<dt>Unclassified records</dt><dd>1</dd>");
+    expect(html).not.toMatch(/private body|private activity|>Shares</);
+    expect(render(archive)).toContain("Post engagement unavailable");
+  });
+
+  it("keeps exact large totals and opens the most recent tied maximum by its original position",()=>{
+    const summary=engagementSummary();
+    countPost(summary,{views:Number.MAX_SAFE_INTEGER},earlier,4);
+    countPost(summary,{views:Number.MAX_SAFE_INTEGER},when,8);
+    expect(summary.audience.views).toMatchObject({total:18014398509481982n, reporting:2,location:8});
+    const demo = {...archive,social:{...archive.social,posts:[
+      {...archive.social.posts[0]!,text:"Different post"},
+      {...archive.social.posts[1]!,text:"Leading post",engagement:{views:15}},
+    ]}};
+    const index = previewStats(demo.social).engagement.audience.views?.location;
+    expect(index).toBe(1);
+    const html=renderToStaticMarkup(<RecentContext.Provider value={{initial:{
+      view:"feed",previewIndex:Number(index),mediaOnly:false,year:"all",query:""
+    }}}><Feed archive={demo} query="" sourceZip={null} saved={false} onHistory={vi.fn()} onChange={vi.fn()}/>
+    </RecentContext.Provider>);
+    expect(html).toContain("Leading post");
+    expect(html).toContain("Show all posts");
+    expect(html).not.toContain("Different post");
+  });
+
   it("shows shortcuts without echoing queries or content, and handles disconnected photos",()=>{
     const html = render(archive);
     expect(html).toContain("Last search");

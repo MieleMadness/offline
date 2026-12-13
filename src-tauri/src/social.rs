@@ -2,6 +2,8 @@
 //! ZIP members are read into memory under strict per-file and aggregate budgets.
 //! Source ZIPs are never extracted or modified.
 
+#[path = "engagement.rs"]
+mod engagement;
 #[path = "social_html.rs"]
 mod html;
 #[path = "social_history.rs"]
@@ -33,6 +35,8 @@ pub struct Post {
     pub id: String,
     pub timestamp: Option<i64>,
     pub author: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub engagement: engagement::Counters,
     pub text: String,
     pub media_count: usize,
     pub media_paths: Vec<String>,
@@ -65,6 +69,8 @@ pub struct Conversation {
 pub struct DataRecord {
     pub title: String,
     pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<&'static str>,
     pub timestamp: Option<i64>,
     pub source_path: String,
 }
@@ -251,6 +257,7 @@ fn json_post(entry: &Value, path: &str, index: usize) -> Option<Post> {
             author: string_at(entry, &["author"]).map(|name| clipped(&name)),
             text,
             media_count: media,
+            engagement: engagement::counters(entry),
             media_paths: media_image_paths(entry, path),
             source_path: path.to_owned(),
     })
@@ -428,6 +435,7 @@ fn collect_data(
         category.records.push(DataRecord {
             title: friendly_file_name(path),
             detail: "Structured export data available in this file.".into(),
+            interaction: None,
             timestamp: time_at(value),
             source_path: path.into(),
         });
@@ -446,6 +454,7 @@ fn collect_data(
             category.records.push(DataRecord {
                 title: clipped(&title),
                 detail: clipped(&detail),
+                interaction: engagement::action(id, item),
                 timestamp: time_at(item),
                 source_path: path.into(),
             });

@@ -17,7 +17,7 @@ const EMPTY_PLACEHOLDER = "Structured export data available in this file.";
 
 export const readablePost = (post: FeedPost) => !!post.text.trim() || post.mediaCount > 0;
 export const readableMessage = (message: ChatMessage) => !!message.text.trim() || message.attachments > 0;
-export const readableRecord = (record: DataRecord) => !!record.detail.trim() && record.detail !== EMPTY_PLACEHOLDER;
+export const readableRecord = (record: Pick<DataRecord, "detail">) => !!record.detail.trim() && record.detail !== EMPTY_PLACEHOLDER;
 
 export function assessImport(archive: ImportedArchive): ImportHealth {
   const social = archive.social;

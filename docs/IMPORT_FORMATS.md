@@ -1,5 +1,23 @@
 # Importing Facebook HTML and JSON exports
 
+## Post engagement and account activity
+
+Offline displays the numbers the archive provides. Support is tested on fictional exports. An individual export may omit every audience counter.
+
+| Dashboard measurement | Accepted top-level JSON post fields |
+| --- | --- |
+| Views | `view_count`, `views_count`, `views` |
+| Likes | `like_count`, `likes_count`, `likes` |
+| Comments | `comment_count`, `comments_count`, `comments` |
+| Shares | `share_count`, `shares_count`, `shares` |
+| Reactions | `reaction_count`, `reactions_count`, `reactions` |
+
+Only explicit nonnegative, safe integers on recognized posts qualify. A reported zero counts toward coverage. Conflicting numeric aliases, arrays, strings, HTML text, viewing history and attachment metadata cannot supply totals. The dashboard shows the sum and maximum for each available measurement alongside its reporting denominator. The date on the maximum is the post date, with the latest dated post winning a tie. Likes can overlap reactions. Repeated posts can increase totals. These figures cannot establish unique viewers, reach or an engagement rate.
+
+**Account interactions** summarizes records in the reactions and comments category separately. A single structured `data[0].reaction.reaction` field can identify a LIKE or another supported reaction. A nonempty `data[0].comment.comment` can identify a comment. Remaining readable category records are unclassified. This breakdown does not establish who received an interaction.
+
+**Existing archives** retain their previous content. Optional counters are captured when each record is imported. Earlier previews and already saved batches remain unchanged, including when an interrupted import resumes. Use a separate profile to test a fresh import without replacing an existing library. The dashboard reports the current source only and identifies partial history imports.
+
 ## v0.29.0 — Text fidelity in recognized HTML cards
 
 The inert HTML adapter combines sibling `._a6-p` body blocks in document order, preserving inline word boundaries, explicit line breaks and paragraph boundaries. Nested matching bodies are included once. Posts, messages and account-data details share this extraction; each complete body retains the existing 8,000-character budget and truncation marker. Script, style, template, frame and object subtrees are not extracted as body text. This is structural text extraction, not a browser rendering/CSS visibility engine; unsupported layouts and localized dates remain limitations.

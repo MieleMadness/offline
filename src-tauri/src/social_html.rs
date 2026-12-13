@@ -192,7 +192,7 @@ fn post_card(block: ElementRef<'_>, path: &str, index: usize, heading: &Selector
     let content = body_text(block, body);
     let attachments = block.select(media).count();
     if content.is_empty() && attachments == 0 { return None; }
-    Some(Post {id: format!("{path}#{index}"), timestamp: card_time(block, timestamp),
+    Some(Post {engagement: Default::default(), id: format!("{path}#{index}"), timestamp: card_time(block, timestamp),
         author: (!author.is_empty()).then_some(author), text: content, media_count: attachments,
         media_paths: local_image_paths(block, media, path), source_path: path.into()})
 }
@@ -213,7 +213,7 @@ fn data_card(block: ElementRef<'_>, path: &str, heading: &Selector,
     let title = first_text(block, heading);
     let detail = body_text(block, body);
     if title.is_empty() && detail.is_empty() { return None; }
-    Some(DataRecord {title: if title.is_empty() {"Exported entry".into()} else {title}, detail,
+    Some(DataRecord {interaction: None, title: if title.is_empty() {"Exported entry".into()} else {title}, detail,
         timestamp: card_time(block, timestamp), source_path: path.into()})
 }
 

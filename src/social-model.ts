@@ -1,3 +1,4 @@
+import type { Interaction, PostEngagement } from "./engagement";
 import type { ArchiveReport } from "./archive";
 
 export interface FeedPost {
@@ -6,6 +7,7 @@ export interface FeedPost {
   author: string | null;
   text: string;
   mediaCount: number;
+  engagement?: PostEngagement;
   mediaPaths?: string[];
   sourcePath: string;
 }
@@ -30,6 +32,7 @@ export interface Conversation {
 export interface DataRecord {
   title: string;
   detail: string;
+  interaction?: Interaction;
   timestamp: number | null;
   sourcePath: string;
 }

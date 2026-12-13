@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.44.0 · Post engagement and paired exports (unreleased)
+
+- Show explicit JSON post counts in both timelines and summarize each available metric with coverage, maximum and post date on Dashboard. Open the highest post directly. Preserve reported zeros and leave missing counts unknown.
+- Report structured likes, other reactions and comments from the account activity log separately. Existing encrypted batches stay unchanged.
+- Compare the same fictional account across mixed, HTML and JSON ZIPs. Check preview and paged history across a restart boundary, including Unicode, undated entries, repeated content and source attribution.
+
 ## v0.43.0 · Profile dashboard (unreleased)
 
 - Open a populated profile on Dashboard. Explore posts and messages by year and month, open active chats and browse a sample from the connected photo inventory.

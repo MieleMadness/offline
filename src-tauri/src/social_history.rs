@@ -120,7 +120,7 @@ fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), Str
             else { value.as_object().into_iter().flat_map(|map| map.values()).filter_map(Value::as_array).flatten().collect() };
         if items.is_empty() {
             pager.visit(0, Some(("data", serde_json::json!({"categoryId":category,"categoryLabel":label,"record":DataRecord {
-                title: friendly_file_name(path), detail: "Structured export data available in this file.".into(),
+                interaction: None, title: friendly_file_name(path), detail: "Structured export data available in this file.".into(),
                 timestamp: time_at(value), source_path: path.into()}}))))?;
         } else {
             for (index, item) in items.into_iter().enumerate() {
@@ -128,7 +128,8 @@ fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), Str
                     .unwrap_or_else(|| format!("{} · {}", friendly_file_name(path), index + 1));
                 let detail = string_at(item, &["description", "value", "text", "activity", "data"])
                     .unwrap_or_else(|| item.to_string().chars().take(240).collect());
-                let record = DataRecord {title: clipped(&title), detail: clipped(&detail), timestamp: time_at(item), source_path: path.into()};
+                let record = DataRecord {interaction: engagement::action(category, item),
+                    title: clipped(&title), detail: clipped(&detail), timestamp: time_at(item), source_path: path.into()};
                 if !pager.visit(index, Some(("data", serde_json::json!({"categoryId":category,"categoryLabel":label,"record":record}))))? { break; }
             }
         }
@@ -364,6 +365,43 @@ mod tests {
             assert_eq!(ordinals, [501,2,2,2]);
             assert_eq!(baseline.get_or_insert_with(||canonical.clone()), &canonical);
         }
+    }
+
+    #[test]
+    fn engagement_preserves_reported_zero_and_separates_account_actions() {
+        let bytes = fixture(vec![
+            ("posts/your_posts.json".into(), br#"[
+                {"text":"First","views":708,"likes_count":0,"comment_count":5,"share_count":2,"reaction_count":17},
+                {"text":"999 likes","views":-1,"comments":[1,2],"likes":"100","shares":0.5,"reaction_count":9007199254740992},
+                {"text":"Conflicting","like_count":10,"likes_count":11,"data":[{"views":300}]}
+            ]"#.to_vec()),
+            ("comments_and_reactions/likes_and_reactions.json".into(), br#"{"reactions_v2":[
+                {"data":[{"reaction":{"reaction":"LIKE"}}]},
+                {"data":[{"reaction":{"reaction":"LOVE"}}]},
+                {"data":[{"comment":{"comment":"Well done"}}]},
+                {"title":"Liked a post","data":[{"reaction":{"reaction":"unknown"}}]},
+                {"data":[{"comment":{"comment":"Test"},"reaction":{"reaction":"like"}}]}
+            ]}"#.to_vec()),
+            ("personal_information/profile.json".into(), br#"[{"data":[{"reaction":{"reaction":"LIKE"}}]}]"#.to_vec()),
+        ]);
+        let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+        let (rows, diagnostics, _) = collect(&bytes);
+        assert!(diagnostics.is_empty());
+        assert_eq!(rows.len(), 9);
+        let expected = serde_json::json!({"views":708,"likes":0,"comments":5,"shares":2,"reactions":17});
+        assert_eq!(rows[0].value["engagement"], expected);
+        assert_eq!(serde_json::json!(preview.posts[0].engagement), expected);
+        for i in 1..=2 {
+            assert!(preview.posts[i].engagement.is_empty());
+            assert!(rows[i].value.get("engagement").is_none());
+        }
+        let actions = [Some("like"), Some("otherReaction"), Some("comment"), None, None];
+        let category = preview.data_categories.iter().find(|c| c.id == "engagement").unwrap();
+        for (i, action) in actions.into_iter().enumerate() {
+            assert_eq!(category.records[i].interaction, action);
+            assert_eq!(rows[i+3].value["record"]["interaction"].as_str(), action);
+        }
+        assert!(rows[8].value["record"].get("interaction").is_none());
     }
 
     #[test]

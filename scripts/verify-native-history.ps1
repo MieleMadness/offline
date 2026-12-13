@@ -54,6 +54,8 @@ if ($InProcess) {
         try {
             $rows=@(0..10250 | ForEach-Object {
                 $post=@{text="Fictional history row $_"}
+                if ($_ -eq 0) { $post.view_count=1875; $post.like_count=0; $post.comment_count=8 }
+                if ($_ -eq 10249) { $post.view_count=500; $post.like_count=47; $post.share_count=3 }
                 if ($_ -lt 10250) { $post.timestamp = 1609459200 + $_ * 3600 }
                 if ($_ -eq 499) { $post.timestamp = 1609459200 + 500 * 3600 }
                 $post
@@ -121,7 +123,7 @@ try {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {
-                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark','dashboard-1320','dashboard-900','dashboard-375') {
+                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark','dashboard-1320','dashboard-900','dashboard-375','engagement-1320','engagement-900','engagement-375') {
                         Copy-Item -LiteralPath (Join-Path $qaRoot "$screen.png") -Destination $folder.FullName
                     }
                 }

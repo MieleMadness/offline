@@ -1,3 +1,4 @@
+import { countPost, engagementSummary, isInteraction, type PostLocation } from "./engagement";
 import { savedTimestamp, scanSaved, type Progress, type SavedReader } from "./saved-pages";
 import { savedConversationFolder } from "./saved-conversations";
 import { readablePost, readableMessage, readableRecord } from "./import-health";
@@ -15,6 +16,7 @@ function collector() {
   const years = new Map<string, Year>();
   const threads = new Map<string, Thread>();
   const total = counts(), undated = counts();
+  const engagement = engagementSummary();
   let first: number | null = null, last: number | null = null, records = 0, ungrouped = 0;
   function add(kind: keyof Counts, timestamp: number | null) {
     total[kind]++;
@@ -32,8 +34,18 @@ function collector() {
     entry.months[date.getMonth()]![kind]++;
   }
   return {
-    post(timestamp: unknown) { add("posts", savedTimestamp(timestamp)); },
-    account() { records++; },
+    post(timestamp: unknown, values: unknown, location: PostLocation) {
+      const date = savedTimestamp(timestamp);
+      add("posts", date);
+      countPost(engagement, values, date, location);
+    },
+    account(category: unknown, record: unknown) {
+      records++;
+      if (category !== "engagement" || !record || typeof record !== "object") return;
+      if (!("detail" in record) || typeof record.detail !== "string" || !readableRecord({detail:record.detail})) return;
+      const action = "interaction" in record ? record.interaction : undefined;
+      engagement.activity[isInteraction(action) ? action : "unclassified"]++;
+    },
     message(timestamp: unknown, id: string | undefined, title: unknown) {
       add("messages", savedTimestamp(timestamp));
       if (!id) { ungrouped++; return; }
@@ -43,7 +55,7 @@ function collector() {
         ? title.trim().slice(0,120) : "Conversation"});
     },
     finish() {
-      return {total, records, first, last, undated, ungrouped, conversations: threads.size,
+      return {total, engagement, records, first, last, undated, ungrouped, conversations: threads.size,
         years: [...years.values()].sort((a,b) => Number(a.year) - Number(b.year)),
         top: [...threads.values()].sort((a,b) => b.count - a.count).slice(0,4)};
     },
@@ -52,14 +64,16 @@ function collector() {
 
 export function previewStats(social: SocialArchive) {
   const stats = collector();
-  for (const post of social.posts) if (readablePost(post)) stats.post(post.timestamp);
+  for (const [index,post] of social.posts.entries()) {
+    if (readablePost(post)) stats.post(post.timestamp, post.engagement, index);
+  }
   for (const chat of social.conversations) {
     for (const message of chat.messages) {
       if (readableMessage(message)) stats.message(message.timestamp, chat.id, chat.title);
     }
   }
   for (const category of social.dataCategories) {
-    for (const record of category.records) if (readableRecord(record)) stats.account();
+    for (const record of category.records) if (readableRecord(record)) stats.account(category.id, record);
   }
   return stats.finish();
 }
@@ -69,10 +83,10 @@ export type ProfileStats = ReturnType<typeof previewStats>;
 export async function savedStats(store: SavedReader, source: string | undefined, _query: string,
   signal: AbortSignal, progress: Progress) {
   const stats = collector();
-  const head = await scanSaved(store, source, signal, progress, record => {
+  const head = await scanSaved(store, source, signal, progress, (record,batch,row) => {
     const value = record.value;
-    if (record.kind === "data") stats.account();
-    else if (record.kind === "post") stats.post(value.timestamp);
+    if (record.kind === "data") stats.account(value.categoryId, value.record);
+    else if (record.kind === "post") stats.post(value.timestamp, value.engagement, {batch,row});
     else {
       const message = value.message;
       const valid = message && typeof message === "object" && !Array.isArray(message);

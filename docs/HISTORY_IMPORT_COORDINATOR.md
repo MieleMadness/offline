@@ -68,6 +68,8 @@ Records, their diagnostic receipt and next cursor commit in one IndexedDB transa
 
 ## Persistent receipts and recovery
 
+Newly imported JSON posts may also contain an optional validated `engagement` object, and structured engagement data records may contain an optional `interaction` tag. The v2 member order, identity inputs, cursor positions and source ordinals remain unchanged. Existing encrypted pages need no migration. An older page without these fields supplies no post counts. The dashboard reports coverage by metric and never adds the preview to saved history. See [engagement scope](IMPORT_FORMATS.md#post-engagement-and-account-activity).
+
 Reader pages encrypt `{version: 2, records, receipt}`. Receipts include parser revision, exact input cursor, candidate/document position, ZIP member metadata and any diagnostic. The manifest authenticates the reader revision. Generic append cannot bypass an established reader checkpoint. Legacy array pages remain readable.
 
 Social-record counts exclude receipts. Record arrays remain capped at 500 records and 1 MiB UTF-8 JSON. Receipts have a separate 16 KiB limit and stored page envelopes are bounded to 1 MiB + 32 KiB. `HistoryStore.receipt(page)` reads one authenticated receipt with the same workspace checks as page reads. Diagnostic codes remain encrypted at rest and survive resume/recovery; they must be presented in future import coverage reporting.

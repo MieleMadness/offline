@@ -109,6 +109,38 @@
   .dash-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .dash-links button > span { display: block; }
 }
+.dash-engagement { margin-top: 20px; }
+.dash-engagement:has(table), .dash-actions { border-top: 1px solid var(--border); padding-top: 14px; }
+.dash-engagement summary { cursor: pointer; color: var(--subtle); font-size: 13px; line-height: 44px; }
+.dash-engagement summary:hover { color: var(--accent); }
+.dash-engagement table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; text-align: end; }
+.dash-engagement :is(th,td) { text-align: end; padding: 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.dash-engagement th:first-child { text-align: start; }
+.dash-engagement thead th, .dash-engagement small { color: var(--subtle); font-size: 13px; font-weight: 500; }
+.dash-engagement tbody tr:hover { background: var(--accent-soft); }
+.dash-engagement tbody span { display: flex; align-items: center; gap: 9px; }
+.dash-engagement tbody svg { color: var(--accent); }
+.dash-engagement tbody td:first-of-type { font-weight: 700; }
+.dash-best {
+  background: none; color: var(--accent); font-weight: 650; padding: 0; margin: -8px 0;
+  min-height: 44px; min-width: 44px; text-align: end; border: none; text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dash-best:hover { color: var(--accent-hover); }
+.dash-engagement small { display: inline-block; min-width: 110px; padding-left: 10px; }
+.dash-actions { margin-top: 16px; }
+.dash-actions dl, .dash-actions div, .soc-post-counts { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.dash-actions div { gap: 6px; }
+.dash-actions dd { font-weight: 700; margin: 0; }
+.soc-post:has(.soc-timeline-link:focus) { outline: 2px solid var(--focus); }
+.soc-post-counts { padding: 0; list-style: none; color: var(--subtle); font-size: 13px; }
+.soc-post-counts strong { color: var(--ink); }
+@container (max-width: 630px) {
+  .dash-engagement table { table-layout: fixed; font-size: 13px; }
+  .dash-engagement :is(th,td) { padding: 10px 4px; }
+  .dash-engagement tbody svg { display: none; }
+  .dash-engagement small { display: block; min-width: 0; padding: 0; font-size: 12px; }
+}
 @media (forced-colors:active) {
   .dash-track i, .dash-legend i { border: 1px solid CanvasText; }
   .dash-legend button[aria-pressed=true] { outline: 2px solid Highlight; }

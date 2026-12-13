@@ -56,6 +56,17 @@ async function raw() {
 }
 
 describe("resumable saved history", () => {
+  it.each([{}, {views:-1}, {shares:2.5}, {likes:"2"}, {comments:[]}, {likes:1, reach:1}, {views:2**53}])(
+    "rejects malformed optional post counters before writing %j", async engagement=>{
+      const {session,store}=await setup(async request=>{
+        const page=await batch(request);
+        Object.assign(page.records[0]!.value,{engagement});
+        return page;
+      });
+      await expect(session.step(path)).rejects.toThrow(/authenticated source/);
+      expect(await store.checkpoint()).toBeNull();
+    });
+
   it("drains a paused step and reopens without replaying saved records", async () => {
     const {key:workspaceKey, snapshot, store}=await setup();
     const close=vi.fn(async()=>{});

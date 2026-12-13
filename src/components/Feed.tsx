@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { CalendarDays, ChevronDown, Image as ImageIcon, LockKeyhole, Sparkles } from "lucide-react";
 import { RecentContext, useVisit } from "../recent";
 import { formatNumber } from "../archive";
@@ -17,13 +17,16 @@ export default function Feed({archive, query, sourceZip, workspace, saved, onCha
   const start = initial?.view === "feed" ? initial : undefined;
   const [year, setYear] = useState(start?.year ?? "all");
   const [mediaOnly, setMediaOnly] = useState(start?.mediaOnly ?? false);
+  const [selection,setSelection] = useState(start?.previewIndex);
+  const selected = !query && !saved && selection !== undefined ? archive.social.posts[selection] : undefined;
+  useEffect(()=>{ if (query || saved) setSelection(undefined); },[query,saved]);
   const [visibleCount, setVisibleCount] = useState(80);
   const years = useMemo(() => availableYears(archive.social.posts), [archive]);
   const posts = useMemo(
     () => saved ? [] : filterPosts(archive.social.posts, query, year, mediaOnly),
     [archive, query, year, mediaOnly, saved],
   );
-  useVisit(posts.length ? {view:"feed", year, mediaOnly, query} : undefined);
+  useVisit(posts.length ? {view:"feed", year, mediaOnly, query, previewIndex:selected ? selection : undefined} : undefined);
   const visiblePosts = posts.slice(0, visibleCount);
   return <div className="soc-content soc-feed-layout">
     <section className="soc-feed-main" aria-labelledby="feed-title">
@@ -33,7 +36,10 @@ export default function Feed({archive, query, sourceZip, workspace, saved, onCha
           <button type="button" aria-pressed={saved} onClick={()=>onChange(true)}>Saved posts</button>
         </div> : <p>Revisit posts and moments included in your download, newest first.</p>}</div>
       {saved && workspace ? <SavedTimeline key={workspace.snapshot.revision} {...workspace}
-        initialPost={initialPost} sourceSha256={archive.sourceSha256} query={query} sourceZip={sourceZip} onHistory={onHistory}/> : <>
+        initialPost={initialPost} sourceSha256={archive.sourceSha256} query={query} sourceZip={sourceZip} onHistory={onHistory}/> : selected ? <>
+        <button type="button" className="soc-timeline-link" onClick={()=>setSelection(undefined)}>Show all posts</button>
+        <TimelinePosts posts={[selected]} sourceZip={sourceZip}/>
+      </> : <>
       <div className="soc-feed-filters">
         <label className="soc-select-wrap"><CalendarDays size={15} aria-hidden="true"/>
           <span className="sr-only">Filter by year</span>
