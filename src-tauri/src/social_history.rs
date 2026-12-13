@@ -1,4 +1,4 @@
-//! Read-only batch producer. Not yet wired to the encrypted importer or browsing UI.
+//! Read-only batch producer for encrypted imports.
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -120,7 +120,7 @@ fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), Str
             else { value.as_object().into_iter().flat_map(|map| map.values()).filter_map(Value::as_array).flatten().collect() };
         if items.is_empty() {
             pager.visit(0, Some(("data", serde_json::json!({"categoryId":category,"categoryLabel":label,"record":DataRecord {
-                title: friendly_file_name(path), detail: "Structured export data available in this file.".into(),
+                interaction: None, title: friendly_file_name(path), detail: "Structured export data available in this file.".into(),
                 timestamp: time_at(value), source_path: path.into()}}))))?;
         } else {
             for (index, item) in items.into_iter().enumerate() {
@@ -128,7 +128,8 @@ fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), Str
                     .unwrap_or_else(|| format!("{} · {}", friendly_file_name(path), index + 1));
                 let detail = string_at(item, &["description", "value", "text", "activity", "data"])
                     .unwrap_or_else(|| item.to_string().chars().take(240).collect());
-                let record = DataRecord {title: clipped(&title), detail: clipped(&detail), timestamp: time_at(item), source_path: path.into()};
+                let record = DataRecord {interaction: engagement::action(category, item),
+                    title: clipped(&title), detail: clipped(&detail), timestamp: time_at(item), source_path: path.into()};
                 if !pager.visit(index, Some(("data", serde_json::json!({"categoryId":category,"categoryLabel":label,"record":record}))))? { break; }
             }
         }
@@ -257,6 +258,150 @@ mod tests {
             assert!(count < 100);
         }
         (records, diagnostics, count)
+    }
+
+    // Compare the same fictional account at the preview and paged-reader boundaries.
+    // Deliberately keep equal records in separate documents, including a split thread.
+    fn paired_export(html: [bool; 4]) -> Vec<u8> {
+        let mut files = vec![];
+        for (i, stem) in ["posts/your_posts_1", "messages/inbox/湖/message_1",
+            "comments/comments", "messages/inbox/湖/message_2"].iter().enumerate() {
+            let count = if i == 0 { 501 } else { 2 };
+            let mut cards = String::from("<h1>Weekend plans</h1>");
+            let mut rows = vec![];
+            for ordinal in 0..count {
+                let body = if ordinal == 0 { "Zoë & 橋 🌿\nDeux".to_owned() } else { format!("Note {ordinal}") };
+                let mut row = match i {
+                    0 => serde_json::json!({"author":"Renée","data":[{"post":body}]}),
+                    2 => serde_json::json!({"title":"Renée","value":body}),
+                    _ => serde_json::json!({"sender_name":"Renée","content":body}),
+                };
+                let mut time = "";
+                if ordinal == 0 {
+                    row["timestamp_ms"] = serde_json::json!(1609459200000_i64);
+                    time = r#"<time datetime="2021-01-01T00:00:00Z">Jan</time>"#;
+                }
+                let escaped = body.replace('&', "&amp;").replace('\n', "<br>");
+                cards.push_str(&format!(r#"<article class="_a6-g"><div class="_a6-h">Renée</div><div class="_a6-p">{escaped}</div>{time}</article>"#));
+                rows.push(row);
+            }
+            let value = match i {
+                0 => serde_json::json!({"posts_v2":rows}),
+                2 => serde_json::json!({"comments_v2":rows}),
+                _ => serde_json::json!({"title":"Weekend plans","messages":rows}),
+            };
+            files.push(if html[i] { (format!("{stem}.html"), cards.into_bytes()) }
+                else { (format!("{stem}.json"), serde_json::to_vec(&value).unwrap()) });
+        }
+        fixture(files)
+    }
+
+    #[test]
+    fn paired_exports_preserve_meaning_multiplicity_and_exact_source_across_resume() {
+        let mut baseline = None;
+        let mut all_ids = HashSet::new();
+        for formats in [[false; 4], [true; 4], [false,true,true,false]] {
+            let bytes = paired_export(formats);
+            let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+            assert_eq!(preview.html_files_read, formats.iter().filter(|&&html| html).count());
+            assert_eq!((preview.posts.len(), preview.conversations.len(), preview.data_categories.len()), (501,1,1));
+            assert_eq!(preview.conversations[0].messages.len(), 4);
+            let mut cursor = None;
+            let mut canonical = vec![];
+            let mut ordinals = [0;4];
+            let mut pages = 0;
+            loop {
+                let result = page(&bytes, cursor.as_deref()).unwrap();
+                pages += 1;
+                assert_eq!(result.diagnostic, None);
+                let doc = result.document.unwrap();
+                let entry = doc.entry_index;
+                assert_eq!(doc.format, if formats[entry] {"HTML"} else {"JSON"});
+                assert_eq!(doc.source_path, ZipArchive::new(Memory::new(&bytes)).unwrap().by_index(entry).unwrap().name());
+                for row in result.records {
+                    assert!(all_ids.insert(row.id));
+                    assert_eq!(row.source_ordinal, ordinals[entry]);
+                    ordinals[entry] += 1;
+                    let v = row.value;
+                    let legacy_id = format!("{}#{}", doc.source_path, row.source_ordinal);
+                    let actual = match row.kind {
+                        "post" => {
+                            assert_eq!(v["sourcePath"], doc.source_path);
+                            let post = preview.posts.iter().find(|p| p.id == legacy_id).unwrap();
+                            assert_eq!(v, serde_json::json!(post));
+                            (&v["author"], &v["text"], &v["timestamp"])
+                        }
+                        "message" => {
+                            assert_eq!(v["sourcePath"], doc.source_path);
+                            let chat = &preview.conversations[0];
+                            assert_eq!(v["conversationId"], "messages/inbox/湖");
+                            assert_eq!(v["title"], chat.title);
+                            let message = chat.messages.iter().find(|m| m.id == legacy_id).unwrap();
+                            assert_eq!(v["message"], serde_json::json!(message));
+                            let m = &v["message"];
+                            (&m["sender"], &m["text"], &m["timestamp"])
+                        }
+                        "data" => {
+                            let item = &v["record"];
+                            assert_eq!(v["categoryId"], "engagement");
+                            assert_eq!(item["sourcePath"], doc.source_path);
+                            assert_eq!(*item, serde_json::json!(preview.data_categories[0].records[row.source_ordinal]));
+                            (&item["title"], &item["detail"], &item["timestamp"])
+                        }
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(actual.0, "Renée");
+                    if row.source_ordinal == 0 {
+                        assert_eq!(actual.1, "Zoë & 橋 🌿\nDeux");
+                        assert_eq!(actual.2, 1609459200);
+                    } else { assert!(actual.2.is_null()); }
+                    canonical.push(serde_json::json!([row.kind, entry, row.source_ordinal, actual]));
+                }
+                cursor = result.next_cursor;
+                if cursor.is_none() { break; }
+                assert!(pages < 5);
+            }
+            assert_eq!(pages, 5);
+            assert_eq!(ordinals, [501,2,2,2]);
+            assert_eq!(baseline.get_or_insert_with(||canonical.clone()), &canonical);
+        }
+    }
+
+    #[test]
+    fn engagement_preserves_reported_zero_and_separates_account_actions() {
+        let bytes = fixture(vec![
+            ("posts/your_posts.json".into(), br#"[
+                {"text":"First","views":708,"likes_count":0,"comment_count":5,"share_count":2,"reaction_count":17},
+                {"text":"999 likes","views":-1,"comments":[1,2],"likes":"100","shares":0.5,"reaction_count":9007199254740992},
+                {"text":"Conflicting","like_count":10,"likes_count":11,"data":[{"views":300}]}
+            ]"#.to_vec()),
+            ("comments_and_reactions/likes_and_reactions.json".into(), br#"{"reactions_v2":[
+                {"data":[{"reaction":{"reaction":"LIKE"}}]},
+                {"data":[{"reaction":{"reaction":"LOVE"}}]},
+                {"data":[{"comment":{"comment":"Well done"}}]},
+                {"title":"Liked a post","data":[{"reaction":{"reaction":"unknown"}}]},
+                {"data":[{"comment":{"comment":"Test"},"reaction":{"reaction":"like"}}]}
+            ]}"#.to_vec()),
+            ("personal_information/profile.json".into(), br#"[{"data":[{"reaction":{"reaction":"LIKE"}}]}]"#.to_vec()),
+        ]);
+        let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+        let (rows, diagnostics, _) = collect(&bytes);
+        assert!(diagnostics.is_empty());
+        assert_eq!(rows.len(), 9);
+        let expected = serde_json::json!({"views":708,"likes":0,"comments":5,"shares":2,"reactions":17});
+        assert_eq!(rows[0].value["engagement"], expected);
+        assert_eq!(serde_json::json!(preview.posts[0].engagement), expected);
+        for i in 1..=2 {
+            assert!(preview.posts[i].engagement.is_empty());
+            assert!(rows[i].value.get("engagement").is_none());
+        }
+        let actions = [Some("like"), Some("otherReaction"), Some("comment"), None, None];
+        let category = preview.data_categories.iter().find(|c| c.id == "engagement").unwrap();
+        for (i, action) in actions.into_iter().enumerate() {
+            assert_eq!(category.records[i].interaction, action);
+            assert_eq!(rows[i+3].value["record"]["interaction"].as_str(), action);
+        }
+        assert!(rows[8].value["record"].get("interaction").is_none());
     }
 
     #[test]

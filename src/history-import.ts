@@ -1,3 +1,4 @@
+import { isInteraction, validEngagement } from "./engagement";
 import { createNativeHistoryReader, type NativeHistoryReader } from "./history-source";
 export type {NativeHistoryReader, NativeHistoryRequest} from "./history-source";
 import { validateRecoveredArchive } from "./backup";
@@ -18,7 +19,12 @@ function canonical(record: Record<string, unknown>, source: string, ordinal: num
   const value = readerObject(record.value);
   const legacyId = source + "#" + ordinal;
   if (record.kind === "post") {
-    exact(value, ["id", "timestamp", "author", "text", "mediaCount", "mediaPaths", "sourcePath"]);
+    const fields = ["id", "timestamp", "author", "text", "mediaCount", "mediaPaths", "sourcePath"];
+    if ("engagement" in value) {
+      if (!source.toLowerCase().endsWith(".json") || !validEngagement(value.engagement)) throw malformed();
+      fields.push("engagement");
+    }
+    exact(value, fields);
     if (value.id !== legacyId || value.sourcePath !== source || !timestamp(value.timestamp) ||
       !(value.author === null || text(value.author)) || !text(value.text) || !readerInt(value.mediaCount, 4 * 1024 * 1024) || !paths(value.mediaPaths)) throw malformed();
   } else if (record.kind === "message") {
@@ -33,7 +39,12 @@ function canonical(record: Record<string, unknown>, source: string, ordinal: num
   } else if (record.kind === "data") {
     exact(value, ["categoryId", "categoryLabel", "record"]);
     const item = readerObject(value.record);
-    exact(item, ["title", "detail", "timestamp", "sourcePath"]);
+    const fields = ["title", "detail", "timestamp", "sourcePath"];
+    if ("interaction" in item) {
+      if (value.categoryId !== "engagement" || !source.toLowerCase().endsWith(".json") || !isInteraction(item.interaction)) throw malformed();
+      fields.push("interaction");
+    }
+    exact(item, fields);
     if (!readerText(value.categoryId, 100) || !readerText(value.categoryLabel, 100) || !text(item.title) ||
       !text(item.detail) || !timestamp(item.timestamp) || item.sourcePath !== source) throw malformed();
   } else throw malformed();

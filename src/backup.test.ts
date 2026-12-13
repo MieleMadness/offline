@@ -16,6 +16,14 @@ const archive: ImportedArchive = {
 };
 
 describe("portable encrypted backup recovery", () => {
+  it("validates optional engagement from a recovered preview",()=>{
+    const copy=structuredClone(archive);
+    copy.social.posts[0]!.engagement={likes:0, views:199};
+    expect(()=>validateRecoveredArchive(copy)).not.toThrow();
+    copy.social.posts[0]!.engagement={views:-1};
+    expect(()=>validateRecoveredArchive(copy)).toThrow(/malformed post/);
+  });
+
   it("round-trips the protected snapshot without including plaintext social content", async () => {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const key = await deriveKey("synthetic secret", salt);

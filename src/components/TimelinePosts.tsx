@@ -2,6 +2,7 @@ import {useState, type Ref} from "react";
 import {FileText, Image as ImageIcon} from "lucide-react";
 import {fileName, formatNumber} from "../archive";
 import {dateLabel, type FeedPost} from "../social-model";
+import {metricNames, metrics} from "../engagement";
 import {Avatar, timeISOString} from "./Shared";
 import {MediaStrip} from "./ArchivePhoto";
 
@@ -54,6 +55,12 @@ export default function TimelinePosts({posts, sourceZip, query, onSource, source
           <div><strong>{formatNumber(post.mediaCount)} media reference{post.mediaCount === 1 ? "" : "s"}</strong>
             <span>No supported local image reference was found for this post.</span></div>
         </div>}
+        {post.engagement && <ul className="soc-post-counts" aria-label="Engagement reported for this post">
+          {metrics.map(key=>{
+            const count = post.engagement?.[key];
+            return count === undefined ? null : <li key={key}>{metricNames[key]} <strong>{formatNumber(count)}</strong></li>;
+          })}
+        </ul>}
         <footer className="soc-post-meta"><FileText size={14} aria-hidden="true"/>
           <span title={post.sourcePath}>{post.sourcePath ? fileName(post.sourcePath) : "Source unavailable"}</span>
           {onSource ? <button type="button" className="soc-timeline-link" ref={index === sourceIndex ? sourceRef : undefined} onClick={()=>onSource(index)}>

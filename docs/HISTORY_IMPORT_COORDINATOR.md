@@ -60,11 +60,15 @@ Opening authenticates a private copy of the saved snapshot, validates its archiv
 
 Each step reads an authenticated checkpoint and uses exactly its cursor. Existing generic history or another reader revision is refused without conversion/deletion. Responses must match owner, generation, source, parser, logical document position, candidate count and valid forward continuation. Canonical post/message/data shapes, timestamps, member paths, count and UTF-8 size bounds are checked before storage.
 
+The native paired-export test compares three in-memory ZIPs for the same fictional account. Each contains 501 posts, four messages across two documents and two account records. The test reopens the ZIP at each cursor and compares the full history to the preview and across HTML, JSON and mixed inputs. It checks Unicode, line breaks, missing dates, repeated content and exact member and ordinal attribution. Equal content keeps distinct identities, including across formats.
+
 Native protocol v2 supplies raw record ordinals and logical document indexes. The coordinator checks ordered source positions and recomputes every top-level record ID from parser revision, source digest, ZIP entry, member path and ordinal. A shared fictional Unicode fixture is checked independently by Rust and TypeScript. This protects source-position identity and retries; it does not implement semantic duplicate reconciliation across different exports.
 
 Records, their diagnostic receipt and next cursor commit in one IndexedDB transaction with the expected checkpoint. Overlapping calls on one session are refused; competing sessions cannot both commit the same checkpoint. Failed writes preserve the previous cursor/page set, so retry starts at the same source position. A completed candidate walk does not request more native data.
 
 ## Persistent receipts and recovery
+
+Newly imported JSON posts may also contain an optional validated `engagement` object, and structured engagement data records may contain an optional `interaction` tag. The v2 member order, identity inputs, cursor positions and source ordinals remain unchanged. Existing encrypted pages need no migration. An older page without these fields supplies no post counts. The dashboard reports coverage by metric and never adds the preview to saved history. See [engagement scope](IMPORT_FORMATS.md#post-engagement-and-account-activity).
 
 Reader pages encrypt `{version: 2, records, receipt}`. Receipts include parser revision, exact input cursor, candidate/document position, ZIP member metadata and any diagnostic. The manifest authenticates the reader revision. Generic append cannot bypass an established reader checkpoint. Legacy array pages remain readable.
 

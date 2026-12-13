@@ -7,6 +7,7 @@ import type { HistoryWorkspace } from "../history-run";
 import type { FamilyProfile } from "../profiles";
 import type { Visit } from "../recent";
 import { dateLabel, type ImportedArchive } from "../social-model";
+import EngagementPanel from "./Engagement";
 import { ArchivePhoto } from "./ArchivePhoto";
 import ImportSummary from "./ImportSummary";
 import PhotoViewer from "./PhotoViewer";
@@ -31,7 +32,7 @@ const yearName = (year: string) => year === "unknown" ? "Undated" : year === "al
 function describe(visit: Visit) {
   switch (visit.view) {
     case "messages": return [MessageCircle, visit.title || "Conversation", "Messages"] as const;
-    case "feed": return [CalendarDays, visit.mediaOnly ? "Posts with media" : "My timeline", yearName(visit.year)] as const;
+    case "feed": return [CalendarDays, visit.previewIndex !== undefined ? "Selected post" : visit.mediaOnly ? "Posts with media" : "My timeline", yearName(visit.year)] as const;
     case "photos": return [Images, "Photographs", "Page " + number(visit.page + 1)] as const;
     case "search": return [Search, "Last search", yearName(visit.year)] as const;
   }
@@ -130,6 +131,12 @@ function Overview({stats, saved, onOpen, approximate}: OverviewProps) {
           </button>)}
       </section>}
     </div>
+    <EngagementPanel stats={stats.engagement} posts={total.posts} onPosts={location=>{
+      if (location === undefined) return onOpen("feed",saved);
+      const filters = {year:"all", mediaOnly:false, query:""};
+      onOpen("feed",saved,{view:"feed", ...filters, ...(typeof location === "number"
+        ? {previewIndex:location} : {saved:{...location,...filters,oldest:false}})});
+    }}/>
     {!!ungrouped && <p>{number(ungrouped)} messages without a verified folder count toward messages only.</p>}
   </>;
 }

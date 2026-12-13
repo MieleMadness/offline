@@ -191,6 +191,7 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   const topPost = "document.querySelector('.soc-saved-timeline .soc-post-text')?.textContent";
   const expectRow = n => wait(topPost+"==='Fictional history row "+n+"'");
   await expectRow(first ? 499 : 10249);
+  if(!first) assert.ok(await evaluate("document.querySelector('.soc-saved-timeline article .soc-post-counts').textContent.includes('Likes 47')"));
   assert.equal(await evaluate("document.querySelectorAll('.soc-saved-timeline article').length"),25);
   assert.equal(await evaluate("document.querySelector('.soc-timeline-info').textContent.includes('Partial import')"),first);
   assert.ok(await evaluate("[...document.querySelectorAll('.soc-topbar,.soc-feed-main,.soc-timeline-pages')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
@@ -201,12 +202,19 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   await wait("document.querySelector('.dash-counts strong')?.textContent===new Intl.NumberFormat().format("+(first?500:10251)+")");
   assert.equal(await evaluate("document.querySelector('.dash').textContent.includes('Partial import')"),first);
   assert.equal(await evaluate("/Private fixture value|Fictional profile note|Fictional history row/.test(document.querySelector('.dash').textContent)"),false);
+  const expectedViews=first?1875:2375;
+  assert.equal(await evaluate("document.querySelector('.dash-engagement tbody td').textContent===new Intl.NumberFormat().format("+expectedViews+")"),true);
+  assert.equal(await evaluate("document.querySelector('.dash-engagement tbody tr:nth-child(2) td').textContent"),first?'0':'47');
   if(!first) {
     for(const [theme,width] of [['light',1320],['dark',900],['dark',375]]) {
       await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
       await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme},{name:'prefers-reduced-motion',value:'reduce'}]});
       await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
-      assert.ok(await evaluate("[...document.querySelectorAll('.dash,.dash-counts,.dash-links,.dash-columns')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
+      assert.ok(await evaluate("[...document.querySelectorAll('.dash,.dash-counts,.dash-links,.dash-columns,.dash-engagement')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
+      await evaluate("document.querySelector('.dash-engagement').scrollIntoView({block:'center'});new Promise(r=>requestAnimationFrame(()=>r(true)))");
+      const detail=await command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(path.dirname(fixture),'engagement-'+width+'.png'),Buffer.from(detail.data,'base64'));
+      await evaluate("document.querySelector('.soc-scroll').scrollTop=0;new Promise(r=>requestAnimationFrame(()=>r(true)))");
       const shot=await command('Page.captureScreenshot',{format:'png'});
       await fs.writeFile(path.join(path.dirname(fixture),'dashboard-'+width+'.png'),Buffer.from(shot.data,'base64'));
     }
@@ -214,8 +222,10 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     await evaluate("document.querySelector('.dash-bars button').click();true");
     await wait("document.querySelectorAll('.dash-bars [role=img]').length===12");
   }
-  await evaluate("document.querySelector('.dash-links button').click();true");
+  if(first) await evaluate("document.querySelector('.dash-links button').click();true");
+  else await evaluate("document.querySelector('.dash-engagement tbody tr:nth-child(2) button').click();true");
   await expectRow(first ? 499 : 10249);
+  if(!first) await wait("document.activeElement.closest('article')?.querySelector('.soc-post-counts')?.textContent.includes('Likes 47')");
   const change=async(selector,value)=>evaluate(`(()=>{
     const field=document.querySelector(${JSON.stringify(selector)});
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,${JSON.stringify(value)});

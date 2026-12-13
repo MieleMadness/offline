@@ -1,6 +1,7 @@
 import type {HistoryCheckpoint, HistoryRecord} from "./history-store";
 import {orderSaved, readSavedPage, savedTimestamp, scanSaved,
   type SavedReader, type SavedReference, type Position, type Progress} from "./saved-pages";
+import {validEngagement} from "./engagement";
 import {readerMember} from "./history-receipt";
 import {HISTORY_VISIBLE_RECORDS} from "./history-view";
 import {yearOf, type FeedPost} from "./social-model";
@@ -37,6 +38,7 @@ function asPost(record: HistoryRecord): FeedPost {
     mediaCount: typeof v.mediaCount === "number" && Number.isSafeInteger(v.mediaCount) &&
       v.mediaCount >= mediaPaths.length ? v.mediaCount : mediaPaths.length,
     mediaPaths,
+    ...(validEngagement(v.engagement) ? {engagement:v.engagement} : {}),
   };
 }
 

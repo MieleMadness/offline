@@ -9,7 +9,7 @@ interface ChatFilters {
   fromDate: string; throughDate: string; showExtra: boolean;
 }
 export type Visit =
-  | {view: "feed"; year: string; mediaOnly: boolean; query: string; saved?: TimelineBookmark}
+  | {view: "feed"; year: string; mediaOnly: boolean; query: string; saved?: TimelineBookmark; previewIndex?: number}
   | {view: "messages"; id: string; title: string; query: string; saved?: MessageBookmark; filters?: ChatFilters}
   | {view: "search"; filter: PreviewSearchKind; year: string; query: string; saved?: SearchBookmark}
   | {view: "photos"; page: number; query: string};

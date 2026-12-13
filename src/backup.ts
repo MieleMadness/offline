@@ -1,3 +1,4 @@
+import { isInteraction, validEngagement } from "./engagement";
 import { SECTION_IDS } from "./archive";
 import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor } from "./profiles";
 import type { ImportedArchive } from "./social-model";
@@ -184,6 +185,7 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
     const item = record(post);
     if (typeof item.id !== "string" || typeof item.text !== "string"
         || typeof item.sourcePath !== "string" || !isCount(item.mediaCount)
+        || (item.engagement !== undefined && (!item.sourcePath.toLowerCase().endsWith(".json") || !validEngagement(item.engagement)))
         || !isTimestamp(item.timestamp) || (item.author !== null && typeof item.author !== "string")
         || (item.mediaPaths !== undefined && !isStringArray(item.mediaPaths))) {
       throw new Error("The decrypted backup contains a malformed post.");
@@ -218,7 +220,9 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
     for (const candidate of entry.records) {
       const item = record(candidate);
       if (typeof item.title !== "string" || typeof item.detail !== "string"
-          || typeof item.sourcePath !== "string" || !isTimestamp(item.timestamp)) {
+          || typeof item.sourcePath !== "string" || !isTimestamp(item.timestamp)
+          || (item.interaction !== undefined && (entry.id !== "engagement" ||
+            !item.sourcePath.toLowerCase().endsWith(".json") || !isInteraction(item.interaction)))) {
         throw new Error("The decrypted backup contains a malformed data record.");
       }
     }
