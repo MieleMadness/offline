@@ -1,13 +1,25 @@
-# Encrypted history import coordinator — v0.34.0
+# Encrypted history import coordinator · v0.39.0
 
-`HistoryImportSession` connects the native batch protocol to encrypted history storage as an explicit one-batch service. It is not called by import controls yet. Existing feed/message/data views and normal ZIP imports still use bounded previews.
+## Using Saved history
+
+1. Import a ZIP and save an encrypted copy. Unlock that profile and open **Saved history**.
+2. Choose **Start history import** for a continuous scan or **Import one batch** for a single step. Select the original export. Offline verifies the ZIP contents even if the filename changed.
+3. **Pause import** finishes the current batch. **Cancel import**, locking or leaving Saved history interrupt pending work and keep committed batches. A write that finishes just before cancellation is visible when the view reopens.
+4. Open the same profile and choose **Resume import**. Select the original ZIP again. Offline authenticates the checkpoint before reading further. If another window changed the workspace, lock and reopen the profile.
+5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. The timeline, messages, account views and library search still use the preview.
+
+Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
+
+The import stops before the encrypted preview, history metadata and pages exceed 48 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
+
+## Coordinator and storage
 
 ```ts
 const session = await HistoryImportSession.open(owner, snapshot, key, controller.signal);
 const progress = await session.step(originalZipPath);
 ```
 
-There is no background loop. A caller must own the abort controller, stop the session on lock/switch/replacement, and request subsequent steps deliberately. Each step receives the original filesystem path; the default transport binds its first path and rejects retargeting. Paths and native tokens are not persisted in receipts or cursors.
+The Saved history controls own a foreground loop and a workspace operation. Each run uses a new reader and closes it on exit. Profile changes and backups are disabled during import. Lock and navigation remain available. Each step receives the original filesystem path; the default transport binds its first path and rejects retargeting. Paths and native tokens are not persisted in receipts or cursors.
 
 The default transport reserves an ephemeral context-bound native source, verifies it once and reuses its locked handle/directory order across windows. Abort signals send native cancellation even during verification; late reservations are released without opening a file. Errors and EOF release the source. A failed encrypted EOF commit can reopen and verify again for retry. Once committed, a completed session closes its transport. Callers must abort abandoned sessions, including after validation/storage failures, before leaving their workspace.
 
@@ -35,7 +47,7 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 
 ## Not enabled or verified yet
 
-- Import controls, coordinator UI lifecycle ownership and aggregate coverage summaries remain unwired. v0.36.1 adds a read-only Saved history viewer with bounded records and per-batch receipts; timeline, conversations and search still use previews.
+- Timeline and conversation paging and cross-batch keyword search remain open.
 - Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
 - Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.

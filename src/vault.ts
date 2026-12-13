@@ -92,9 +92,12 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
         };
         let bytes = next.ciphertext.byteLength;
         if (bytes > MAX_CIPHER_BYTES) { tooLarge(); return; }
-        const head = tx.objectStore(HISTORY_HEADS).getKey(owner);
+        const head = tx.objectStore(HISTORY_HEADS).get(owner);
         head.onsuccess = () => {
           if (head.result === undefined) { store.put(next, owner); return; }
+          const manifest = head.result.box?.ciphertext;
+          if (!(manifest instanceof ArrayBuffer)) { tx.abort(); return; }
+          bytes += manifest.byteLength;
           if (bytes > MAX_HISTORY_BACKUP_BYTES) { tooLarge(); return; }
           let count = 0;
           const pages = tx.objectStore(HISTORY_PAGES).index("owner").openCursor(owner);
