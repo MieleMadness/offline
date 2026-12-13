@@ -6,7 +6,9 @@ import { HISTORY_READER_REVISION, parseReaderCursor } from "./history-receipt";
 import { HistoryStore } from "./history-store";
 import { parseBackup } from "./backup";
 import { openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace } from "./history-backup";
-import { deleteSnapshot, saveSnapshot, seal } from "./vault";
+import { importHistory, historyImportError } from "./history-run";
+import { packImageVector } from "./image-checkpoints";
+import { deleteSnapshot, saveSnapshot, seal, loadSnapshot, unseal } from "./vault";
 import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_DATABASE } from "./vault-db";
 import { PROFILE_COLORS } from "./profiles";
 import type { ImportedArchive } from "./social-model";
@@ -52,6 +54,91 @@ async function raw() {
     tx.oncomplete = () => resolve(request.result); tx.onabort = () => reject(tx.error);
   }); } finally { db.close(); }
 }
+
+describe("resumable saved history", () => {
+  it("drains a paused step and reopens without replaying saved records", async () => {
+    const {key:workspaceKey, snapshot, store}=await setup();
+    const close=vi.fn(async()=>{});
+    const reader=Object.assign(vi.fn(batch),{close});
+    const progress=vi.fn();
+    const run={owner,snapshot,workspaceKey,path,reader,progress,signal:new AbortController().signal};
+    const first=await importHistory({...run,pause:()=>true});
+    expect(first).toMatchObject({records:1,pages:1,completed:false,totals:{skipped:0,unsupported:0,candidates:2}});
+    expect(close).toHaveBeenCalledTimes(1);
+    const completed=await importHistory({...run,pause:()=>false});
+    expect(completed).toMatchObject({records:3,pages:3,completed:true});
+    expect(reader.mock.calls[1]![0].cursor).toBe(first.nextCursor);
+    expect(progress.mock.calls.map(([manifest])=>manifest.records)).toEqual([1,2,3]);
+    expect((await store.checkpoint())!.manifest).toEqual(completed);
+    await importHistory({...run,pause:()=>false});
+    expect(reader).toHaveBeenCalledTimes(3);
+  });
+
+  it("cancels an in-flight step without publishing it or any late progress", async () => {
+    const {key:workspaceKey,snapshot,controller,store}=await setup();
+    const progress=vi.fn(),close=vi.fn(async()=>{});
+    const reader=Object.assign(async(request:NativeHistoryRequest)=>{
+      if(request.cursor) controller.abort();
+      return batch(request);
+    },{close});
+    await expect(importHistory({owner,snapshot,workspaceKey,path,reader,progress,signal:controller.signal,
+      pause:()=>false})).rejects.toThrow();
+    expect(progress).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalled();
+    expect((await store.checkpoint())!.manifest.records).toBe(1);
+  });
+
+  it("counts document warnings only once and restores them through version 4",async()=>{
+    const {key:workspaceKey,snapshot,controller}=await setup();
+    const reader=async(request:NativeHistoryRequest)=>{
+      const value=await batch(request);
+      value.records=[];
+      if(!request.cursor) {
+        value.nextCursor=JSON.stringify({...JSON.parse(value.nextCursor!),document:1,offset:0});
+        value.diagnostic="invalid-json";
+      } else value.diagnostic="unsupported-html-encoding";
+      return value;
+    };
+    const end=await importHistory({owner,snapshot,workspaceKey,path,reader,signal:controller.signal,
+      progress:()=>{},pause:()=>false});
+    expect(end).toMatchObject({completed:true,records:0,totals:{candidates:2,skipped:1,unsupported:1}});
+    const profile={id:owner,displayName:"Fictional",accent:PROFILE_COLORS[0],createdAt:1};
+    const content=await prepareWorkspaceBackup(profile,snapshot,workspaceKey);
+    const saved=await openWorkspaceBackup(parseBackup(content),workspaceKey);
+    expect((await HistoryStore.verifyBackup(owner,snapshot,workspaceKey,saved.history!)).totals).toEqual(end.totals);
+  });
+
+  it("resumes a partial v4 backup after an image save invalidates the old import session",async()=>{
+    const reader=vi.fn(batch);
+    const {key,snapshot,session,controller}=await setup(reader);
+    const first=await session.step(path);
+    const imageIndex={version:1 as const,modelRevision:"mediapipe:1.2.2:"+"c".repeat(64),sourceSha256:source,
+      selectionSha256:"b".repeat(64),total:4,slots:[packImageVector(Array(768).fill(0.5)),null]};
+    const next={...await seal(owner,{...archive,imageIndex},key,snapshot.salt,snapshot.epoch),credential:snapshot.credential};
+    await saveSnapshot(owner,next,snapshot.revision,undefined,{indexWrite:true});
+    await expect(session.step(path)).rejects.toThrow(/changed/);
+    controller.abort();
+    const profile={id:owner,displayName:"Fictional",accent:PROFILE_COLORS[0],createdAt:1};
+    const content=await prepareWorkspaceBackup(profile,next,key);
+    expect(JSON.parse(content).version).toBe(4);
+    const recovered=await openWorkspaceBackup(parseBackup(content),key);
+    await deleteSnapshot(owner,next.revision);
+    await restoreRecoveredWorkspace(owner,recovered,key);
+    const restored=(await loadSnapshot(owner))!;
+    const end=await importHistory({owner,snapshot:restored,workspaceKey:key,path,reader,signal:new AbortController().signal,
+      progress:()=>{},pause:()=>false});
+    expect(end).toMatchObject({completed:true,records:3});
+    expect(reader).toHaveBeenCalledTimes(3);
+    expect(reader.mock.calls[1]![0].cursor).toEqual(first.manifest.nextCursor);
+    expect((await unseal(owner,restored,key)).imageIndex).toEqual(imageIndex);
+  });
+
+  it("keeps paths out of error guidance",()=>{
+    expect(historyImportError("C:/fixture/private/filename")).not.toContain("private");
+    expect(historyImportError("This ZIP does not match the workspace's verified original.")).toContain("differs");
+    expect(historyImportError(new DOMException("","QuotaExceededError"))).toContain("Free space");
+  });
+});
 
 describe("encrypted native history import coordination", () => {
   it("upgrades a version-2 vault without rewriting ciphertext and blocks older writers", async () => {

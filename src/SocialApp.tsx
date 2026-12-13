@@ -541,7 +541,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.38.0 · Development preview</span>
+        <span className="soc-version">Offline v0.39.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -620,7 +620,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </div>
           <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. JPEG, PNG, GIF and WebP previews require connecting the original ZIP. Video playback and more export variants are planned.</p>
         </div></div> : <>
-          <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>
+          {view !== "history" && <ImportSummary archive={archive} ownerName={activeProfile?.displayName ?? "Family member"}/>}
           {view === "feed" && <Feed archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "messages" && <Messages archive={archive} query={query} sourceZip={sourceZip}/>}
           {view === "photos" && <Photos report={archive.report} query={query} sourceToken={sourceZip}
@@ -632,7 +632,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           {view === "search" && <QuickSearch onConnect={connectOriginalZip} archive={archive} query={query} sourceZip={sourceZip}
             protectedPreview={!!snapshot} createIndexWriter={createIndexWriter}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
-            owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key}/>}
+            owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key} sourceSha256={archive.sourceSha256}
+            begin={begin} finish={finish}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>
           </footer>

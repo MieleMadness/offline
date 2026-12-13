@@ -1,15 +1,13 @@
 import {useEffect, useRef, useState} from "react";
-import {Archive, ChevronLeft, ChevronRight} from "lucide-react";
+import {ChevronLeft, ChevronRight} from "lucide-react";
 import {formatNumber} from "../archive";
 import {dateLabel} from "../social-model";
 import {HistoryStore, type HistoryBatch} from "../history-store";
 import {HISTORY_VISIBLE_RECORDS, historyDiagnosticText, historyRecordView} from "../history-view";
-import type {Snapshot} from "../vault";
-import {EmptyState} from "./Shared";
+import HistoryImportControls, {type ImportProps} from "./HistoryImportControls";
 
-export default function HistoryBrowser({owner, snapshot, workspaceKey}: {
-  owner: string; snapshot: Snapshot; workspaceKey: CryptoKey;
-}) {
+export default function HistoryBrowser(props: ImportProps) {
+  const {owner, snapshot, workspaceKey} = props;
   const [position, setPosition] = useState({batch: 0, offset: 0});
   const [retry, setRetry] = useState(0);
   const [draft, setDraft] = useState("1");
@@ -56,18 +54,14 @@ export default function HistoryBrowser({owner, snapshot, workspaceKey}: {
   const rows = batch?.records.slice(position.offset, position.offset + HISTORY_VISIBLE_RECORDS) ?? [];
   return <section className="soc-content soc-history-page" aria-labelledby="saved-history-title">
     <div className="soc-page-heading"><h1 id="saved-history-title">Saved history<span>.</span></h1>
-      <p>Browse encrypted batches saved in this workspace. Timeline, messages and search still show the original preview.</p></div>
+      <p>Import posts, messages and account data from your original export. Your preview stays unchanged.</p></div>
+    {!current?.error && <HistoryImportControls {...props} ready={!!current} saved={batch?.manifest}
+      refresh={() => setRetry(value => value + 1)}/>}
     {!current ? <p role="status" className="soc-soft-caption">Opening encrypted history…</p> :
       current.error ? <div className="soc-history-error" role="alert"><p>{current.error}</p>
         <button type="button" onClick={() => setRetry(value => value + 1)}>Retry saved history</button></div> :
-      !batch ? <EmptyState icon={Archive} title="No additional history saved">
-        This workspace contains its saved preview. Additional-history import controls are still in development.
-      </EmptyState> : <>
-        <div className="soc-history-status" role="status">
-          <strong>{formatNumber(batch.manifest.records)} saved records</strong>
-          <span>{batch.manifest.completed ? "Source scan ended" : "Import paused"} · {formatNumber(batch.manifest.pages)} batches</span>
-        </div>
-        <p className="soc-history-scope">Records follow source-file order. A finished scan can include unsupported or skipped content; review each batch’s source details below.</p>
+      !batch ? null : <>
+        <p className="soc-history-scope">Records follow source-file order. Review the source below for any warnings.</p>
         <nav className="soc-history-batches" aria-label="Saved history batches">
           <button type="button" disabled={position.batch === 0} onClick={() => chooseBatch(position.batch - 1)}>
             <ChevronLeft size={16} aria-hidden="true"/> Previous batch</button>

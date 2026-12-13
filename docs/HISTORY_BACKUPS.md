@@ -1,6 +1,6 @@
 # Encrypted history backups — v0.33.0
 
-This is a recovery prerequisite for full-history importing. The encrypted history store can now be backed up and restored through the existing Backup and Restore actions. The Facebook importer and feed/message/data views still use bounded previews; they do not produce or browse full-history pages yet.
+The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
 ## Formats and authentication
 

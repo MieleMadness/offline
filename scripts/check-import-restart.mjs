@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+// The test-only build replaces the operating system file picker. All history
+// operations use production React controls, native ZIP verification and IndexedDB.
+const harness = `
+  import {createRoot} from "react-dom/client";
+  import SocialApp from "./src/SocialApp";
+  import {invoke} from "@tauri-apps/api/core";
+  import {createProfile,persistProfileCatalog} from "./src/profiles";
+  import {seal,saveSnapshot,loadSnapshot,deriveKey} from "./src/vault";
+  import {HistoryStore} from "./src/history-store";
+  export async function mount(path,expected,first) {
+    const owner="fictional-history-import";
+    const secret="Fictional history passphrase";
+    let snapshot=await loadSnapshot(owner);
+    if (!!snapshot===first) throw Error("Unexpected initial workspace");
+    const salt=snapshot?.salt ?? crypto.getRandomValues(new Uint8Array(16));
+    const key=await deriveKey(secret,salt);
+    if(first) {
+      const result=await invoke("read_profile_archive",{jobId:await invoke("reserve_import"),path});
+      await invoke("close_media_source",{token:result.token});
+      if (result.archive.sourceSha256!==expected) throw Error("Source mismatch");
+      const profile=createProfile([],"Fictional Morgan",()=>owner,1);
+      persistProfileCatalog([profile],owner);
+      snapshot=await seal(owner,result.archive,key,salt);
+      await saveSnapshot(owner,snapshot,null);
+    }
+    window.inspectHistory=async()=>{
+      const store=await HistoryStore.open(owner,snapshot,key);
+      const head=await store.checkpoint();
+      if (!head) return null;
+      const {pages,records,completed,totals}=head.manifest;
+      return [pages,records,completed,totals.skipped,totals.unsupported];
+    };
+    window.verifyRows=async()=>{
+      const store=await HistoryStore.open(owner,snapshot,key);
+      let ordinal=0;
+      const {manifest}=await store.checkpoint();
+      for(let index=0;index<manifest.pages;index++){
+        const rows=await store.page(index);
+        for(const row of rows){
+          if(row.sourceOrdinal!==ordinal || row.value.text!=="Fictional history row "+ordinal) throw Error("Missing or duplicate history record");
+          ordinal++;
+        }
+      }
+      return ordinal;
+    };
+    window.chooseFixture=path;
+    window.gateDigest=()=>{
+      const original=crypto.subtle.digest.bind(crypto.subtle);
+      window.resumeDigest=null;
+      crypto.subtle.digest=async (...args)=>{
+        crypto.subtle.digest=original;
+        await new Promise(resolve=>{window.resumeDigest=resolve});
+        return original(...args);
+      };
+    };
+    const root=document.createElement("div");
+    document.getElementById("root").replaceWith(root);
+    root.id="root";
+    createRoot(root).render(<SocialApp/>);
+    return true;
+  }
+`;
+
+export async function checkImportRestart({mode, evaluate, command, fixture, build, root}) {
+  const first=mode==='history-start';
+  const file=path.join(path.dirname(fixture),'history.zip');
+  const hash=async()=>createHash('sha256').update(await fs.readFile(file)).digest('hex');
+  const expected=await hash();
+  const bundle=await build({
+    stdin:{contents:harness,loader:'tsx',resolveDir:root},bundle:true,write:false,format:'iife',
+    globalName:'OfflineImportQA',platform:'browser',jsx:'automatic',loader:{'.css':'empty','.txt':'text','.md':'text','.wasm':'empty'},
+    define:{'process.env.NODE_ENV':'"production"','import.meta.env.BASE_URL':'"/"'},
+    plugins:[{name:'fictional-picker',setup(api){
+      api.onResolve({filter:/^@tauri-apps\/plugin-dialog$/},()=>({path:'picker',namespace:'qa-picker'}));
+      api.onLoad({filter:/.*/,namespace:'qa-picker'},()=>({contents:
+        'export const open=async()=>window.chooseFixture;export const save=async()=>null;'}));
+    }}],
+  });
+  await evaluate(bundle.outputFiles[0].text+'\n;true');
+  await evaluate(`OfflineImportQA.mount(${JSON.stringify(file)},${JSON.stringify(expected)},${first})`);
+  const wait=async expr=>{
+    for(let n=0;n<1200;n++){
+      if(await evaluate(expr)) return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error('Import acceptance did not reach '+expr+' '+await evaluate("document.body.innerText.slice(0,1200)"));
+  };
+  const button=label=>`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}&&!b.disabled)`;
+  const click=async label=>{
+    await wait('!!'+button(label));
+    await evaluate(button(label)+'.click();true');
+  };
+  const unlock=async()=>{
+    await wait("!!document.querySelector('.soc-vault-form input')");
+    await evaluate(`(()=>{
+      const input=document.querySelector('.soc-vault-form input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Fictional history passphrase');
+      input.dispatchEvent(new Event('input',{bubbles:true}));return true;
+    })()`);
+    await click('Unlock');
+    await click('Saved history');
+  };
+  const release=()=>evaluate("window.resumeDigest();true");
+  const gate=async label=>{
+    await evaluate("window.gateDigest();true");
+    await click(label);
+    await wait('!!window.resumeDigest');
+  };
+  const state="document.querySelector('.soc-history-status')?.textContent";
+  await unlock();
+  if(first) {
+    await evaluate('window.chooseFixture='+JSON.stringify(fixture)+';true');
+    await click('Start history import');
+    await wait("document.querySelector('.soc-history-error')?.textContent.includes('differs')");
+    assert.equal(await evaluate('inspectHistory()'),null);
+    await evaluate('window.chooseFixture='+JSON.stringify(file)+';true');
+    await gate('Start history import');
+    await click('Cancel import');  await release();
+    await wait('!!'+button('Start history import'));
+    assert.equal(await evaluate('inspectHistory()'),null);
+
+    await gate('Start history import');
+    await evaluate("[...document.querySelectorAll('.soc-nav-item')].find(item=>item.querySelector('span')?.textContent==='My timeline').click();true");
+    await wait("!document.querySelector('.soc-history-page')");
+    await release();
+    await click('Saved history');
+    await wait('!!'+button('Start history import'));
+    assert.equal(await evaluate('inspectHistory()'),null);
+    await gate('Start history import');
+    await click('Pause import'); await release();
+    await wait('!!'+button('Resume import'));
+    assert.deepEqual(await evaluate('inspectHistory()'),[1,500,false,0,0]);
+    await gate('Resume import');
+    await click('Lock preview'); await release();
+    await wait("!!document.querySelector('.soc-vault-form input')");
+    assert.deepEqual(await evaluate('inspectHistory()'),[1,500,false,0,0]);
+    assert.equal(await evaluate("!!document.querySelector('[data-history-row]')"),false);
+    await unlock();
+    await wait('!!'+button('Resume import'));
+  } else {
+    assert.deepEqual(await evaluate('inspectHistory()'),[1,500,false,0,0]);
+    await click('Import one batch');
+    await wait(state+"?.includes(new Intl.NumberFormat().format(1000)+' saved records')");
+    await wait('!!'+button('Resume import'));
+    assert.deepEqual(await evaluate('inspectHistory()'),[2,1000,false,0,0]);
+    await click('Resume import');
+    await wait(state+"?.includes('Source scan ended')");
+    await wait("!!document.querySelector('.soc-history-batches')");
+    assert.deepEqual(await evaluate('inspectHistory()'),[23,10251,true,1,1]);
+    assert.equal(await evaluate('verifyRows()'),10251);
+    assert.equal(await evaluate('!!'+button('Resume import')),false);
+    await click('Next batch');
+    await wait("document.querySelector('[data-history-row] .soc-history-body')?.textContent==='Fictional history row 500'");
+  }
+  await command('Emulation.setDeviceMetricsOverride',{width:first?900:600,height:820,deviceScaleFactor:1,mobile:false});
+  await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:first?'light':'dark'}]});
+  await evaluate("document.querySelector('.soc-scroll').scrollTop=0;new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+  assert.ok(await evaluate("document.querySelector('.soc-history-page').scrollWidth<=document.querySelector('.soc-history-page').clientWidth+1"));
+  if(!first) await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
+  const screenshot=await command('Page.captureScreenshot',{format:'png'});
+  await fs.writeFile(path.join(path.dirname(fixture),mode+'.png'),Buffer.from(screenshot.data,'base64'));
+  assert.equal(await hash(),expected);
+  const handle=await fs.open(file,'r+'); await handle.close();
+  console.error(JSON.stringify({mode,checkpoint:await evaluate('inspectHistory()'),fictionalDataOnly:true},null,2));
+}

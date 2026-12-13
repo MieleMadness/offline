@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.39.0 · Resumable history import (unreleased)
+
+- Start, pause, cancel and resume encrypted history imports. Offer a single-batch option and verify the original ZIP on every run.
+- Show saved records, batches and source-file coverage. Keep skipped and unsupported file counts separate.
+- Protect backup capacity on history and index writes. Keep previously committed batches on cancellation or failure.
+- Keep the timeline, messages and library search scoped to preview data.
+
 ## v0.38.0 · Encrypted image recovery (unreleased)
 
 - Pause and resume bundled photo indexing in a protected profile. Verify the original ZIP and ordered selection on each search.

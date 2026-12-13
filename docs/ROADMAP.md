@@ -1,5 +1,14 @@
 # Offline — Product Roadmap
 
+## 04 · Resumable history imports · v0.39.0 (unreleased)
+
+Built on [verified 0.38.0](https://github.com/MieleMadness/offline/actions/runs/49070494244). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+
+- [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
+- [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
+- [ ] Browse posts by date, page conversations and search across batches in the active profile. Compare paired HTML and JSON exports and keep account-data details private.
+- [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
+
 ## v0.38.0 · Resume bounded photo searches (unreleased)
 
 Built on [0.37.0 Windows verification](https://github.com/MieleMadness/offline/actions/runs/49068209785). Item 03 now covers [encrypted image recovery](LOCAL_AI_SEARCH.md#resume-a-bundled-photo-search) with the approved bundled provider. Real-model validation, full-gallery coverage and distribution remain open.
@@ -37,7 +46,7 @@ The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49
 - [ ] Verify restart with an approved real local model.
 - [x] Add separate bounded image recovery. Bind progress to the verified ZIP digest, ordered member identities, preprocessing and model revision. Reconnect the original on restart. Never persist a runtime handle or reuse the saved-history cursor. Store up to 24 Float32 vectors or skip markers. Keep the eight-photo Ollama adapter query-only.
 
-Full-history import depends on its own restart and browsing checks. Signing and release qualification remain separate.
+Item 04 tracks full-history import, its restart checks and remaining browsing work. Signing and release qualification remain separate.
 
 ## P1 · Original ZIP identity (unreleased)
 
@@ -53,7 +62,7 @@ See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md
 - [x] Show authenticated source receipts and document warnings, including zero-record batches; conceal account-data records until explicitly revealed and keep markup inert.
 - [x] Bind reads to workspace/revision/key, abort on unmount/lock and reject late results. Preserve legacy receipt-free batches and PIN-rotation compatibility.
 - [x] Pass 190 frontend tests, the locked native suite, Windows release/debug builds and 21 real native/UI checks; inspect desktop/narrow themes and keyboard focus. See [verification and exclusions](VERIFICATION_0.36.1.md).
-- [ ] Wire full-history import lifecycle, progress and aggregate coverage. Integrate sorted timeline, conversation browsing and search over pages; complete native recovery/crash and large-archive acceptance before enabling full-history imports.
+- [x] Connect import controls and report progress in Saved history. See item 04 for remaining timeline, conversation and search integration.
 
 ## v0.35.0 — Workspace operation lifetime
 
@@ -61,14 +70,14 @@ See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md
 - [x] Enable locking during pending actions, cancel a pending unlock, invalidate callbacks from before lock/replacement, and reload the committed revision after cancellation.
 - [x] Cover lease ownership, effect replay, independent owners, atomic snapshot/history rollback and already-committed writes with fictional tests.
 - [x] Pass 185 frontend tests, 77 reported native passes, Windows release/debug builds and 15 real native/UI checks; inspect desktop light and narrow dark cancellation controls. See [verification and exclusions](VERIFICATION_0.35.0.md).
-- [ ] Connect these lifecycle boundaries to full-history controls, progress/coverage and bounded page-backed browsing. Existing normal imports still create bounded previews; native recovery/crash and large-archive gates remain.
+- [x] Connect lifecycle cancellation to protected history import controls.
 
 ## v0.34.0 — Cancellable verified history sources
 
 - [x] Verify a Windows source once, retain its read-only handle and validated directory order, and bind ephemeral tokens to workspace/generation/source.
 - [x] Add cooperative native cancellation, bounded active/busy reservations, renderer cleanup races and default coordinator transport reuse. Preserve encrypted resume/retry semantics.
 - [x] Pass 178 frontend tests, 77 reported native passes, nine real native WebView2 checks and the Windows release build. See [verification and exclusions](VERIFICATION_0.34.0.md).
-- [ ] Own abort signals in UI lock/switch/replacement flows; add import progress/coverage reporting and bounded history browsing/search. Complete native recovery/crash and large-archive acceptance before enabling full-history controls.
+- [x] Abort pending import work on lock or navigation. Show progress and coverage in Saved history.
 
 ## v0.33.0 — Encrypted import coordination foundation
 
@@ -176,7 +185,7 @@ See [local face grouping](LOCAL_FACES.md). Incremental history integration remai
 - [x] Authenticate owner/generation/run/page context, preserve pages on PIN rotation and index saves, and clean up only the replaced/deleted owner generation.
 - [x] Retain legacy snapshot/backup decryption, add format-2 generation-aware preview backups, and verify actual IndexedDB migration/reload using fictional data.
 - [ ] Implement cryptographically source-bound native JSON/HTML pages and within-file continuation.
-- [ ] Implement complete encrypted paginated backup/restore before exposing full-history imports.
+- [x] Implement encrypted recovery for all saved pages within the documented backup limits.
 - [ ] Connect page-backed browsing/search and session cancellation, then verify native Windows interruptions and large archives. Current preview caps remain.
 
 See [incremental history architecture](INCREMENTAL_HISTORY.md) for storage compatibility and integration gates.

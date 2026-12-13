@@ -5,7 +5,7 @@ import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
 export const MAX_HISTORY_PAGE_BYTES = 1024 * 1024;
 export const MAX_HISTORY_STORED_PAGE_BYTES = MAX_HISTORY_PAGE_BYTES + 32 * 1024;
-// Portable single-file recovery limits, not import/storage record limits.
+// Reader-backed imports must remain within the portable recovery budget.
 import { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
 export { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES };
 const encoder = new TextEncoder();
@@ -20,7 +20,27 @@ export interface HistoryRecord {
   sourceOrdinal?: number;
 }
 export interface HistoryCheckpoint { runId: string; revision: string }
+export interface HistoryTotals {
+  pageBytes: number;
+  candidates: number;
+  skipped: number;
+  unsupported: number;
+}
+
+function addReceipt(previous: HistoryTotals | undefined, receipt: HistoryReceipt, size: number): HistoryTotals {
+  if (previous && previous.candidates !== receipt.candidateFiles) throw conflict();
+  const warning = receipt.diagnostic;
+  const unsupported = warning === "unsupported-html-encoding" || warning === "no-recognized-records";
+  return {
+    pageBytes: (previous?.pageBytes ?? 0) + size,
+    candidates: receipt.candidateFiles,
+    skipped: (previous?.skipped ?? 0) + Number(!!warning && !unsupported),
+    unsupported: (previous?.unsupported ?? 0) + Number(unsupported),
+  };
+}
+
 export interface HistoryManifest {
+  totals?: HistoryTotals;
   version: 1;
   sourceSha256: string;
   pages: number;
@@ -186,9 +206,17 @@ export class HistoryStore {
     if (value.readerRevision !== undefined && (typeof value.readerRevision !== "string" || !value.readerRevision || value.readerRevision.length > 100)) {
       throw new Error("The history reader revision is malformed.");
     }
+    const t = value.totals;
+    if (t !== undefined && (!t || !value.readerRevision ||
+        !Number.isSafeInteger(t.pageBytes) || t.pageBytes < 16 * value.pages ||
+        !Number.isSafeInteger(t.candidates) || t.candidates < 0 || t.candidates > 250_000 ||
+        !Number.isSafeInteger(t.skipped) || t.skipped < 0 ||
+        !Number.isSafeInteger(t.unsupported) || t.unsupported < 0 ||
+        t.skipped + t.unsupported > Math.min(t.candidates, value.pages))) throw conflict();
     // Never expose the wrapped data key through the public checkpoint API.
     return { keyHex: value.keyHex, manifest: {version: 1, sourceSha256: value.sourceSha256,
       pages: value.pages, records: value.records, nextCursor: value.nextCursor, completed: value.completed,
+      ...(t ? {totals: {pageBytes: t.pageBytes, candidates: t.candidates, skipped: t.skipped, unsupported: t.unsupported}} : {}),
       ...(value.readerRevision ? {readerRevision: value.readerRevision} : {})} };
   }
 
@@ -254,6 +282,7 @@ export class HistoryStore {
     if (history.pages.length !== manifest.pages) throw new Error("The history backup is incomplete.");
     const dataKey = await pageKey(keyHex);
     let total = 0;
+    let verified: HistoryTotals | undefined;
     for (const [index, page] of history.pages.entries()) {
       if (page.owner !== owner || page.epoch !== snapshot.epoch || page.runId !== history.head.runId || page.index !== index) {
         throw new Error("History recovery pages are mismatched.");
@@ -262,11 +291,15 @@ export class HistoryStore {
       if (decoded.receipt?.parserRevision !== manifest.readerRevision) {
         throw new Error("The history reader receipt does not match its manifest.");
       }
+      if (decoded.receipt) verified = addReceipt(verified, decoded.receipt, page.box.ciphertext.byteLength);
       total += decoded.records.length;
     }
     if (total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
     cancelled(signal);
-    return manifest;
+    if (manifest.totals && (!verified || manifest.totals.pageBytes !== verified.pageBytes ||
+        manifest.totals.candidates !== verified.candidates || manifest.totals.skipped !== verified.skipped ||
+        manifest.totals.unsupported !== verified.unsupported)) throw conflict();
+    return verified ? {...manifest, totals: verified} : manifest;
   }
 
   /** Restore only into an empty owner slot, in one all-or-nothing transaction. */
@@ -358,8 +391,22 @@ export class HistoryStore {
       if (!Number.isSafeInteger(next.records) || !Number.isSafeInteger(next.pages)) throw new Error("History counters exceeded their supported range.");
       const page: Page = { owner: this.owner, epoch: this.snapshot.epoch!, runId, index,
         box: await this.encrypt(runId, "page/" + index, bytes, dataKey) };
+      if (receipt) {
+        let totals = manifest?.totals;
+        if (head && !totals) {
+          // Older reader checkpoints predate counters. Authenticate their pages once.
+          const prior = await this.captureBackup();
+          if (!prior.history || !sameCheckpoint(prior.history.head, head) || !prior.manifest?.totals) throw conflict();
+          totals = prior.manifest.totals;
+        }
+        next.totals = addReceipt(totals, receipt, page.box.ciphertext.byteLength);
+      }
       const updated: Head = { owner: this.owner, epoch: this.snapshot.epoch!, runId,
         revision: crypto.randomUUID(), box: await this.encrypt(runId, "manifest", encoder.encode(JSON.stringify({...next, keyHex}))) };
+      if (next.totals && (next.pages > MAX_HISTORY_BACKUP_PAGES ||
+          this.snapshot.ciphertext.byteLength + next.totals.pageBytes + updated.box.ciphertext.byteLength > MAX_HISTORY_BACKUP_BYTES)) {
+        throw new Error("This batch would exceed the history backup limit. Previous batches are still saved.");
+      }
       await this.transaction<void>("readwrite", (tx, done, fail) => {
         const request = tx.objectStore(HISTORY_HEADS).get(this.owner);
         request.onsuccess = () => {

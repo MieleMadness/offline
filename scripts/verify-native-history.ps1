@@ -47,6 +47,24 @@ try {
         finally { $padding.Dispose() }
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
+if ($InProcess) {
+    $historyFile=[IO.File]::Open((Join-Path $qaRoot 'history.zip'),[IO.FileMode]::CreateNew)
+    try {
+        $historyZip=[IO.Compression.ZipArchive]::new($historyFile,[IO.Compression.ZipArchiveMode]::Create,$true)
+        try {
+            $rows=@(0..10250 | ForEach-Object { @{text="Fictional history row $_"} })
+            $items=[ordered]@{
+                'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
+                'posts/your_posts_2.json'=[Text.Encoding]::UTF8.GetBytes('{malformed')
+                'posts/your_posts_3.html'=[byte[]]@(255,254,253)
+            }
+            foreach ($pair in $items.GetEnumerator()) {
+                $stream=$historyZip.CreateEntry($pair.Key,[IO.Compression.CompressionLevel]::NoCompression).Open()
+                try { $stream.Write($pair.Value,0,$pair.Value.Length) } finally { $stream.Dispose() }
+            }
+        } finally { $historyZip.Dispose() }
+    } finally { $historyFile.Dispose() }
+}
 $saved=@{}
 foreach($key in @('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS','WEBVIEW2_USER_DATA_FOLDER','OFFLINE_FACE_TEST_CACHE','OFFLINE_SYNTHETIC_ROOT')) {
     $saved[$key]=[Environment]::GetEnvironmentVariable($key,'Process')
@@ -58,8 +76,9 @@ try {
     if ($InProcess) {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
-        foreach ($phase in 'workspace','index-start','index-switch','index-resume','image-start','image-resume') {
-            if ($phase -like 'image-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-image' }
+        foreach ($phase in 'workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') {
+            if ($phase -like 'history-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-import' }
+            elseif ($phase -like 'image-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-image' }
             elseif ($phase -ne 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-index' }
             $stderr=Join-Path $qaRoot "$phase.log"
             $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
