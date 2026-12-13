@@ -4,7 +4,7 @@ import { formatNumber } from "../archive";
 import { dateLabel, type ImportedArchive } from "../social-model";
 import { availableSearchYears, searchPreview, type PreviewSearchKind } from "../preview-search";
 import LocalSearch from "./LocalSearch";
-import type { TextIndex } from "../text-index";
+import type { SaveIndex } from "../text-checkpoints";
 import { isPrivateDataCategory } from "../data-privacy";
 import { timeISOString } from "./Shared";
 
@@ -18,9 +18,9 @@ const filters: { value: PreviewSearchKind; name: string }[] = [
 const labels = { post: "Post", message: "Message", data: "Data record" } as const;
 const icons = { post: CalendarDays, message: MessageCircle, data: ShieldCheck } as const;
 
-export default function QuickSearch({ archive, query, sourceZip, onConnect, onSaveIndex }: {
+export default function QuickSearch({ archive, query, sourceZip, onConnect, protectedPreview, createIndexWriter }: {
   onConnect: () => Promise<string | null>;
-  archive: ImportedArchive; query: string; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
+  archive: ImportedArchive; query: string; sourceZip: string | null; protectedPreview: boolean; createIndexWriter: () => SaveIndex;
 }) {
   const [filter, setFilter] = useState<PreviewSearchKind>("all");
   const [year, setYear] = useState("all");
@@ -108,7 +108,7 @@ export default function QuickSearch({ archive, query, sourceZip, onConnect, onSa
     <section className="soc-search-ai" aria-label="Optional AI search">
       <h2>Explore with local AI</h2>
       <p>Search by meaning with a verified packaged model or a compatible model running locally in Ollama. Keyword search works without either.</p>
-      <LocalSearch onConnect={onConnect} archive={archive} sourceZip={sourceZip} onSaveIndex={onSaveIndex}/>
+      <LocalSearch onConnect={onConnect} archive={archive} sourceZip={sourceZip} protectedPreview={protectedPreview} createIndexWriter={createIndexWriter}/>
     </section>
     <p className="soc-soft-caption">Search covers this profile’s currently parsed preview, not every file in Facebook’s export. Imported originals remain unchanged.</p>
   </div>;

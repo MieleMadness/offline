@@ -1,5 +1,6 @@
 import type { ImportedArchive } from "./social-model";
-import { deleteOwnerHistory, openVaultDatabase, VAULT_DATABASE, VAULT_STORES } from "./vault-db";
+import { MAX_CIPHER_BYTES, MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
+import { deleteOwnerHistory, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, VAULT_STORES } from "./vault-db";
 
 // Preserve the legacy AAD namespace; new envelopes also authenticate their epoch.
 const DATABASE = VAULT_DATABASE;
@@ -56,17 +57,19 @@ export async function loadSnapshot(owner: string): Promise<Snapshot | null> {
   } finally { db.close(); }
 }
 
-export async function saveSnapshot(owner: string, next: Snapshot, previousRevision: string | null, signal?: AbortSignal): Promise<void> {
+export async function saveSnapshot(owner: string, next: Snapshot, previousRevision: string | null,
+  signal?: AbortSignal, options?: { indexWrite: true }): Promise<void> {
   signal?.throwIfAborted();
   const db = await openDatabase();
   try {
     signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(VAULT_STORES, "readwrite");
+      let limitError: Error | undefined;
       const abort = () => { try { tx.abort(); } catch { /* A committed transaction cannot be undone. */ } };
       const clean = () => signal?.removeEventListener("abort", abort);
       tx.oncomplete = () => { clean(); resolve(); };
-      tx.onabort = () => { clean(); reject(signal?.reason ?? tx.error ?? new Error("The saved preview changed. Reopen this profile and try again.")); };
+      tx.onabort = () => { clean(); reject(signal?.reason ?? limitError ?? tx.error ?? new Error("The saved preview changed. Reopen this profile and try again.")); };
       signal?.addEventListener("abort", abort, {once: true});
       if (signal?.aborted) { abort(); return; }
       const store = tx.objectStore(STORE);
@@ -80,7 +83,31 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
           tx.abort(); return; // Credential changes must atomically rewrap the history key.
         }
         if (!existing.result || existing.result.epoch !== next.epoch) deleteOwnerHistory(tx, owner);
-        store.put(next, owner);
+        if (!options?.indexWrite) { store.put(next, owner); return; }
+        // Hold the same transaction across the size check and revision write.
+        // Another window cannot append a history page between them.
+        const tooLarge = () => {
+          limitError = new Error("Saving this index would exceed the backup limit. Keep your current preview and use keyword search.");
+          tx.abort();
+        };
+        let bytes = next.ciphertext.byteLength;
+        if (bytes > MAX_CIPHER_BYTES) { tooLarge(); return; }
+        const head = tx.objectStore(HISTORY_HEADS).getKey(owner);
+        head.onsuccess = () => {
+          if (head.result === undefined) { store.put(next, owner); return; }
+          if (bytes > MAX_HISTORY_BACKUP_BYTES) { tooLarge(); return; }
+          let count = 0;
+          const pages = tx.objectStore(HISTORY_PAGES).index("owner").openCursor(owner);
+          pages.onsuccess = () => {
+            const page = pages.result;
+            if (!page) { store.put(next, owner); return; }
+            const payload = page.value.box?.ciphertext;
+            if (!(payload instanceof ArrayBuffer)) { tx.abort(); return; }
+            bytes += payload.byteLength;
+            if (++count > MAX_HISTORY_BACKUP_PAGES || bytes > MAX_HISTORY_BACKUP_BYTES) { tooLarge(); return; }
+            page.continue();
+          };
+        };
       };
     });
   } finally { db.close(); }

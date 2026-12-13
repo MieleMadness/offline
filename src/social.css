@@ -906,6 +906,11 @@ button:disabled { cursor: not-allowed; }
   background: var(--canvas); }
 .soc-search-setup button:disabled, .soc-search-actions button:disabled {
   opacity: .52; cursor: not-allowed; }
+.soc-index-progress { margin: 16px 0; max-width: 670px; color: var(--ink); }
+.soc-index-count { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between;
+  font-size: 13px; font-variant-numeric: tabular-nums; }
+.soc-index-progress progress { width: 100%; display: block; margin: 8px 0; height: 10px; accent-color: var(--accent); }
+.soc-index-progress p { font-size: 13px; line-height: 1.55; color: var(--subtle); margin: 0; }
 .soc-search-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 14px 0 4px; }
 .soc-local-search > p[role="status"] { font-variant-numeric: tabular-nums; }
 .soc-local-search .soc-search-index-warning { color: var(--ink);

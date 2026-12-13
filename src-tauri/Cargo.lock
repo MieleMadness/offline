@@ -2306,7 +2306,7 @@ dependencies = [
 
 [[package]]
 name = "offline"
-version = "0.36.4"
+version = "0.37.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",

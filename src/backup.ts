@@ -1,14 +1,14 @@
 import { SECTION_IDS } from "./archive";
 import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor } from "./profiles";
 import type { ImportedArchive } from "./social-model";
-import { validateStoredTextIndex } from "./text-index";
+import { validateTextIndexes } from "./text-checkpoints";
+import { MAX_CIPHER_BYTES } from "./storage-limits";
 import type { Snapshot } from "./vault";
 import { validateFaceReferences } from "./face-data";
 
 // The profile metadata is visible. The imported social records remain inside AES-GCM ciphertext.
 const FORMAT = "offline.encrypted-backup";
 const MAX_BACKUP_CHARS = 128 * 1024 * 1024;
-const MAX_CIPHER_BYTES = 90 * 1024 * 1024;
 const CHUNK = 24_576; // divisible by 3 and 4, so chunked base64 is seamless
 
 export interface PortableBackup {
@@ -177,7 +177,7 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
     throw new Error("The decrypted backup contains unsupported social data.");
   }
   // Older backups may omit the index and the media path lists.
-  if (root.textIndex !== undefined) validateStoredTextIndex(root.textIndex);
+  validateTextIndexes(root.textIndex, root.textCheckpoint, root.sourceSha256);
   for (const post of social.posts) {
     const item = record(post);
     if (typeof item.id !== "string" || typeof item.text !== "string"

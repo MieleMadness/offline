@@ -20,18 +20,32 @@ fn main() {
     assert_eq!(resolved.file_name(), root.file_name());
     let name = root.file_name().unwrap().to_str().unwrap();
     uuid::Uuid::parse_str(name.strip_prefix("offline-native-history-").unwrap()).unwrap();
-    let profile = root.join("isolated-webview");
-    assert!(!profile.exists());
+    let phase = std::env::args().nth(1).unwrap_or_else(|| "workspace".into());
+    assert!(matches!(phase.as_str(), "workspace" | "index-start" | "index-switch" | "index-resume"));
+    let profile = root.join(if phase == "workspace" { "isolated-webview" } else { "isolated-index" });
+    if phase == "index-resume" || phase == "index-switch" {
+        assert_eq!(profile.canonicalize().unwrap(), resolved.join("isolated-index"));
+        fictional::NEXT.store(32, std::sync::atomic::Ordering::Release);
+    } else {
+        assert!(!profile.exists());
+    }
     assert_eq!(std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").unwrap(), profile.as_os_str());
     let mut context = tauri::generate_context!();
     context.config_mut().app.windows[0].visible = false;
-    offline_lib::builder().setup(move |app| {
+    let mut builder = offline_lib::builder();
+    if phase != "workspace" {
+        builder = builder.invoke_handler(tauri::generate_handler![
+            fictional::ai_search_status, fictional::ai_text_model_revision,
+            fictional::ai_embed_texts, fictional::release_batch, fictional::next_section
+        ]);
+    }
+    builder.setup(move |app| {
         let window = app.get_webview_window("main").unwrap();
         std::thread::spawn(move || {
             let mut test = Command::new("node")
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
                 .arg("../scripts/check-native-history.mjs")
-                .arg("in-process").arg(root.join("fictional.zip")).arg("workspace")
+                .arg("in-process").arg(root.join("fictional.zip")).arg(phase)
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let mut input = test.stdin.take().unwrap();
             let output = BufReader::new(test.stdout.take().unwrap());
@@ -40,7 +54,7 @@ fn main() {
                 let method = message["method"].as_str().unwrap().to_owned();
                 assert!(matches!(method.as_str(), "Runtime.evaluate" | "Input.dispatchKeyEvent"
                     | "Emulation.setDeviceMetricsOverride" | "Emulation.setEmulatedMedia"
-                    | "Emulation.setFocusEmulationEnabled"));
+                    | "Page.captureScreenshot" | "Emulation.setFocusEmulationEnabled"));
                 let params = message["params"].to_string();
                 let (tx, rx) = std::sync::mpsc::channel();
                 window.with_webview(move |view| {
@@ -67,4 +81,48 @@ fn main() {
         });
         Ok(())
     }).run(context).expect("Start isolated workspace test");
+}
+
+// Synthetic model only for the restart phases of this example.
+// No model, network request or test command is added to the application.
+#[cfg(windows)]
+mod fictional {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    pub static NEXT: AtomicUsize = AtomicUsize::new(0);
+    static RELEASE: AtomicBool = AtomicBool::new(false);
+
+    #[tauri::command]
+    pub fn ai_search_status() -> serde_json::Value {
+        serde_json::json!({"textReady":true,"imagesReady":false})
+    }
+    #[tauri::command]
+    pub fn ai_text_model_revision() -> &'static str { "fictional-cold-start-v1" }
+
+    #[tauri::command]
+    pub fn release_batch() { RELEASE.store(true, Ordering::Release); }
+
+    #[tauri::command]
+    pub fn next_section() -> usize { NEXT.load(Ordering::Acquire) }
+
+    #[tauri::command]
+    pub async fn ai_embed_texts(texts: Vec<String>, query: bool) -> Result<serde_json::Value, String> {
+        if !query {
+            let start = NEXT.load(Ordering::Acquire);
+            if texts.iter().enumerate().any(|(i,t)| *t != format!("Fictional index row {}", start+i)) {
+                return Err("The index restarted at the wrong section".into());
+            }
+            NEXT.store(start + texts.len(), Ordering::Release);
+            if start == 16 || (start == 32 && std::env::args().nth(1).as_deref() != Some("index-resume")) {
+                tauri::async_runtime::spawn_blocking(|| {
+                    for _ in 0..600 {
+                        if RELEASE.swap(false, Ordering::AcqRel) { return Ok(()); }
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    Err("Pause was not requested")
+                }).await.map_err(|_| "Test batch interrupted")??;
+            }
+        }
+        Ok(serde_json::json!({"modelRevision":ai_text_model_revision(),"vectors":vec![[1,2];texts.len()]}))
+    }
 }

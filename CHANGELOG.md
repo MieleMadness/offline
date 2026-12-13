@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.37.0 · Resume text indexing (unreleased)
+
+- Save encrypted text checkpoints, show the saved section count and resume after reopening a protected profile. Preserve an existing completed index until its replacement succeeds.
+- Validate checkpoint identity, vector data and combined storage limits during indexing and recovery. Keep session-only work in memory.
+- Exercise pause, lock, cold restart, completion and search in a separate Windows test host with a fictional local model.
+
 ## v0.36.4 · Windows QA paths (unreleased)
 
 - Resolve Windows short and long names before checking the isolated workspace test directory. Retain the direct-child and generated-name requirements.

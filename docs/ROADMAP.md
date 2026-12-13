@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## v0.37.0 · Resume encrypted text indexing (unreleased)
+
+Work continues from the [verified 0.36.4 integration build](https://github.com/MieleMadness/offline/actions/runs/49019850454). See item 03 and the [saved progress and recovery guide](LOCAL_AI_SEARCH.md#build-a-semantic-text-index).
+
 ## v0.36.4 · Windows temporary folder identity
 
 [0.36.3](https://github.com/MieleMadness/offline/actions/runs/49019087201) rejected the hosted runner's short path before the workspace checks began. Compare resolved paths and require a direct temporary child with the generated fixture name.
@@ -17,14 +21,17 @@ The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49
 - [x] Adapt [#43](https://github.com/MieleMadness/offline/pull/43) to the verified ZIP branch. Add cancellable SHA-256, inventory and preview work. Protect newer profile catalogs and retain encrypted recovery.
 - [x] Exercise cancellation and immediate retry on a fictional 64 MiB ZIP through WebView2. Verify keyboard access to message history, all seven library sections and backup restore at the minimum window size.
 - [x] Bring forward the portable, NSIS and MSIX checks. Generate notices against the combined npm and Cargo dependency sets.
-- [ ] Require a single green Windows run for the combined revision, including installation, upgrade, launch and uninstall. Record hashes and reconcile superseded reviews before closure.
+- [x] Verify the combined revision including installation, upgrade, launch and uninstall in [one Windows workflow](https://github.com/MieleMadness/offline/actions/runs/49019850454).
+- [ ] Reconcile superseded reviews and retain build hashes before closure.
 - [ ] Resolve [release exclusions and attribution](RELEASE.md) before any distribution.
 
 ## 03 · Recover partial indexes after restart
 
-- [x] Compare [earlier checkpoints](https://github.com/MieleMadness/offline/commit/7d9f1f62e75fb093f1aeaae800fcd40034d40533) with the combined workspace. Unfinished text batches live in the search component. A snapshot revision change remounts it. Image comparison currently has no durable image index.
-- [ ] Preserve a completed index while saving bounded, encrypted partial batches. Bind resume to owner, archive generation, ZIP digest, text content and model revision. Two ZIPs can have identical indexed text.
-- [ ] Test cold restart, stale writes, lock, profile switch, PIN rotation, backup limits and legacy recovery. Keep image indexing independent of the saved-history cursor.
+- [x] Compare [earlier checkpoints](https://github.com/MieleMadness/offline/commit/7d9f1f62e75fb093f1aeaae800fcd40034d40533) with the combined workspace. The earlier component lost unfinished text batches on revision changes. Image comparison currently has no durable image index.
+- [x] Preserve a completed index while saving bounded, encrypted partial batches. Bind resume to owner, archive generation, ZIP digest, text content and model revision. Two ZIPs can have identical indexed text.
+- [x] Exercise pause and cold restart across isolated Windows processes with synthetic embeddings. Check lock and profile switch during inference, stale writes, owner isolation, PIN rotation, backup limits and legacy recovery.
+- [ ] Verify restart with an approved real local model.
+- [ ] Design image recovery separately. Bind progress to the verified ZIP digest, ordered member identities, preprocessing and model revision. Reconnect the original on restart. Never persist a runtime handle or reuse the saved-history cursor. Today's image search scans a bounded set per query.
 
 Full-history import depends on its own restart and browsing checks. Signing and release qualification remain separate.
 
