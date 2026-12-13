@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { CalendarDays, Eye, EyeOff, FileText, LockKeyhole, MessageCircle, Search, ShieldCheck } from "lucide-react";
+import { RecentContext, useVisit } from "../recent";
 import { formatNumber } from "../archive";
 import { dateLabel, type ImportedArchive } from "../social-model";
 import { availableSearchYears, searchPreview, type PreviewSearchKind } from "../preview-search";
@@ -36,8 +37,10 @@ export default function QuickSearch(props: Props) {
 }
 
 function PreviewSearch({archive,query,sourceZip,onConnect,protectedPreview,createIndexWriter}: Props) {
-  const [filter, setFilter] = useState<PreviewSearchKind>("all");
-  const [year, setYear] = useState("all");
+  const {initial} = useContext(RecentContext);
+  const start = initial?.view === "search" ? initial : undefined;
+  const [filter, setFilter] = useState<PreviewSearchKind>(start?.filter ?? "all");
+  const [year, setYear] = useState(start?.year ?? "all");
   const [shown, setShown] = useState(50);
   const [revealedSearchKey, setRevealedSearchKey] = useState("");
   const years = useMemo(() => availableSearchYears(archive.social), [archive.social]);
@@ -45,6 +48,7 @@ function PreviewSearch({archive,query,sourceZip,onConnect,protectedPreview,creat
     () => searchPreview(archive.social, query, filter, year, shown),
     [archive.social, query, filter, year, shown],
   );
+  useVisit(results.total ? {view:"search", filter, year, query} : undefined);
   const hasQuery = !!query.trim();
   // A reveal only applies to the exact search/filter combination that was confirmed.
   const searchKey = query.trim().toLocaleLowerCase() + "\u0000" + filter + "\u0000" + year;

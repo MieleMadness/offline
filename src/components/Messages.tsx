@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, Image as ImageIcon, LockKeyhole, MessageCircle, MessagesSquare, Search, SlidersHorizontal, X } from "lucide-react";
+import { RecentContext, useVisit } from "../recent";
 import { formatNumber } from "../archive";
 import { availableMessageSenders, availableMessageYears, dateLabel, filterConversations, filterThreadMessages, type Conversation, type ImportedArchive } from "../social-model";
 import { Avatar, EmptyState } from "./Shared";
@@ -10,7 +11,8 @@ export default function Messages({ archive, query, sourceZip, history }: {
   archive: ImportedArchive; query: string; sourceZip: string | null; history?: SavedMessageOptions;
 }) {
   const chats = useMemo(() => history?.saved ? [] : filterConversations(archive.social.conversations, query), [archive, query, history?.saved]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const {initial} = useContext(RecentContext);
+  const [selected, setSelected] = useState<string | null>(initial?.view === "messages" ? initial.id : null);
   const current = chats.find(chat => chat.id === selected) ?? chats[0];
   const messageQuery = query.trim().toLocaleLowerCase();
 
@@ -40,7 +42,7 @@ export default function Messages({ archive, query, sourceZip, history }: {
           <strong>No conversations found</strong><p>Try another name or import a Facebook HTML or JSON export that includes messages.</p></div>}
       </aside>
       {current ? <ConversationPane key={JSON.stringify([current.id, messageQuery])}
-        current={current} query={messageQuery} sourceZip={sourceZip}/> :
+        current={current} query={query} sourceZip={sourceZip}/> :
         <section className="soc-chat" aria-label="Conversation preview">
           <EmptyState icon={MessagesSquare} title="Select a conversation">
             Imported conversations appear here, organized by participant and date.
@@ -57,25 +59,30 @@ function ConversationPane({ current, query, sourceZip }: {
   query: string;
   sourceZip: string | null;
 }) {
-  const [messageSearch, setMessageSearch] = useState("");
-  const [year, setYear] = useState("all");
-  const [attachmentsOnly, setAttachmentsOnly] = useState(false);
-  const [sender, setSender] = useState("all");
-  const [fromDate, setFromDate] = useState("");
-  const [throughDate, setThroughDate] = useState("");
-  const [showExtra, setShowExtra] = useState(false);
+  const {initial} = useContext(RecentContext);
+  const start = initial?.view === "messages" && initial.id === current.id && initial.query === query
+    ? initial.filters : undefined;
+  const [messageSearch, setMessageSearch] = useState(start?.messageSearch ?? "");
+  const [year, setYear] = useState(start?.year ?? "all");
+  const [attachmentsOnly, setAttachmentsOnly] = useState(start?.attachmentsOnly ?? false);
+  const [sender, setSender] = useState(start?.sender ?? "all");
+  const [fromDate, setFromDate] = useState(start?.fromDate ?? "");
+  const [throughDate, setThroughDate] = useState(start?.throughDate ?? "");
+  const [showExtra, setShowExtra] = useState(start?.showExtra ?? false);
   const [windowSize, setWindowSize] = useState(250);
   const years = useMemo(() => availableMessageYears(current.messages), [current]);
   const senders = useMemo(() => availableMessageSenders(current.messages), [current]);
   const hasInvalidRange = Boolean(fromDate && throughDate && fromDate > throughDate);
   const advancedCount = Number(sender !== "all") + Number(Boolean(fromDate)) + Number(Boolean(throughDate));
-  const searchMatches = useMemo(() => query
+  const searchMatches = useMemo(() => query.trim()
     ? filterThreadMessages(current.messages, query, "all", false) : [], [current.messages, query]);
   // A thread title or participant may match even when none of its messages do.
   const searchableMessages = searchMatches.length > 0 ? searchMatches : current.messages;
   const filtered = useMemo(() => filterThreadMessages(
     searchableMessages, messageSearch, year, attachmentsOnly, {sender, fromDate, throughDate},
   ), [searchableMessages, messageSearch, year, attachmentsOnly, sender, fromDate, throughDate]);
+  useVisit(filtered.length ? {view:"messages", id:current.id, title:current.title, query,
+    filters:{messageSearch,year,attachmentsOnly,sender,fromDate,throughDate,showExtra}} : undefined);
   const visibleMessages = filtered.slice(-windowSize);
   const scroll = useRef<HTMLDivElement>(null);
   const previousHeight = useRef<number | null>(null);
@@ -164,7 +171,7 @@ function ConversationPane({ current, query, sourceZip }: {
     </p>}
     <div className="soc-chat-filter-status" role="status">
       {formatNumber(filtered.length)} matching messages
-      {query && (searchMatches.length > 0 ? " · Filtered by conversation search" : " · Matched by conversation name or participant")}
+      {query.trim() && (searchMatches.length > 0 ? " · Filtered by conversation search" : " · Matched by conversation name or participant")}
       {advancedCount > 0 && !showExtra ? " · " + advancedCount + " extra filters active" : ""}
     </div>
     <div className="soc-chat-messages" ref={scroll} tabIndex={0} role="region" aria-label="Message history">

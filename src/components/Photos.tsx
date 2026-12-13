@@ -1,7 +1,8 @@
 import { legacyMediaHelp } from "../workspace-media";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, FolderOpen, Images, Info, LockKeyhole, RefreshCw } from "lucide-react";
+import { RecentContext, useVisit } from "../recent";
 import { fileName, formatNumber, type ArchiveReport, type ArchiveEntry } from "../archive";
 import { photoEntries } from "../archive-images";
 import { galleryPage, GALLERY_PAGE_SIZE, photoNeighbor } from "../gallery";
@@ -32,7 +33,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   faceReferences: FaceReference[];
   onSaveFaces: (references: FaceReference[]) => Promise<void>;
 }) {
-  const [position, setPosition] = useState({ key: "", page: 0 });
+  const {initial} = useContext(RecentContext);
   const [viewer, setViewer] = useState<{ key: string; index: number } | null>(null);
   const [loaded, setLoaded] = useState<LoadedPage | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
@@ -74,6 +75,9 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
     sourceToken, report.archiveName, report.totalFiles,
     report.totalUncompressedBytes, query.trim().toLocaleLowerCase(),
   ]);
+  const [position, setPosition] = useState(() => ({
+    key: galleryKey, page: initial?.view === "photos" ? initial.page : 0,
+  }));
   const viewerIndex = viewer?.key === galleryKey ? viewer.index : null;
   const requestedPage = viewerIndex !== null ? Math.floor(viewerIndex / GALLERY_PAGE_SIZE) :
     position.key === galleryKey ? position.page : 0;
@@ -123,6 +127,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   const total = sourceToken ? (current?.total ?? knownTotal ?? 0) : savedPage.total;
   const totalPages = Math.max(1, Math.ceil(total / GALLERY_PAGE_SIZE));
   const rows: readonly ArchiveEntry[] = sourceToken ? (current?.entries ?? []) : savedPage.items;
+  useVisit(rows.length && !waitingForQuery ? {view:"photos", page:requestedPage, query} : undefined);
   const selected = viewerIndex === null || !current ? null :
     current.entries[viewerIndex % GALLERY_PAGE_SIZE] ?? null;
 

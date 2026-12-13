@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { CalendarDays, ChevronDown, Image as ImageIcon, LockKeyhole, Sparkles } from "lucide-react";
+import { RecentContext, useVisit } from "../recent";
 import { formatNumber } from "../archive";
 import { availableYears, filterPosts, type ImportedArchive } from "../social-model";
 import { EmptyState } from "./Shared";
@@ -12,14 +13,17 @@ export default function Feed({archive, query, sourceZip, workspace, saved, onCha
   archive: ImportedArchive; query: string; sourceZip: string | null; workspace?: HistoryWorkspace;
   saved: boolean; onChange: (saved: boolean) => void; initialPost?: TimelineBookmark; onHistory: (post?: TimelineBookmark) => void;
 }) {
-  const [year, setYear] = useState("all");
-  const [mediaOnly, setMediaOnly] = useState(false);
+  const {initial} = useContext(RecentContext);
+  const start = initial?.view === "feed" ? initial : undefined;
+  const [year, setYear] = useState(start?.year ?? "all");
+  const [mediaOnly, setMediaOnly] = useState(start?.mediaOnly ?? false);
   const [visibleCount, setVisibleCount] = useState(80);
   const years = useMemo(() => availableYears(archive.social.posts), [archive]);
   const posts = useMemo(
     () => saved ? [] : filterPosts(archive.social.posts, query, year, mediaOnly),
     [archive, query, year, mediaOnly, saved],
   );
+  useVisit(posts.length ? {view:"feed", year, mediaOnly, query} : undefined);
   const visiblePosts = posts.slice(0, visibleCount);
   return <div className="soc-content soc-feed-layout">
     <section className="soc-feed-main" aria-labelledby="feed-title">

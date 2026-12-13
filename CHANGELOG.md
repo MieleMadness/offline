@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.43.0 · Profile dashboard (unreleased)
+
+- Open a populated profile on Dashboard. Explore posts and messages by year and month, open active chats and browse a sample from the connected photo inventory.
+- Count the preview and encrypted history independently. Exclude undated activity from the chart and identify partial imports.
+- Resume up to three recent destinations in the current session. Keep private data concealed and clear shortcuts on lock, profile change or archive replacement.
+
 ## v0.42.0 · Search the saved library (unreleased)
 
 - Search posts, messages, conversation names, participants and account records across committed batches of the unlocked profile, including partial imports.

@@ -32,13 +32,17 @@ const text = (value: unknown) => typeof value === "string" ? value : "";
 
 // Legacy records without reliable folder identity remain available by source.
 // Never guess a conversation from its display name or sender.
-function decode(record: HistoryRecord, batch: number, row: number) {
-  if (record.kind !== "message") return;
-  const {conversationId, sourcePath, message} = record.value;
-  if (!readerMember(sourcePath) || !message || typeof message !== "object" || Array.isArray(message)) return;
+export function savedConversationFolder({conversationId, sourcePath}: HistoryRecord["value"]) {
+  if (!readerMember(sourcePath)) return;
   const split = sourcePath.lastIndexOf("/");
   const folder = split < 0 ? sourcePath : sourcePath.slice(0,split);
-  if (!folder || conversationId !== folder) return;
+  return folder && conversationId === folder ? folder : undefined;
+}
+function decode(record: HistoryRecord, batch: number, row: number) {
+  if (record.kind !== "message") return;
+  const {message} = record.value;
+  const folder = savedConversationFolder(record.value);
+  if (!folder || !message || typeof message !== "object" || Array.isArray(message)) return;
   const value = message as Record<string, unknown>;
   const mediaPaths = Array.isArray(value.mediaPaths) ? value.mediaPaths.slice(0,8).filter(readerMember) : [];
   const chat: ChatMessage = {

@@ -196,6 +196,26 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   assert.ok(await evaluate("[...document.querySelectorAll('.soc-topbar,.soc-feed-main,.soc-timeline-pages')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
   const timeline=await command('Page.captureScreenshot',{format:'png'});
   await fs.writeFile(path.join(path.dirname(fixture),mode.replace('history','timeline')+'.png'),Buffer.from(timeline.data,'base64'));
+  await click('Dashboard');
+  await click('Saved batches');
+  await wait("document.querySelector('.dash-counts strong')?.textContent===new Intl.NumberFormat().format("+(first?500:10251)+")");
+  assert.equal(await evaluate("document.querySelector('.dash').textContent.includes('Partial import')"),first);
+  assert.equal(await evaluate("/Private fixture value|Fictional profile note|Fictional history row/.test(document.querySelector('.dash').textContent)"),false);
+  if(!first) {
+    for(const [theme,width] of [['light',1320],['dark',900],['dark',375]]) {
+      await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+      await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme},{name:'prefers-reduced-motion',value:'reduce'}]});
+      await evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+      assert.ok(await evaluate("[...document.querySelectorAll('.dash,.dash-counts,.dash-links,.dash-columns')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
+      const shot=await command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(path.dirname(fixture),'dashboard-'+width+'.png'),Buffer.from(shot.data,'base64'));
+    }
+    await command('Emulation.setDeviceMetricsOverride',{width:600,height:820,deviceScaleFactor:1,mobile:false});
+    await evaluate("document.querySelector('.dash-bars button').click();true");
+    await wait("document.querySelectorAll('.dash-bars [role=img]').length===12");
+  }
+  await evaluate("document.querySelector('.dash-links button').click();true");
+  await expectRow(first ? 499 : 10249);
   const change=async(selector,value)=>evaluate(`(()=>{
     const field=document.querySelector(${JSON.stringify(selector)});
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,${JSON.stringify(value)});
@@ -204,6 +224,10 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   })()`);
   if (!first) {
     await click('Next');
+    await expectRow(10224);
+    await click('Dashboard');
+    await wait("!!document.querySelector('.dash-links button')");
+    await evaluate("document.querySelector('.dash-links button').click();true");
     await expectRow(10224);
     await click('View source');
     await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional history row 10224'");
@@ -250,6 +274,10 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
       await fs.writeFile(path.join(path.dirname(fixture),'messages-'+theme+'.png'),Buffer.from(shot.data,'base64'));
     }
     await click('Next');
+    await expectText('Fictional message 24');
+    await click('Dashboard');
+    await wait("document.querySelector('.dash-links strong')?.textContent==='Weekend plans'");
+    await evaluate("document.querySelector('.dash-links button').click();true");
     await expectText('Fictional message 24');
     await click('View source');
     await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional message 24'");

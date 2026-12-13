@@ -48,6 +48,8 @@ export async function verifyIndexRestart({mode, evaluate, command, invoke, bundl
     input.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
   await click('Unlock');
+  await wait("!!document.querySelector('.dash-counts')");
+  await evaluate("document.querySelector('.dash-counts button').click();true");
   await wait("document.body.textContent.includes('Fictional index row')");
   await evaluate("Array.from(document.querySelectorAll('.soc-nav button')).find(b=>b.textContent.includes('Search library')).click();true");
   await wait("!!document.querySelector('.soc-local-search summary')");

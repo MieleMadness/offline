@@ -1,5 +1,6 @@
-import {useEffect, useMemo, useRef, useState} from "react";
+import {useContext, useEffect, useMemo, useRef, useState} from "react";
 import SavedPages from "./SavedPages";
+import {RecentContext, useVisit} from "../recent";
 import {useSavedScan} from "./useSavedScan";
 import {ArrowDownUp, CalendarDays, ChevronDown, Image as ImageIcon} from "lucide-react";
 import {formatNumber} from "../archive";
@@ -26,7 +27,8 @@ function ScanError({retry}: {retry: () => void}) {
 export default function SavedTimeline({owner, snapshot, workspaceKey, sourceSha256, query, sourceZip, initialPost, onHistory}:
   HistoryWorkspace & Display & {sourceSha256?: string}) {
   const {active,refresh} = useSavedScan({owner,snapshot,workspaceKey},sourceSha256,query,scanTimeline);
-  const [year, setYear] = useState(initialPost?.year ?? "all");
+  const {initial} = useContext(RecentContext);
+  const [year, setYear] = useState(initialPost?.year ?? (initial?.view === "feed" ? initial.year : "all"));
   const [oldest, setOldest] = useState(initialPost?.oldest ?? false);
   const [mediaOnly, setMediaOnly] = useState(initialPost?.mediaOnly ?? false);
   const [restore, setRestore] = useState(initialPost);
@@ -113,6 +115,9 @@ function TimelinePages({store, index, year, mediaOnly, oldest, query, sourceZip,
     top.current?.scrollIntoView({block:"start"});
   }
 
+  const row = current?.posts?.[0];
+  useVisit(row ? {view:"feed", year, mediaOnly, query,
+    saved:{batch:row.batch, row:row.row, year, mediaOnly, oldest, query}} : undefined);
   if (!ordered.length) return <p role="status" className="soc-timeline-note">No saved posts match. Try another year, clear the search or turn off the media filter.</p>;
   if (current?.error) return <ScanError retry={retry}/>;
   const rows = current?.posts;
