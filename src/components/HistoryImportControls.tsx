@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState} from "react";
 import {open} from "@tauri-apps/plugin-dialog";
-import {FolderOpen, Pause, Play} from "lucide-react";
+import {Files, FolderOpen, Pause, Play} from "lucide-react";
 import {formatNumber} from "../archive";
 import {historyImportError, importHistory, type HistoryWorkspace} from "../history-run";
 import {HISTORY_READER_REVISION, parseReaderCursor} from "../history-receipt";
@@ -17,6 +17,8 @@ interface Props extends ImportProps {
   saved?: HistoryManifest;
   ready: boolean;
   refresh: () => void;
+  onReview: () => void;
+  reviewRef: React.Ref<HTMLButtonElement>;
 }
 
 type Phase = "choose" | "verify" | "read" | "pause" | "cancel";
@@ -35,7 +37,7 @@ function filesDone(manifest: HistoryManifest, owner: string, epoch: string) {
   catch { return; }
 }
 
-export default function HistoryImportControls({owner,snapshot,workspaceKey,sourceSha256,saved,ready,begin,finish,refresh}: Props) {
+export default function HistoryImportControls({owner,snapshot,workspaceKey,sourceSha256,saved,ready,begin,finish,refresh,onReview,reviewRef}: Props) {
   const pending = useRef<{stop: AbortController; pause: boolean; release: () => void} | null>(null);
   const [phase,setPhase] = useState<Phase>();
   const [live,setLive] = useState<HistoryManifest>();
@@ -139,5 +141,8 @@ export default function HistoryImportControls({owner,snapshot,workspaceKey,sourc
         <button type="button" disabled={!ready} onClick={()=>void start(true)}>Import one batch</button>
       </>}
     </div>}
+    {current && eligible && ready && !phase && <button type="button" ref={reviewRef} className="soc-timeline-link" onClick={onReview}>
+      <Files size={16} aria-hidden="true"/>Review possible duplicates
+    </button>}
   </section>;
 }

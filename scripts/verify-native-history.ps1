@@ -57,6 +57,14 @@ if ($InProcess) {
                 if ($_ -eq 0) { $post.view_count=1875; $post.like_count=0; $post.comment_count=8 }
                 if ($_ -eq 10249) { $post.view_count=500; $post.like_count=47; $post.share_count=3 }
                 if ($_ -lt 10250) { $post.timestamp = 1609459200 + $_ * 3600 }
+                # 26 groups across two ZIP entries. The newest spans two comparison pages.
+                if (($_ -ge 600 -and $_ -le 625) -or ($_ -ge 1600 -and $_ -le 1650)) {
+                    $original = if ($_ -lt 1000) { $_ } else { [Math]::Min(625, $_ - 1000) }
+                    $post.text="Fictional field journal, day $($original - 599). We took the riverside trail home."
+                    $post.author="Avery Hart"
+                    $post.timestamp=1609459200 + $original * 3600
+                    $post.share_count = if ($_ -lt 1000) { 0 } else { 2 }
+                }
                 if ($_ -eq 499) { $post.timestamp = 1609459200 + 500 * 3600 }
                 $post
             })
@@ -73,7 +81,8 @@ if ($InProcess) {
                 @{title="Fictional profile note $_"; value="Private fixture value $_"; timestamp=1700000000 + $_}
             })
             $items=[ordered]@{
-                'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
+                'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ($rows[0..999]) -Compress -Depth 4))
+                'posts/your_posts_4.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject ($rows[1000..10250]) -Compress -Depth 4))
                 'posts/your_posts_2.json'=[Text.Encoding]::UTF8.GetBytes('{malformed')
                 'posts/your_posts_3.html'=[byte[]]@(255,254,253)
                 'personal_information/profile.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $account -Compress -Depth 4))
@@ -110,7 +119,9 @@ try {
             $stderr=Join-Path $qaRoot "$phase.log"
             $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
             try {
-                if (!$owned.WaitForExit(150000)) { throw 'Workspace test timed out' }
+                # The final process exercises the full import and all saved views.
+                $timeoutMs = if ($phase -eq 'history-resume') { 360000 } else { 150000 }
+                if (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
                 $owned.WaitForExit()
                 if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
                     throw "Workspace test failed with exit code $($owned.ExitCode)"
@@ -123,7 +134,7 @@ try {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {
-                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark','dashboard-1320','dashboard-900','dashboard-375','engagement-1320','engagement-900','engagement-375') {
+                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark','dashboard-1320','dashboard-900','dashboard-375','engagement-1320','engagement-900','engagement-375','review-list','review-comparison','review-narrow') {
                         Copy-Item -LiteralPath (Join-Path $qaRoot "$screen.png") -Destination $folder.FullName
                     }
                 }

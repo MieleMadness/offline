@@ -1,6 +1,6 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.44.0 (unreleased)
+## 04 · Resumable history imports · v0.45.0 (unreleased)
 
 [0.44.0 verification](https://github.com/MieleMadness/offline/actions/runs/49162383312) passed on [the engagement review](https://github.com/MieleMadness/offline/pull/53), following [verified 0.43.0](https://github.com/MieleMadness/offline/actions/runs/49159983981). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
@@ -14,7 +14,7 @@
 - [x] Show [explicit post engagement](IMPORT_FORMATS.md#post-engagement-and-account-activity) for preview and saved records with coverage and highest values. Separate profile activity from post metrics.
 - [ ] Validate additional creator export layouts with consented, anonymized examples. Keep missing metrics unknown.
 - [x] [Design duplicate review](DUPLICATE_REVIEW.md) with source-by-source comparison, intentional repeats and unchanged dashboard totals.
-- [ ] Implement and test the proposed read-only duplicate review on saved posts and messages. Keep every original occurrence.
+- [x] Implement [read-only duplicate review](DUPLICATE_REVIEW.md) for saved posts and messages. Keep every original occurrence, compare engagement and restore the exact source on return. Dismissals last only for the open review.
 - [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
 
 ### Windows verification for 0.44.0

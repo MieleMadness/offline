@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {lazy, Suspense, useEffect, useRef, useState} from "react";
 import {ChevronLeft, ChevronRight} from "lucide-react";
 import {formatNumber} from "../archive";
 import {dateLabel} from "../social-model";
@@ -6,6 +6,9 @@ import {HistoryStore, type HistoryBatch} from "../history-store";
 import {HISTORY_VISIBLE_RECORDS, historyDiagnosticText, historyRecordView} from "../history-view";
 import type {Position} from "../saved-pages";
 import HistoryImportControls, {type ImportProps} from "./HistoryImportControls";
+import "./duplicate-review.css";
+
+const DuplicateReview = lazy(() => import("./DuplicateReview"));
 
 export default function HistoryBrowser(props: ImportProps & {
   fromSearch: boolean; onSearch: () => void;
@@ -14,6 +17,9 @@ export default function HistoryBrowser(props: ImportProps & {
   const {owner, snapshot, workspaceKey} = props;
   const [position, setPosition] = useState({batch: props.initialRow?.batch ?? 0,
     offset: Math.floor((props.initialRow?.row ?? 0) / HISTORY_VISIBLE_RECORDS) * HISTORY_VISIBLE_RECORDS});
+  const [review, setReview] = useState(false);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const returnToReview = useRef(false);
   const targetRow = useRef<HTMLLIElement>(null);
   const focusRow = useRef(!!props.initialRow);
   const [retry, setRetry] = useState(0);
@@ -44,6 +50,10 @@ export default function HistoryBrowser(props: ImportProps & {
   }, [owner, snapshot, workspaceKey, position.batch, context]);
 
   useEffect(() => {
+    if (!review && current && returnToReview.current) {
+      returnToReview.current = false;
+      reviewButton.current?.focus();
+    }
     if (current?.batch && focusRow.current) {
       focusRow.current = false;
       targetRow.current?.focus({preventScroll: true});
@@ -52,7 +62,7 @@ export default function HistoryBrowser(props: ImportProps & {
     if (current?.batch && focusBatch.current && sourceHeading.current) {
       focusBatch.current = false; sourceHeading.current.focus();
     }
-  }, [current]);
+  }, [current, review]);
 
   function chooseBatch(index: number) {
     if (index === position.batch) sourceHeading.current?.focus();
@@ -63,6 +73,13 @@ export default function HistoryBrowser(props: ImportProps & {
   function moveRecords(offset: number) {
     setPosition(value => ({...value, offset})); setRevealed({context: "", rows: new Set()});
   }
+  if (review) return <Suspense fallback={<p role="status">Opening review…</p>}>
+    <DuplicateReview workspace={props} source={props.sourceSha256} onClose={() => {
+      returnToReview.current = true;
+      setRetry(value => value + 1);
+      setReview(false);
+    }}/>
+  </Suspense>;
   const rows = batch?.records.slice(position.offset, position.offset + HISTORY_VISIBLE_RECORDS) ?? [];
   return <section className="soc-content soc-history-page" aria-labelledby="saved-history-title">
     <div className="soc-page-heading"><h1 id="saved-history-title">Saved history<span>.</span></h1>
@@ -73,6 +90,7 @@ export default function HistoryBrowser(props: ImportProps & {
         <button type="button" className="soc-timeline-link" onClick={props.onMessages}>View saved conversations</button>
       </div>}</div>
     {!current?.error && <HistoryImportControls {...props} ready={!!current} saved={batch?.manifest}
+      reviewRef={reviewButton} onReview={() => { setRevealed({context:"",rows:new Set()}); setReview(true); }}
       refresh={() => setRetry(value => value + 1)}/>}
     {!current ? <p role="status" className="soc-soft-caption">Opening encrypted history…</p> :
       current.error ? <div className="soc-history-error" role="alert"><p>{current.error}</p>

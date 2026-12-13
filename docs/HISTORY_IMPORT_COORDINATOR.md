@@ -12,6 +12,12 @@ Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded r
 
 The import stops before the encrypted preview, history metadata and pages exceed 48 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
 
+## Reviewing possible duplicates
+
+Open **Saved history → Review possible duplicates** after saving at least one batch from a verified import. The button is available when importing is paused or finished. You can review without reconnecting the ZIP. Choose a match to see the shared text and each source. **View source** opens the individual saved occurrence. **Back to comparison** returns to its button.
+
+**Keep separate** dismisses a group for the current review. **Undo** restores the most recent dismissal. Leaving the review clears all dismissals. Nothing is merged or deleted. A partial import can gain more matches after resuming. See [comparison rules and memory limits](DUPLICATE_REVIEW.md).
+
 ## Browsing saved posts
 
 In an unlocked profile choose **My timeline → Saved posts**. **Preview** returns to the original sample. **Partial import** means more source material remains to be scanned. You can browse the committed batches before resuming. Text works without reconnecting the ZIP. Use **Connect photos** to see supported local images.
