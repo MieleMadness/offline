@@ -58,10 +58,26 @@ if ($InProcess) {
                 if ($_ -eq 499) { $post.timestamp = 1609459200 + 500 * 3600 }
                 $post
             })
+            # One folder spans reverse-ordered JSON and older HTML. The second shares its title.
+            $messages=@(12000..0 | ForEach-Object {
+                $message=@{sender_name="Morgan"; content="Fictional message $_"; timestamp=1640995200 + $_ * 3600}
+                if ($_ -eq 101) { $message.files=@(@{uri="files/fictional.pdf"}) }
+                $message
+            })
+            $thread=@{title="Weekend plans"; participants=@(@{name="Morgan"}); messages=$messages}
+            $early='<h1>Weekend plans</h1><article class="_a6-g"><div class="_a6-h">Jules</div><div class="_a6-p">Earlier HTML message</div><time datetime="2021-01-01T00:00:00Z">January</time></article><article class="_a6-g"><div class="_a6-h">Jules</div><div class="_a6-p">Undated HTML message</div></article>'
+            $other='{"title":"Weekend plans","messages":[{"sender_name":"Casey","content":"Separate chat","timestamp":1577836800}]}'
             $items=[ordered]@{
                 'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
                 'posts/your_posts_2.json'=[Text.Encoding]::UTF8.GetBytes('{malformed')
                 'posts/your_posts_3.html'=[byte[]]@(255,254,253)
+                'messages/inbox/morgan_group/message_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $thread -Compress -Depth 5))
+                'messages/inbox/morgan_group/message_2.html'=[Text.Encoding]::UTF8.GetBytes($early)
+                'messages/inbox/casey_group/message_1.json'=[Text.Encoding]::UTF8.GetBytes($other)
+            }
+            foreach ($n in 1..24) {
+                $chat=@{title="Book club $n"; messages=@(@{sender_name="Avery"; content="Club note $n"; timestamp=1500000000 - $n})}
+                $items["messages/inbox/club_$n/message_1.json"]=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $chat -Compress -Depth 4))
             }
             foreach ($pair in $items.GetEnumerator()) {
                 $stream=$historyZip.CreateEntry($pair.Key,[IO.Compression.CompressionLevel]::NoCompression).Open()
@@ -100,6 +116,11 @@ try {
             if ($ScreenshotDirectory -and $phase -ne 'workspace') {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
+                if ($phase -eq 'history-resume') {
+                    foreach ($screen in 'messages-light','messages-dark') {
+                        Copy-Item -LiteralPath (Join-Path $qaRoot "$screen.png") -Destination $folder.FullName
+                    }
+                }
                 if ($phase -like 'history-*') {
                     Copy-Item -LiteralPath (Join-Path $qaRoot ($phase.Replace('history','timeline')+'.png')) -Destination $folder.FullName
                 }

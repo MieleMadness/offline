@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.41.0 · Browse saved conversations (unreleased)
+
+- Browse all committed messages in chronological pages of 25. Join numbered HTML and JSON parts by conversation folder. Keep identically titled chats from different folders separate.
+- Search saved chats by name, participant, sender or message text. Filter by year and attachments, change sort direction and jump to a page or the original saved record. Open search results in the full conversation.
+- Share authenticated batch reads, checkpoint checks and cancellation with the timeline. Keep ungrouped legacy records available in Saved history.
+- Extend Windows restart checks to a 12,003-message conversation and a separate chat with the same name.
+
 ## v0.40.0 · Browse saved posts by date (unreleased)
 
 - Browse all committed posts in an unlocked profile, including partial imports. Choose newest or oldest first. Ties stay in source order and undated posts come last.

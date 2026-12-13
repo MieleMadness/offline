@@ -1156,3 +1156,55 @@ button:disabled { cursor: not-allowed; }
 }
 .soc-timeline-link:hover { color: var(--accent-hover); }
 .soc-history-page button.soc-timeline-link { margin-top: 12px; }
+
+.soc-history-views { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.soc-saved-messages .soc-thread-list { position: relative; }
+.soc-saved-messages .soc-thread-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 12px;
+}
+.soc-saved-messages .soc-thread-title button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  border-radius: 8px;
+}
+.soc-saved-messages .soc-thread-title button:not(:disabled):hover { background: var(--accent-soft); }
+.soc-saved-messages .soc-thread-title button:disabled { opacity: .5; }
+.soc-saved-messages .soc-chat-top { flex: 0 0 auto; min-height: 72px; }
+.soc-saved-messages .soc-chat-top strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.soc-saved-messages .soc-feed-filters, .soc-saved-messages .soc-timeline-pages {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 10px 16px;
+  gap: 8px;
+}
+.soc-saved-messages .soc-select-wrap select { appearance: auto; }
+.soc-saved-messages .soc-timeline-pages { font-size: 13px; border-bottom: 1px solid var(--border); }
+.soc-saved-messages .soc-timeline-pages:focus { outline-offset: -2px; }
+.soc-saved-messages .soc-timeline-pages input { width: 5.7em; }
+.soc-saved-messages .soc-chat-messages { padding: 8px 20px; }
+.soc-saved-messages .soc-chat-date { margin: 10px 0 16px; }
+.soc-saved-messages .soc-message-label strong { overflow-wrap: anywhere; }
+.soc-saved-messages .soc-message-bubble { font-size: 14px; }
+.soc-saved-messages .soc-message-main .soc-timeline-link { font-size: 12px; }
+.soc-saved-messages .soc-message-main:focus-within .soc-message-bubble { outline: 2px solid var(--focus); }
+.soc-message-actions { display: flex; gap: 0 14px; flex-wrap: wrap; }
+.soc-saved-messages .soc-thread-preview, .soc-saved-messages .soc-message-label strong,
+.soc-saved-messages .soc-chat-top div span, .soc-saved-messages .soc-chat-date { font-size: 12px; }
+.soc-saved-messages .soc-thread-line strong { font-size: 14px; }
+.soc-saved-messages .soc-chat .soc-timeline-note { padding: 12px 18px; }
+@media (max-width: 1000px) {
+  .soc-saved-messages .soc-inbox { display: block; height: auto; min-height: 0; }
+  .soc-saved-messages .soc-thread-list { max-height: 220px; border: 0; border-bottom: 1px solid var(--border); }
+  .soc-saved-messages .soc-chat { height: max(580px, 72vh); }
+}

@@ -37,16 +37,22 @@ const harness = `
     };
     window.verifyRows=async()=>{
       const store=await HistoryStore.open(owner,snapshot,key);
-      let ordinal=0;
+      let ordinal=0, messages=0;
       const {manifest}=await store.checkpoint();
       for(let index=0;index<manifest.pages;index++){
         const rows=await store.page(index);
         for(const row of rows){
+          if(row.kind==="message") {
+            if(row.value.sourcePath.endsWith("morgan_group/message_1.json") &&
+                row.value.message.text!=="Fictional message "+(12000-row.sourceOrdinal)) throw Error("Wrong message position");
+            messages++;
+            continue;
+          }
           if(row.sourceOrdinal!==ordinal || row.value.text!=="Fictional history row "+ordinal) throw Error("Missing or duplicate history record");
           ordinal++;
         }
       }
-      return ordinal;
+      return [ordinal,messages];
     };
     window.chooseFixture=path;
     window.gateDigest=()=>{
@@ -151,8 +157,8 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     await click('Resume import');
     await wait(state+"?.includes('Source scan ended')");
     await wait("!!document.querySelector('.soc-history-batches')");
-    assert.deepEqual(await evaluate('inspectHistory()'),[23,10251,true,1,1]);
-    assert.equal(await evaluate('verifyRows()'),10251);
+    assert.deepEqual(await evaluate('inspectHistory()'),[74,22279,true,1,1]);
+    assert.deepEqual(await evaluate('verifyRows()'),[10251,12028]);
     assert.equal(await evaluate('!!'+button('Resume import')),false);
     await click('Next batch');
     await wait("document.querySelector('[data-history-row] .soc-history-body')?.textContent==='Fictional history row 500'");
@@ -209,6 +215,69 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     await wait("document.activeElement.textContent==='View source'");
     assert.equal(await evaluate("document.querySelector('select[aria-label^=Sort]').value"),'oldest');
     assert.equal(await evaluate("document.querySelector('input[type=search]').value"),'ROW 10249');
+    await click('View source');
+    await click('View saved conversations');
+    const firstMessage="document.querySelector('.soc-saved-messages .soc-message-bubble p')?.textContent";
+    const expectText=text=>wait(firstMessage+"==="+JSON.stringify(text));
+    await expectText('Earlier HTML message');
+    const threadSelector='.soc-saved-messages .soc-thread';
+    assert.equal(await evaluate("document.querySelectorAll('.soc-saved-messages .soc-message').length"),25);
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('${threadSelector} strong')].slice(0,2).map(el=>el.textContent)`),
+      ['Weekend plans','Weekend plans']);
+    for(const theme of ['dark','light']){
+      await command('Emulation.setDeviceMetricsOverride',{width:theme==='dark'?600:1360,height:950,deviceScaleFactor:1,mobile:false});
+      await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+      await evaluate("document.querySelector('.soc-scroll').scrollTop=0;new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+      assert.ok(await evaluate("[...document.querySelectorAll('.soc-saved-messages,.soc-chat,.soc-chat-messages,.soc-timeline-pages')].every(el=>el.scrollWidth<=el.clientWidth+1)"));
+      const shot=await command('Page.captureScreenshot',{format:'png'});
+      await fs.writeFile(path.join(path.dirname(fixture),'messages-'+theme+'.png'),Buffer.from(shot.data,'base64'));
+    }
+    await click('Next');
+    await expectText('Fictional message 24');
+    await click('View source');
+    await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional message 24'");
+    await click('Back to saved message');
+    await expectText('Fictional message 24');
+    await wait("document.activeElement.textContent==='View source'");
+    assert.equal(await evaluate("document.querySelector('.soc-timeline-pages input').value"),'2');
+    await change('.soc-timeline-pages input','481');
+    await click('Go');
+    await expectText('Fictional message 11999');
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.soc-message-bubble p')].map(el=>el.textContent)"),
+      ['Fictional message 11999','Fictional message 12000','Undated HTML message']);
+    await change('[aria-label="Sort saved messages"]','newest');
+    await expectText('Fictional message 12000');
+    await change('[aria-label="Filter saved messages by year"]','unknown');
+    await expectText('Undated HTML message');
+    await change('[aria-label="Filter saved messages by year"]','all');
+    await expectText('Fictional message 12000');
+    await evaluate("document.querySelector('.soc-saved-messages input[type=checkbox]').click();true");
+    await expectText('Fictional message 101');
+    assert.equal(await evaluate("document.querySelectorAll('.soc-message').length"),1);
+    await evaluate("document.querySelector('[aria-label=\"Next conversations\"]').click();true");
+    await expectText('Club note 24');
+    await evaluate("document.querySelector('[aria-label=\"Previous conversations\"]').click();true");
+    await expectText('Earlier HTML message');
+    await evaluate(`document.querySelectorAll('${threadSelector}')[1].click();true`);
+    await expectText('Separate chat');
+    assert.equal(await evaluate("document.querySelectorAll('.soc-message').length"),1);
+    await change('input[placeholder="Search saved messages"]','Fictional message 11999');
+    await expectText('Fictional message 11999');
+    await click('Show in conversation');
+    await wait("document.activeElement.closest('.soc-message')?.querySelector('.soc-message-bubble p')?.textContent==='Fictional message 11999'");
+    assert.equal(await evaluate("document.querySelector('.soc-timeline-pages input').value"),'481');
+    assert.equal(await evaluate("document.querySelectorAll('.soc-message').length"),3);
+    await change('input[placeholder="Search saved messages"]','EARLIER HTML');
+    await expectText('Earlier HTML message');
+    assert.equal(await evaluate(`document.querySelectorAll('${threadSelector}').length`),1);
+    await click('Preview');
+    await wait("!!document.querySelector('.soc-chat-filters')");
+    assert.equal(await evaluate("document.body.textContent.includes('Earlier HTML message')"),false);
+    await click('Saved messages');
+    await expectText('Earlier HTML message');
+    await click('Lock preview');
+    await wait("!!document.querySelector('.soc-vault-form input')");
+    assert.equal(await evaluate("document.body.textContent.includes('Earlier HTML message')"),false);
   } else {
     // Hold one real encrypted read across lock, then release it after the view is gone.
     await evaluate(`(()=>{

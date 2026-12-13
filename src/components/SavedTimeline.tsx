@@ -1,5 +1,7 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {ArrowDownUp, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Image as ImageIcon} from "lucide-react";
+import SavedPages from "./SavedPages";
+import {useSavedScan} from "./useSavedScan";
+import {ArrowDownUp, CalendarDays, ChevronDown, Image as ImageIcon} from "lucide-react";
 import {formatNumber} from "../archive";
 import {HistoryStore} from "../history-store";
 import type {HistoryWorkspace} from "../history-run";
@@ -13,7 +15,6 @@ interface Display {
   initialPost?: TimelineBookmark;
   onHistory: (position?: TimelineBookmark) => void;
 }
-type Scan = {store: HistoryStore; index: TimelineIndex | null};
 
 function ScanError({retry}: {retry: () => void}) {
   return <div role="alert" className="soc-timeline-note">
@@ -24,36 +25,11 @@ function ScanError({retry}: {retry: () => void}) {
 
 export default function SavedTimeline({owner, snapshot, workspaceKey, sourceSha256, query, sourceZip, initialPost, onHistory}:
   HistoryWorkspace & Display & {sourceSha256?: string}) {
-  const [retry, setRetry] = useState(0);
+  const {active,refresh} = useSavedScan({owner,snapshot,workspaceKey},sourceSha256,query,scanTimeline);
   const [year, setYear] = useState(initialPost?.year ?? "all");
   const [oldest, setOldest] = useState(initialPost?.oldest ?? false);
   const [mediaOnly, setMediaOnly] = useState(initialPost?.mediaOnly ?? false);
   const [restore, setRestore] = useState(initialPost);
-  const needle = query.trim().toLocaleLowerCase();
-  // Do not render a previous query or owner's results while the next effect starts.
-  const task = useMemo(() => ({owner, snapshot, workspaceKey, sourceSha256, needle, retry}),
-    [owner, snapshot, workspaceKey, sourceSha256, needle, retry]);
-  const [result, setResult] = useState<{task: typeof task; scan?: Scan; error?: boolean; progress?: string}>();
-  const active = result?.task === task ? result : undefined;
-  const refresh = () => setRetry(value => value + 1);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const {signal} = controller;
-    const timer = setTimeout(async () => {
-      try {
-        const store = await HistoryStore.open(task.owner, task.snapshot, task.workspaceKey, signal);
-        const index = await scanTimeline(store, task.sourceSha256, task.needle, signal, (done, pages) => {
-          if (done % 16 === 0 && !signal.aborted) setResult({task, progress: formatNumber(done) + " of " + formatNumber(pages) + " batches"});
-        });
-        if (!signal.aborted) setResult({task, scan: {store, index}});
-      } catch {
-        if (!signal.aborted) setResult({task, error:true});
-      }
-    }, task.needle ? 250 : 0);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [task]);
-
   // Page selection consumes the bookmark once. Later searches start on page one.
   useEffect(() => { if (active?.scan) setRestore(undefined); }, [active?.scan]);
 
@@ -103,13 +79,11 @@ function TimelinePages({store, index, year, mediaOnly, oldest, query, sourceZip,
   const [start] = useState(() => initialPost && initialPost.query === query
     ? ordered.findIndex(row => row.batch === initialPost.batch && row.row === initialPost.row) : -1);
   const [page,setPage] = useState(Math.max(0,Math.floor(start / TIMELINE_PAGE_SIZE)));
-  const [draft,setDraft] = useState(String(page+1));
   const restoreSource = useRef(start >= 0);
   const sourceButton = useRef<HTMLButtonElement>(null);
   const [result,setResult] = useState<{page: number; posts?: TimelinePost[]; error?: boolean}>();
   const top = useRef<HTMLElement>(null);
   const current = result?.page === page ? result : undefined;
-  const count = Math.ceil(ordered.length / TIMELINE_PAGE_SIZE);
   const first = page * TIMELINE_PAGE_SIZE;
 
   useEffect(()=>{
@@ -134,36 +108,21 @@ function TimelinePages({store, index, year, mediaOnly, oldest, query, sourceZip,
 
   function jump(next: number) {
     restoreSource.current = false;
-    if (!Number.isInteger(next) || next < 0 || next >= count) return;
-    setPage(next); setDraft(String(next+1));
+    setPage(next);
     top.current?.focus({preventScroll:true});
     top.current?.scrollIntoView({block:"start"});
   }
 
   if (!ordered.length) return <p role="status" className="soc-timeline-note">No saved posts match. Try another year, clear the search or turn off the media filter.</p>;
   if (current?.error) return <ScanError retry={retry}/>;
-  const controls = <>
-    <button type="button" disabled={!page} onClick={()=>jump(page-1)}><ChevronLeft size={16} aria-hidden="true"/>Previous</button>
-    <button type="button" disabled={page+1>=count} onClick={()=>jump(page+1)}>Next<ChevronRight size={16} aria-hidden="true"/></button>
-  </>;
   const rows = current?.posts;
   return <>
-    <nav className="soc-timeline-pages" ref={top} tabIndex={-1} aria-label="Saved timeline pages">
-      <span role="status">{formatNumber(first+1)}–{formatNumber(Math.min(first+TIMELINE_PAGE_SIZE, ordered.length))} of {formatNumber(ordered.length)}</span>
-      {count>1 && <>
-        <form onSubmit={event=>{event.preventDefault();jump(Number(draft)-1);}}>
-          <label>Page <input type="number" min={1} max={count} step={1} required value={draft}
-            onChange={event=>setDraft(event.target.value)}/></label>
-          <span>of {formatNumber(count)}</span><button type="submit">Go</button>
-        </form>
-        {controls}
-      </>}
-    </nav>
+    <SavedPages label="Saved timeline pages" top={top} page={page} length={ordered.length} onPage={jump}/>
     {rows ? <div key={page} className="soc-feed-list">
       <TimelinePosts posts={rows.map(row=>row.post)} query={query} sourceZip={sourceZip}
         sourceIndex={start-first} sourceRef={sourceButton}
         onSource={i=>onHistory({batch:rows[i]!.batch,row:rows[i]!.row,year,mediaOnly,oldest,query})}/>
-      {count>1 && <nav className="soc-timeline-pages" aria-label="Continue saved timeline">{controls}</nav>}
+      <SavedPages label="Continue saved timeline" page={page} length={ordered.length} onPage={jump} compact/>
     </div> : <p role="status">Opening posts…</p>}
   </>;
 }
