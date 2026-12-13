@@ -10,7 +10,8 @@ Built on [verified 0.42.0](https://github.com/MieleMadness/offline/commit/44b4ab
 - [x] [Browse saved conversations](HISTORY_IMPORT_COORDINATOR.md#browsing-saved-conversations) by date. Join split HTML and JSON files by folder, separate identically titled chats, search message bodies and people, filter by year or attachments, open matches in context and return from the source record with focus restored.
 - [x] [Search saved batches](HISTORY_IMPORT_COORDINATOR.md#searching-the-saved-library) across posts, conversations and account records in the active profile. Page every match, preserve source navigation, collapse title-only hits by conversation folder and conceal individual account results by default.
 - [x] Open populated profiles on a dashboard with separate preview and saved totals, monthly activity, direct conversation and timeline links, connected photos and session-only recent shortcuts.
-- [ ] Compare paired HTML, JSON and mixed exports for the same fictional account. Check Unicode, missing dates, repeated content across files and provenance before reconciling duplicates.
+- [x] Compare paired HTML, JSON and mixed exports for the same fictional account. Check Unicode, missing dates, repeated content across files and provenance before reconciling duplicates.
+- [ ] Design duplicate review that preserves each source and keeps intentional repeats.
 - [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
 
 ## v0.38.0 · Resume bounded photo searches (unreleased)

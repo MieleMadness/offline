@@ -1,4 +1,4 @@
-//! Read-only batch producer. Not yet wired to the encrypted importer or browsing UI.
+//! Read-only batch producer for encrypted imports.
 use super::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -257,6 +257,113 @@ mod tests {
             assert!(count < 100);
         }
         (records, diagnostics, count)
+    }
+
+    // Compare the same fictional account at the preview and paged-reader boundaries.
+    // Deliberately keep equal records in separate documents, including a split thread.
+    fn paired_export(html: [bool; 4]) -> Vec<u8> {
+        let mut files = vec![];
+        for (i, stem) in ["posts/your_posts_1", "messages/inbox/湖/message_1",
+            "comments/comments", "messages/inbox/湖/message_2"].iter().enumerate() {
+            let count = if i == 0 { 501 } else { 2 };
+            let mut cards = String::from("<h1>Weekend plans</h1>");
+            let mut rows = vec![];
+            for ordinal in 0..count {
+                let body = if ordinal == 0 { "Zoë & 橋 🌿\nDeux".to_owned() } else { format!("Note {ordinal}") };
+                let mut row = match i {
+                    0 => serde_json::json!({"author":"Renée","data":[{"post":body}]}),
+                    2 => serde_json::json!({"title":"Renée","value":body}),
+                    _ => serde_json::json!({"sender_name":"Renée","content":body}),
+                };
+                let mut time = "";
+                if ordinal == 0 {
+                    row["timestamp_ms"] = serde_json::json!(1609459200000_i64);
+                    time = r#"<time datetime="2021-01-01T00:00:00Z">Jan</time>"#;
+                }
+                let escaped = body.replace('&', "&amp;").replace('\n', "<br>");
+                cards.push_str(&format!(r#"<article class="_a6-g"><div class="_a6-h">Renée</div><div class="_a6-p">{escaped}</div>{time}</article>"#));
+                rows.push(row);
+            }
+            let value = match i {
+                0 => serde_json::json!({"posts_v2":rows}),
+                2 => serde_json::json!({"comments_v2":rows}),
+                _ => serde_json::json!({"title":"Weekend plans","messages":rows}),
+            };
+            files.push(if html[i] { (format!("{stem}.html"), cards.into_bytes()) }
+                else { (format!("{stem}.json"), serde_json::to_vec(&value).unwrap()) });
+        }
+        fixture(files)
+    }
+
+    #[test]
+    fn paired_exports_preserve_meaning_multiplicity_and_exact_source_across_resume() {
+        let mut baseline = None;
+        let mut all_ids = HashSet::new();
+        for formats in [[false; 4], [true; 4], [false,true,true,false]] {
+            let bytes = paired_export(formats);
+            let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+            assert_eq!(preview.html_files_read, formats.iter().filter(|&&html| html).count());
+            assert_eq!((preview.posts.len(), preview.conversations.len(), preview.data_categories.len()), (501,1,1));
+            assert_eq!(preview.conversations[0].messages.len(), 4);
+            let mut cursor = None;
+            let mut canonical = vec![];
+            let mut ordinals = [0;4];
+            let mut pages = 0;
+            loop {
+                let result = page(&bytes, cursor.as_deref()).unwrap();
+                pages += 1;
+                assert_eq!(result.diagnostic, None);
+                let doc = result.document.unwrap();
+                let entry = doc.entry_index;
+                assert_eq!(doc.format, if formats[entry] {"HTML"} else {"JSON"});
+                assert_eq!(doc.source_path, ZipArchive::new(Memory::new(&bytes)).unwrap().by_index(entry).unwrap().name());
+                for row in result.records {
+                    assert!(all_ids.insert(row.id));
+                    assert_eq!(row.source_ordinal, ordinals[entry]);
+                    ordinals[entry] += 1;
+                    let v = row.value;
+                    let legacy_id = format!("{}#{}", doc.source_path, row.source_ordinal);
+                    let actual = match row.kind {
+                        "post" => {
+                            assert_eq!(v["sourcePath"], doc.source_path);
+                            let post = preview.posts.iter().find(|p| p.id == legacy_id).unwrap();
+                            assert_eq!(v, serde_json::json!(post));
+                            (&v["author"], &v["text"], &v["timestamp"])
+                        }
+                        "message" => {
+                            assert_eq!(v["sourcePath"], doc.source_path);
+                            let chat = &preview.conversations[0];
+                            assert_eq!(v["conversationId"], "messages/inbox/湖");
+                            assert_eq!(v["title"], chat.title);
+                            let message = chat.messages.iter().find(|m| m.id == legacy_id).unwrap();
+                            assert_eq!(v["message"], serde_json::json!(message));
+                            let m = &v["message"];
+                            (&m["sender"], &m["text"], &m["timestamp"])
+                        }
+                        "data" => {
+                            let item = &v["record"];
+                            assert_eq!(v["categoryId"], "engagement");
+                            assert_eq!(item["sourcePath"], doc.source_path);
+                            assert_eq!(*item, serde_json::json!(preview.data_categories[0].records[row.source_ordinal]));
+                            (&item["title"], &item["detail"], &item["timestamp"])
+                        }
+                        _ => unreachable!(),
+                    };
+                    assert_eq!(actual.0, "Renée");
+                    if row.source_ordinal == 0 {
+                        assert_eq!(actual.1, "Zoë & 橋 🌿\nDeux");
+                        assert_eq!(actual.2, 1609459200);
+                    } else { assert!(actual.2.is_null()); }
+                    canonical.push(serde_json::json!([row.kind, entry, row.source_ordinal, actual]));
+                }
+                cursor = result.next_cursor;
+                if cursor.is_none() { break; }
+                assert!(pages < 5);
+            }
+            assert_eq!(pages, 5);
+            assert_eq!(ordinals, [501,2,2,2]);
+            assert_eq!(baseline.get_or_insert_with(||canonical.clone()), &canonical);
+        }
     }
 
     #[test]
