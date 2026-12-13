@@ -296,6 +296,7 @@ fn large_worker_switches() {
         }
         wait();
     };
+    let prior_loads = worker::LOADS.load(Ordering::Relaxed);
     let mut worker = PhotoWorker::start(sources.clone(), a.clone(), bundle).unwrap();
     let text = "a colorful gradient landscape";
     let old = worker.query(text).unwrap();
@@ -341,6 +342,20 @@ fn large_worker_switches() {
     assert!(running.try_result().err().unwrap().contains("cancelled"));
     compare(&report["query"], &receive(worker.query(text).unwrap()));
     println!("return to first source and query {:?}", start.elapsed());
+    assert_eq!(worker::LOADS.load(Ordering::Relaxed) - prior_loads, 1);
+    // The previous archive's member must no longer be accessible.
+    let missing = sources.native_photo(&a, member, 0).unwrap_err();
+    let stale = worker.photo(member, 0).unwrap();
+    loop {
+        match stale.try_result() {
+            Ok(None) => wait(),
+            Ok(Some(_)) => panic!("previous archive still accessible"),
+            Err(error) => {
+                assert_eq!(error, missing);
+                break;
+            }
+        }
+    }
     sources.close_native(&a);
     sources.close_native(&b);
     while ACTIVE.load(Ordering::Acquire) {

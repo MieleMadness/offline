@@ -40,7 +40,23 @@ impl Owner {
 
 // The slot holds data, the channel only wakes the worker. Replacing an obsolete
 // queued request never waits for ZIP I/O, decoding, inference or graph teardown.
-type Slot = Arc<Mutex<Option<Request>>>;
+// Publish the active generation and its single waiting request atomically.
+// An idle switch must also retire the old authority, even with no new request.
+struct Mailbox {
+    owner: Arc<Owner>,
+    pending: Option<Request>,
+}
+type Slot = Arc<Mutex<Mailbox>>;
+
+fn mailbox(owner: &Arc<Owner>) -> Slot {
+    Arc::new(Mutex::new(Mailbox {
+        owner: owner.clone(),
+        pending: None,
+    }))
+}
+
+#[cfg(test)]
+pub(super) static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 // Yield once after decoding a speculative photo, before expensive image inference.
 // Reserve the existing slot for this query, but never hold its lock during inference.
@@ -51,8 +67,8 @@ fn serve_pending_query(
     serve: impl FnOnce(&str, &AtomicBool) -> Output,
 ) {
     let (text, cancelled) = {
-        let pending = slot.lock().expect("worker slot");
-        let Some(request) = pending.as_ref() else {
+        let mailbox = slot.lock().expect("worker slot");
+        let Some(request) = mailbox.pending.as_ref() else {
             return;
         };
         let Input::Query(text) = &request.input else {
@@ -66,48 +82,54 @@ fn serve_pending_query(
     let result = owner
         .check(&cancelled)
         .and_then(|()| serve(&text, &cancelled));
-    let mut pending = slot.lock().expect("worker slot");
-    if pending
+    let mut mailbox = slot.lock().expect("worker slot");
+    if mailbox
+        .pending
         .as_ref()
         .is_some_and(|job| Arc::ptr_eq(&job.cancelled, &cancelled))
     {
-        let request = pending.take().expect("reserved query");
-        drop(pending);
+        let request = mailbox.pending.take().expect("reserved query");
+        drop(mailbox);
         let _ = request.reply.send(result);
     }
 }
 
 fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
-    let mut engine: Option<(Arc<Owner>, PhotoSearch<'_>)> = None;
+    let mut engine: Option<PhotoSearch<'_>> = None;
     loop {
         match wake.recv_timeout(Duration::from_millis(250)) {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
-        if engine.as_ref().is_some_and(|(owner, _)| {
-            owner.stopped.load(Ordering::Acquire) || sources.check_native(&owner.token).is_err()
-        }) {
+        let (owner, job) = {
+            let mut mailbox = slot.lock().expect("worker slot");
+            (mailbox.owner.clone(), mailbox.pending.take())
+        };
+        // The graph only holds the verified model. All archive access goes
+        // through a fresh token, and request data never survives this loop.
+        // A concurrent switch invalidates this snapshot at the next check.
+        if sources.check_native(&owner.token).is_err() {
             engine = None;
+        } else if let Some(search) = &mut engine {
+            if search.token != owner.token {
+                search.token.clone_from(&owner.token);
+            }
         }
-        let Some(job) = slot.lock().expect("worker slot").take() else {
+        let Some(job) = job else {
             continue;
         };
+        debug_assert!(Arc::ptr_eq(&job.owner, &owner));
         let check = |_| job.owner.check(&job.cancelled);
         let result = (|| {
             job.owner.check(&job.cancelled)?;
-            // Switching during the wait can race the idle check above.
-            if engine
-                .as_ref()
-                .is_some_and(|(owner, _)| !Arc::ptr_eq(owner, &job.owner))
-            {
-                engine = None;
-            }
-            let (_, search) = match &mut engine {
-                Some(pair) => pair,
-                None => engine.insert((
-                    job.owner.clone(),
-                    PhotoSearch::load(&sources, &job.owner.token, &bundle, check)?,
-                )),
+            let search = match &mut engine {
+                Some(search) => search,
+                None => {
+                    let search = PhotoSearch::load(&sources, &job.owner.token, &bundle, check)?;
+                    #[cfg(test)]
+                    LOADS.fetch_add(1, Ordering::Relaxed);
+                    engine.insert(search)
+                }
             };
             match job.input {
                 Input::Query(text) => search.query(&text, check),
@@ -152,7 +174,7 @@ impl PhotoWorker {
             token,
             stopped: AtomicBool::new(false),
         });
-        let slot = Slot::default();
+        let slot = mailbox(&owner);
         let worker_slot = slot.clone();
         let registry = owner.sources.clone();
         let (wake, inbox) = mpsc::sync_channel(1);
@@ -167,16 +189,20 @@ impl PhotoWorker {
     /// Archive registration and closure stay with the desktop owner.
     pub fn switch_source(&mut self, token: String) -> Result<(), String> {
         self.owner.sources.check_native(&token)?;
-        self.owner.stopped.store(true, Ordering::Release);
-        self.slot
-            .lock()
-            .map_err(|_| "Native photo worker stopped")?
-            .take();
-        self.owner = Arc::new(Owner {
-            sources: self.owner.sources.clone(),
-            token,
-            stopped: AtomicBool::new(false),
-        });
+        {
+            let mut mailbox = self
+                .slot
+                .lock()
+                .map_err(|_| "Native photo worker stopped")?;
+            self.owner.stopped.store(true, Ordering::Release);
+            mailbox.pending.take();
+            self.owner = Arc::new(Owner {
+                sources: self.owner.sources.clone(),
+                token,
+                stopped: AtomicBool::new(false),
+            });
+            mailbox.owner = self.owner.clone();
+        }
         self.notify()
     }
 
@@ -189,7 +215,7 @@ impl PhotoWorker {
 
     #[cfg(test)]
     pub(crate) fn has_pending(&self) -> bool {
-        self.slot.lock().unwrap().is_some()
+        self.slot.lock().unwrap().pending.is_some()
     }
     pub fn query(&self, text: &str) -> Result<PhotoTicket, String> {
         validate_native_query(text)?;
@@ -224,11 +250,12 @@ impl PhotoWorker {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (reply, result) = mpsc::channel();
         {
-            let mut slot = self
+            let mut mailbox = self
                 .slot
                 .lock()
                 .map_err(|_| "Native photo worker stopped")?;
-            if let Some(job) = slot
+            if let Some(job) = mailbox
+                .pending
                 .as_ref()
                 .filter(|job| !job.cancelled.load(Ordering::Acquire))
             {
@@ -241,7 +268,7 @@ impl PhotoWorker {
                     .reply
                     .send(Err("Background photo deferred for interactive work".into()));
             }
-            *slot = Some(Request {
+            mailbox.pending = Some(Request {
                 owner: self.owner.clone(),
                 input,
                 cancelled: cancelled.clone(),
@@ -300,8 +327,8 @@ mod tests {
         });
         let (wake, _inbox) = mpsc::sync_channel(1);
         let mut worker = PhotoWorker {
+            slot: mailbox(&owner),
             owner,
-            slot: Slot::default(),
             wake,
         };
         assert!(worker.query(&"x".repeat(501)).is_err());
@@ -310,7 +337,7 @@ mod tests {
         assert!(ticket.try_result().unwrap().is_none());
         assert!(worker.query("busy").err().unwrap().contains("full"));
         drop(ticket);
-        let request = worker.slot.lock().unwrap().take().unwrap();
+        let request = worker.slot.lock().unwrap().pending.take().unwrap();
         assert!(worker.owner.check(&request.cancelled).is_err());
 
         let old = worker.query("old").unwrap();
@@ -354,7 +381,7 @@ mod tests {
         drop(obsolete);
         let deliver = || {
             let ticket = worker.photo("photos/0.png", 0).unwrap();
-            let request = worker.slot.lock().unwrap().take().unwrap();
+            let request = worker.slot.lock().unwrap().pending.take().unwrap();
             assert!(request.reply.send(NativeVector::new(vec![0.; 512])).is_ok());
             ticket
         };

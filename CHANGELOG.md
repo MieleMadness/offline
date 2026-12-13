@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Switching photo archives
+
+- Reuse a loaded CPU model when switching registered archives in one worker. Cancel existing tickets, reject old members and release the model when the active source closes.
+
 ## Unreleased · Photo archive comparisons
 
 - Compare decoded pixels and all image and query vector components with Open Photo for three generated images. This developer test leaves the desktop search engine and existing indexes unchanged.

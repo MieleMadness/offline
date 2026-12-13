@@ -1,5 +1,11 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Returning to a verified source
+
+The previous run hit the 300-second limit while switching back after three warm pairs. The mailbox now publishes the active owner and the waiting request under one lock. Each request validates its generation and current source. Decoded photos and query results remain request-local. Closing the active token still retires the session when idle. A switch during an incomplete model load can still cancel that load.
+
+The first Windows debug repeat of large_worker_switches passed in 139.79 seconds with the original deadline. It loaded one model, completed three 24 MP pairs in 25.59–27.25 seconds each and returned to the first archive with a verified query in 1.06 seconds. The regression test checks that the previous archive's photo is unavailable after switching. A repeat overlapped the 4K test. The final query took 1.01 seconds and the stale member returned the same error as a direct missing-member read from the active source. That check and the separate idle revocation test passed together in 160.01 seconds. The desktop connection and installed performance checks remain open.
+
 ## December 13, 2026 · Encoded photos in a verified ZIP
 
 Run Open Photo's ignored `varied_archive_reference` first with the pinned CPU bundle and OP_VARIETY_DIR pointing to a new directory. Set OFFLINE_TEST_GEMMA to that same verified model directory and keep OP_VARIETY_DIR unchanged. From Offline run
@@ -24,7 +30,7 @@ The large_worker_switches probe compared three additional warm pairs against Ope
 
 ## Large images and workspace switching · December 13, 2026
 
-Use one worker per active desktop registry. When switching between registered archives, call `switch_source` with the new verified token before submitting new work. The same thread retires old graphs before loading the new session. Pending and already delivered tickets for the old source become invalid immediately. The desktop owner still closes the old archive token. If switching to an invalid token fails, the old binding remains unchanged. Drop the worker when the registry itself changes.
+Use one worker per active desktop registry. When switching between registered archives, call `switch_source` with the new verified token before submitting new work. The thread can keep the loaded, verified CPU model for the same registry and bundle. It switches the token before reading any new member. Pending and already delivered tickets for the old source become invalid immediately. The desktop owner still closes the old archive token. If switching to an invalid token fails, the old binding remains unchanged. Drop the worker when the registry itself changes.
 
 For a generated 24 MP comparison set `OPENPHOTO_LARGE_REPORT` to a new path outside the verified bundle. With the local variables described below run these separately in their respective checkouts.
 
