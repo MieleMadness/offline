@@ -2,7 +2,7 @@
 
 ## 04 · Resumable history imports · v0.44.0 (unreleased)
 
-Built on [verified 0.43.0](https://github.com/MieleMadness/offline/actions/runs/49159983981). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+[0.44.0 verification](https://github.com/MieleMadness/offline/actions/runs/49162383312) passed on [the engagement review](https://github.com/MieleMadness/offline/pull/53), following [verified 0.43.0](https://github.com/MieleMadness/offline/actions/runs/49159983981). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -13,8 +13,19 @@ Built on [verified 0.43.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Compare paired HTML, JSON and mixed exports for the same fictional account. Check Unicode, missing dates, repeated content across files and provenance before reconciling duplicates.
 - [x] Show [explicit post engagement](IMPORT_FORMATS.md#post-engagement-and-account-activity) for preview and saved records with coverage and highest values. Separate profile activity from post metrics.
 - [ ] Validate additional creator export layouts with consented, anonymized examples. Keep missing metrics unknown.
-- [ ] Design duplicate review that preserves each source and keeps intentional repeats.
+- [x] [Design duplicate review](DUPLICATE_REVIEW.md) with source-by-source comparison, intentional repeats and unchanged dashboard totals.
+- [ ] Implement and test the proposed read-only duplicate review on saved posts and messages. Keep every original occurrence.
 - [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
+
+### Windows verification for 0.44.0
+
+The [hosted Windows job](https://github.com/MieleMadness/offline/actions/runs/49162383312/job/151234054734) verified the portable ZIP, installed 0.3.1, upgraded to 0.44.0, launched WebView2 on both versions, checked the default uninstall and validated the unpacked MSIX. The isolated WebView2 and frontend jobs also passed. These SHA-256 values identify that unsigned CI build only. No release was published.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Windows executable | `8c921af5ed948da5fd8c92e5430bccaa913896cdcfb0c883c713889c5c28f0e7` |
+| NSIS installer | `2FBB7ACC879F2C822411A6CBFF2E2BBB7C854382F10D633FF4D217CF1A7C7BDC` |
+| MSIX rehearsal 1.44.0.0 | `2B20B743B61C7DBF945A6EFCDF35488E14A1F72B7A32ED6B139ABEC71780E808` |
 
 ## v0.38.0 · Resume bounded photo searches (unreleased)
 
