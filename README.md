@@ -2,9 +2,11 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Saved conversations (v0.41.0, unreleased).** In an unlocked profile open **Messages → Saved messages** to read all committed conversations, including messages beyond the preview. Switch between oldest and newest first, filter by year or attachments, search across saved chats and jump to the exact source record. [Browsing saved conversations](docs/HISTORY_IMPORT_COORDINATOR.md#browsing-saved-conversations).
+
 **Saved timeline (v0.40.0, unreleased).** Open **My timeline → Saved posts** in an unlocked profile to browse every saved post, including posts beyond the preview. Choose newest or oldest first, filter by year or media, or search by author and post text. **View source** opens the exact batch and record. **Back to saved post** returns to your place. [How the timeline works](docs/HISTORY_IMPORT_COORDINATOR.md#browsing-saved-posts).
 
-**Resumable history import (v0.39.0, unreleased).** Unlock an encrypted profile, open **Saved history** and choose **Start history import** or **Import one batch**. Select the original ZIP. Pause after a batch or cancel work in progress. Return with the same ZIP to resume where you left off. Messages, account views and library search still use your preview. See [limits and recovery](docs/HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+**Resumable history import (v0.39.0, unreleased).** Unlock an encrypted profile, open **Saved history** and choose **Start history import** or **Import one batch**. Select the original ZIP. Pause after a batch or cancel work in progress. Return with the same ZIP to resume where you left off. Account views and library search still use your preview. See [limits and recovery](docs/HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 **Resume photo search (v0.38.0, unreleased).** With the approved bundled model, **Pause photo search** saves progress in a protected profile. Reopen the profile, reconnect the original ZIP when prompted and resume with any phrase. The ordinary preview uses Ollama and has no persistent photo index. See [image search and limits](docs/LOCAL_AI_SEARCH.md#image-search-experimental).
 
@@ -24,7 +26,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.40.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.41.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. Saved history uses this service from v0.39.0. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 
@@ -42,7 +44,7 @@ A privacy-first Windows desktop application for exploring downloadable social hi
 
 **v0.28.0 local faces:** Photographs offers opt-in face grouping for the current gallery page, with names supplied by you. Save examples from different photos under the same name without replacing earlier ones; saved people show example counts, Rename person updates all their example labels, Review examples lets you correct a name or remove one reference, and Forget removes all examples for that person from the current workspace. Named reference vectors stay in the unlocked workspace's encrypted preview and backups; other detections/crops remain transient. Setup downloads approximately 37 MiB of pinned public models once, then inference runs locally. Older previews require re-import to establish a verified source fingerprint. This is not full-library people indexing or verified identification. See [features, privacy boundaries and verified limits](docs/LOCAL_FACES.md).
 
-**v0.21.1 storage development:** Independently encrypted history pages and resumable checkpoints are implemented, including atomic PIN changes that preserve pages. Bounded history recovery is available since v0.31.1; messages and library search still use bounded previews. The original foundation introduced schema 2; current schema-3 compatibility is described above. See [architecture, compatibility and next integration](docs/INCREMENTAL_HISTORY.md).
+**v0.21.1 storage development:** Independently encrypted history pages and resumable checkpoints are implemented, including atomic PIN changes that preserve pages. Bounded history recovery is available since v0.31.1; library search still uses the bounded preview. The original foundation introduced schema 2; current schema-3 compatibility is described above. See [architecture, compatibility and next integration](docs/INCREMENTAL_HISTORY.md).
 
 The v0.19.0 importer alternates posts, Messenger and account-data files before applying its shared 1,000-file / 48 MiB text budget. This prevents a message-heavy ZIP from exhausting that budget before later post files receive a turn. All record and per-file limits still apply; this remains a bounded preview. Multipart ZIP merging and incremental full-history imports remain planned.
 
@@ -85,10 +87,10 @@ The exact Apache 2.0 license text and required model attribution are included in
 | Area | What you'll see |
 | --- | --- |
 | My Timeline | Preview or saved posts, with month groups, year and media filters, saved-post search and source links |
-| Messages | Conversations organized by sender and date, plus recognized local image attachments |
+| Messages | Preview or saved conversations, with date ordering, message search, source links and recognized local images |
 | Photographs | Lazy photo gallery from the selected ZIP (JPEG, PNG, GIF and WebP up to 4 MiB) |
 | Your Data | Categorized previews of account, advertising, searches, devices, locations and other exported activity |
-| Search library | Profile-scoped keyword search across recognized posts, messages and data, with date/category filters and source details; no AI required |
+| Search library | Profile-scoped keyword search across preview posts, messages and data, with date and category filters and source details |
 | Archive Files | Read-only ZIP inventory for original filenames, sizes and metadata |
 | Encrypted backup and recovery (preview) | Back up an unlocked saved preview to a local encrypted file and restore it using the original secret; existing saved copies cannot be overwritten |
 | Family Profiles (preview) | Create, rename and switch between local family members; remove a profile with typed confirmation and backup guidance |

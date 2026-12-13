@@ -1,13 +1,14 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.40.0 (unreleased)
+## 04 · Resumable history imports · v0.41.0 (unreleased)
 
-Built on [verified 0.39.0](https://github.com/MieleMadness/offline/actions/runs/49118948167). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.40.0](https://github.com/MieleMadness/offline/actions/runs/49123335264). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
 - [x] [Browse all saved posts](HISTORY_IMPORT_COORDINATOR.md#browsing-saved-posts) in either date order. Search saved post text and authors, filter by year or media, jump to source records and return. Test a partial import, 411 pages after restart, undated posts and a lock during decryption.
-- [ ] Page conversations and extend library search across saved batches in the active profile. Compare paired HTML and JSON exports and keep account-data details private.
+- [x] [Browse saved conversations](HISTORY_IMPORT_COORDINATOR.md#browsing-saved-conversations) by date. Join split HTML and JSON files by folder, separate identically titled chats, search message bodies and people, filter by year or attachments, open matches in context and return from the source record with focus restored.
+- [ ] Extend library search across saved batches in the active profile. Compare paired HTML and JSON exports and keep account-data details private.
 - [ ] Qualify abrupt power loss, low disk space, independent recovery and performance on larger archives. Existing limits include 4 MiB per source text file and 48 MiB of encrypted recovery data.
 
 ## v0.38.0 · Resume bounded photo searches (unreleased)
@@ -63,7 +64,7 @@ See [connection behavior, Windows verification and exclusions](VERIFIED_MEDIA.md
 - [x] Show authenticated source receipts and document warnings, including zero-record batches; conceal account-data records until explicitly revealed and keep markup inert.
 - [x] Bind reads to workspace/revision/key, abort on unmount/lock and reject late results. Preserve legacy receipt-free batches and PIN-rotation compatibility.
 - [x] Pass 190 frontend tests, the locked native suite, Windows release/debug builds and 21 real native/UI checks; inspect desktop/narrow themes and keyboard focus. See [verification and exclusions](VERIFICATION_0.36.1.md).
-- [x] Connect import controls and report progress in Saved history. See item 04 for remaining conversation and search integration.
+- [x] Connect import controls and report progress in Saved history. See item 04 for remaining library search integration.
 
 ## v0.35.0 — Workspace operation lifetime
 

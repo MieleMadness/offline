@@ -1,19 +1,27 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronDown, File, Image as ImageIcon, LockKeyhole, MessageCircle, MessagesSquare, Search, SlidersHorizontal, X } from "lucide-react";
+import { CalendarDays, ChevronDown, Image as ImageIcon, LockKeyhole, MessageCircle, MessagesSquare, Search, SlidersHorizontal, X } from "lucide-react";
 import { formatNumber } from "../archive";
-import { availableMessageSenders, availableMessageYears, clockLabel, dateLabel, filterConversations, filterThreadMessages, messageDays, type Conversation, type ImportedArchive } from "../social-model";
-import { Avatar, EmptyState, timeISOString } from "./Shared";
-import { MediaStrip } from "./ArchivePhoto";
+import { availableMessageSenders, availableMessageYears, dateLabel, filterConversations, filterThreadMessages, type Conversation, type ImportedArchive } from "../social-model";
+import { Avatar, EmptyState } from "./Shared";
+import MessageDays from "./MessageDays";
+import SavedMessages, {type SavedMessageOptions} from "./SavedMessages";
 
-export default function Messages({ archive, query, sourceZip }: { archive: ImportedArchive; query: string; sourceZip: string | null }) {
-  const chats = useMemo(() => filterConversations(archive.social.conversations, query), [archive, query]);
+export default function Messages({ archive, query, sourceZip, history }: {
+  archive: ImportedArchive; query: string; sourceZip: string | null; history?: SavedMessageOptions;
+}) {
+  const chats = useMemo(() => history?.saved ? [] : filterConversations(archive.social.conversations, query), [archive, query, history?.saved]);
   const [selected, setSelected] = useState<string | null>(null);
   const current = chats.find(chat => chat.id === selected) ?? chats[0];
   const messageQuery = query.trim().toLocaleLowerCase();
 
   return <div className="soc-content soc-messages-page">
     <div className="soc-page-heading"><h1>Conversations<span>.</span></h1>
-      <p>Find your people and revisit messages organized by person and date.</p></div>
+      {history ? <div className="soc-timeline-source" role="group" aria-label="Conversation source">
+        <button type="button" aria-pressed={!history.saved} onClick={()=>history.onChange(false)}>Preview</button>
+        <button type="button" aria-pressed={history.saved} onClick={()=>history.onChange(true)}>Saved messages</button>
+      </div> : <p>Find your people and revisit messages organized by person and date.</p>}</div>
+    {history?.saved ? <SavedMessages {...history} key={history.snapshot.revision} sourceSha256={archive.sourceSha256}
+      query={query} sourceZip={sourceZip}/> : <>
     <div className="soc-inbox">
       <aside className="soc-thread-list" aria-label="Conversations">
         <div className="soc-thread-title">{query.trim() ? "Matching conversations" : "All conversations"} <span>{formatNumber(chats.length)}</span></div>
@@ -40,7 +48,7 @@ export default function Messages({ archive, query, sourceZip }: { archive: Impor
         </section>}
     </div>
     {archive.social.conversations.length > 0 && <p className="soc-soft-caption">
-      Some end-to-end encrypted Messenger history may not be included in a standard Facebook download.</p>}
+      Some end-to-end encrypted Messenger history may not be included in a standard Facebook download.</p>}</>}
   </div>;
 }
 
@@ -69,7 +77,6 @@ function ConversationPane({ current, query, sourceZip }: {
     searchableMessages, messageSearch, year, attachmentsOnly, {sender, fromDate, throughDate},
   ), [searchableMessages, messageSearch, year, attachmentsOnly, sender, fromDate, throughDate]);
   const visibleMessages = filtered.slice(-windowSize);
-  const groups = messageDays(visibleMessages);
   const scroll = useRef<HTMLDivElement>(null);
   const previousHeight = useRef<number | null>(null);
   useEffect(() => {
@@ -166,30 +173,13 @@ function ConversationPane({ current, query, sourceZip }: {
         Show {formatNumber(Math.min(250, filtered.length - visibleMessages.length))} older messages
         <span>{formatNumber(filtered.length - visibleMessages.length)} more in this conversation</span>
       </button>}
-      {groups.length === 0 && <EmptyState icon={MessageCircle}
+      {visibleMessages.length === 0 && <EmptyState icon={MessageCircle}
         title={current.messages.length ? "No messages match these filters" : "No readable messages"}>
         {current.messages.length
           ? "Try another keyword, date or attachment filter."
           : "This conversation was exported without messages that Offline can display yet."}
       </EmptyState>}
-      {groups.map((group) => <div key={group.key}>
-        <div className="soc-chat-date"><span>{group.label}</span></div>
-        {group.messages.map((message) => <article className="soc-message" key={message.id}>
-          <Avatar name={message.sender}/>
-          <div className="soc-message-main">
-            <div className="soc-message-label"><strong>{message.sender}</strong>
-              <time dateTime={timeISOString(message.timestamp)}>{clockLabel(message.timestamp)}</time></div>
-            <div className="soc-message-bubble">
-              {message.text && <p>{message.text}</p>}
-              {message.mediaPaths?.length ? <MediaStrip sourceToken={sourceZip} paths={message.mediaPaths}
-                count={message.attachments} compact/> : null}
-              {message.attachments > 0 && !message.mediaPaths?.length && <span className="soc-attachment">
-                <File size={14} aria-hidden="true"/>
-                {message.attachments} attachment{message.attachments === 1 ? "" : "s"} referenced</span>}
-            </div>
-          </div>
-        </article>)}
-      </div>)}
+      <MessageDays messages={visibleMessages} sourceZip={sourceZip}/>
     </div>
     <div className="soc-readonly-compose"><LockKeyhole size={16} aria-hidden="true"/> Archived conversation — read only.</div>
   </section>;

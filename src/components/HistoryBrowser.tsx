@@ -4,15 +4,17 @@ import {formatNumber} from "../archive";
 import {dateLabel} from "../social-model";
 import {HistoryStore, type HistoryBatch} from "../history-store";
 import {HISTORY_VISIBLE_RECORDS, historyDiagnosticText, historyRecordView} from "../history-view";
-import type {PostPosition} from "../saved-timeline";
+import type {Position} from "../saved-pages";
 import HistoryImportControls, {type ImportProps} from "./HistoryImportControls";
 
-export default function HistoryBrowser(props: ImportProps & {initialPost?: PostPosition; onTimeline: () => void}) {
+export default function HistoryBrowser(props: ImportProps & {
+  initialRow?: Position; fromMessage: boolean; onTimeline: () => void; onMessages: () => void;
+}) {
   const {owner, snapshot, workspaceKey} = props;
-  const [position, setPosition] = useState({batch: props.initialPost?.batch ?? 0,
-    offset: Math.floor((props.initialPost?.row ?? 0) / HISTORY_VISIBLE_RECORDS) * HISTORY_VISIBLE_RECORDS});
+  const [position, setPosition] = useState({batch: props.initialRow?.batch ?? 0,
+    offset: Math.floor((props.initialRow?.row ?? 0) / HISTORY_VISIBLE_RECORDS) * HISTORY_VISIBLE_RECORDS});
   const targetRow = useRef<HTMLLIElement>(null);
-  const focusPost = useRef(!!props.initialPost);
+  const focusRow = useRef(!!props.initialRow);
   const [retry, setRetry] = useState(0);
   const [draft, setDraft] = useState(String(position.batch + 1));
   const [jumpError, setJumpError] = useState("");
@@ -41,8 +43,8 @@ export default function HistoryBrowser(props: ImportProps & {initialPost?: PostP
   }, [owner, snapshot, workspaceKey, position.batch, context]);
 
   useEffect(() => {
-    if (current?.batch && focusPost.current) {
-      focusPost.current = false;
+    if (current?.batch && focusRow.current) {
+      focusRow.current = false;
       targetRow.current?.focus({preventScroll: true});
       targetRow.current?.scrollIntoView({block: "center"});
     }
@@ -64,7 +66,10 @@ export default function HistoryBrowser(props: ImportProps & {initialPost?: PostP
   return <section className="soc-content soc-history-page" aria-labelledby="saved-history-title">
     <div className="soc-page-heading"><h1 id="saved-history-title">Saved history<span>.</span></h1>
       <p>Import posts, messages and account data from your original export. Your preview stays unchanged.</p>
-      {batch && <button type="button" className="soc-timeline-link" onClick={props.onTimeline}>View saved timeline</button>}</div>
+      {batch && <div className="soc-history-views">
+        <button type="button" className="soc-timeline-link" onClick={props.onTimeline}>View saved timeline</button>
+        <button type="button" className="soc-timeline-link" onClick={props.onMessages}>View saved conversations</button>
+      </div>}</div>
     {!current?.error && <HistoryImportControls {...props} ready={!!current} saved={batch?.manifest}
       refresh={() => setRetry(value => value + 1)}/>}
     {!current ? <p role="status" className="soc-soft-caption">Opening encrypted history…</p> :
@@ -104,7 +109,7 @@ export default function HistoryBrowser(props: ImportProps & {initialPost?: PostP
               const ordinal = position.offset + index;
               const shown = revealed.context === revealContext && revealed.rows.has(ordinal);
               const row = historyRecordView(record, shown);
-              const target = props.initialPost?.batch === position.batch && props.initialPost.row === ordinal;
+              const target = props.initialRow?.batch === position.batch && props.initialRow.row === ordinal;
               return <li key={ordinal + "/" + record.id} data-history-row ref={target ? targetRow : undefined}
                 tabIndex={target ? -1 : undefined}>
                 <div className="soc-history-record-meta"><span>{row.kind}</span>
@@ -112,7 +117,8 @@ export default function HistoryBrowser(props: ImportProps & {initialPost?: PostP
                 <h3>{row.title}</h3>
                 {row.concealed ? <p>Hidden until you choose to show this account-data record.</p> :
                   <p className="soc-history-body">{row.body || "No supported text fields are available in this view. Media is not loaded here."}</p>}
-                {target && <button type="button" className="soc-timeline-link" onClick={props.onTimeline}>Back to saved post</button>}
+                {target && <button type="button" className="soc-timeline-link" onClick={props.fromMessage ? props.onMessages : props.onTimeline}>
+                  {props.fromMessage ? "Back to saved message" : "Back to saved post"}</button>}
                 {record.kind === "data" && <button type="button" aria-expanded={shown} onClick={() => {
                   const rows = new Set(revealed.context === revealContext ? revealed.rows : []);
                   if (shown) rows.delete(ordinal); else rows.add(ordinal);
