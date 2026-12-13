@@ -11,8 +11,8 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $expectedVersion=(Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 $metadata=(Get-Item -LiteralPath $nativeExe).VersionInfo
 if ($InProcess) {
-    if ($nativeExe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$' -or $ScreenshotDirectory) {
-        throw 'Use the debug workspace_qa example without screenshot capture.'
+    if ($nativeExe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$') {
+        throw 'Use the debug workspace_qa example.'
     }
 } elseif((Split-Path (Split-Path $nativeExe) -Leaf) -ne 'debug' -or $metadata.ProductName -ne 'Offline' -or $metadata.ProductVersion -ne $expectedVersion) {
     throw 'Use the current Offline debug executable built with scripts/native-history-qa.tauri.json.'
@@ -52,16 +52,24 @@ try {
     if ($InProcess) {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
-        $owned=Start-Process -FilePath $nativeExe -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
-        try {
-            if (!$owned.WaitForExit(150000)) { throw 'Workspace test timed out' }
-            $owned.WaitForExit()
-            if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
-                throw "Workspace test failed with exit code $($owned.ExitCode)"
+        foreach ($phase in 'workspace','index-start','index-switch','index-resume') {
+            if ($phase -ne 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-index' }
+            $stderr=Join-Path $qaRoot "$phase.log"
+            $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
+            try {
+                if (!$owned.WaitForExit(150000)) { throw 'Workspace test timed out' }
+                $owned.WaitForExit()
+                if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
+                    throw "Workspace test failed with exit code $($owned.ExitCode)"
+                }
+            } finally {
+                if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+                Get-Content -LiteralPath $stderr -Tail 50
             }
-        } finally {
-            if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
-            Get-Content -LiteralPath $stderr -Tail 50
+            if ($ScreenshotDirectory -and $phase -ne 'workspace') {
+                $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
+                Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
+            }
         }
         return
     }

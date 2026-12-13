@@ -78,6 +78,7 @@ export interface ImportedArchive {
   report: ArchiveReport;
   social: SocialArchive;
   textIndex?: import("./text-index").TextIndex;
+  textCheckpoint?: import("./text-checkpoints").TextCheckpoint;
 }
 
 function validDate(seconds: number | null): Date | null {

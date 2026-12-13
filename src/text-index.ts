@@ -33,12 +33,17 @@ export function validateStoredTextIndex(value: unknown): void {
       valid = index.vectors.every(encoded => typeof encoded === "string" &&
         encoded.length === encodedLength &&
         /^[A-Za-z0-9+/]+={0,2}$/.test(encoded) &&
-        atob(encoded).length === index.dimensions);
+        validPackedVector(encoded, index.dimensions!));
     } catch { valid = false; }
   }
   if (!valid) {
     throw new Error("The encrypted backup contains an oversized or damaged search index.");
   }
+}
+
+function validPackedVector(encoded: string, dimensions: number): boolean {
+  const bytes = atob(encoded);
+  return bytes.length === dimensions && btoa(bytes) === encoded && /[^\x00]/.test(bytes);
 }
 
 export type TextSearchTarget =
@@ -119,8 +124,7 @@ export function validIndex(
   return index.vectors.every(vector => {
     if (typeof vector !== "string" || vector.length !== Math.ceil(index.dimensions / 3) * 4) return false;
     try {
-      const bytes = atob(vector);
-      return bytes.length === index.dimensions && btoa(bytes) === vector;
+      return validPackedVector(vector, index.dimensions);
     } catch { return false; }
   });
 }

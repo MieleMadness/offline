@@ -6,8 +6,8 @@ export const MAX_HISTORY_PAGE_RECORDS = 500;
 export const MAX_HISTORY_PAGE_BYTES = 1024 * 1024;
 export const MAX_HISTORY_STORED_PAGE_BYTES = MAX_HISTORY_PAGE_BYTES + 32 * 1024;
 // Portable single-file recovery limits, not import/storage record limits.
-export const MAX_HISTORY_BACKUP_BYTES = 48 * 1024 * 1024;
-export const MAX_HISTORY_BACKUP_PAGES = 4096;
+import { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
+export { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES };
 const encoder = new TextEncoder();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const conflict = () => new Error("The workspace or import checkpoint changed. Reopen it before continuing.");

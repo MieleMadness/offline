@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
 const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
-assert.ok(['history','workspace'].includes(mode));
+assert.ok(['history','workspace','index-start','index-switch','index-resume'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
 const fingerprint = async () => {
@@ -65,7 +65,7 @@ async function evaluate(expression) {
 const invoke=(command,args={})=>evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)},${JSON.stringify(args)})`);
 async function writable() {try{const file=await fs.open(fixture,'r+');await file.close();return true}catch{return false}}
 const checks=[];
-try {
+async function run() {
   let ready=false;
   for(let i=0;i<120&&!ready;i++) {
     try { ready=await evaluate("document.readyState==='complete'&&!!window.__TAURI_INTERNALS__&&localStorage.length>=0"); }
@@ -73,12 +73,6 @@ try {
     if(!ready)await delay(250);
   }
   assert.ok(ready,'Owned Offline application document must finish loading');
-  assert.deepEqual(await evaluate("JSON.parse(localStorage.getItem('offline.familyProfiles.v1')||'[]')"),[],'Never use an existing family profile');
-  checks.push('Fresh isolated Offline WebView2 profile');
-  const wrong=await invoke('reserve_history_source',{...scope,expected:'0'.repeat(64)});
-  await assert.rejects(invoke('open_history_source',{...scope,expected:'0'.repeat(64),token:wrong,path:fixture}),/does not match/);
-  assert.equal(await writable(),true);checks.push('Wrong SHA is rejected and releases the native source');
-
   const root=fileURLToPath(new URL('../',import.meta.url)), require=createRequire(path.join(root,'package.json'));
   const {build}=require('esbuild');
   const bundle=await build({stdin:{resolveDir:root,contents:`
@@ -89,6 +83,18 @@ try {
     export {createNativeHistoryReader} from './src/history-source';
     export {invoke,Channel} from '@tauri-apps/api/core';
   `},bundle:true,write:false,format:'iife',globalName:'OfflineNativeHistoryQA',platform:'browser'});
+  if (mode.startsWith('index-')) {
+    assert.equal(port,'in-process');
+    const {verifyIndexRestart}=await import('./check-index-restart.mjs');
+    await verifyIndexRestart({mode,evaluate,command,invoke,bundle:bundle.outputFiles[0].text,expected,fixture});
+    assert.equal(await fingerprint(),expected);
+    return;
+  }
+  assert.deepEqual(await evaluate("JSON.parse(localStorage.getItem('offline.familyProfiles.v1')||'[]')"),[],'Never use an existing family profile');
+  checks.push('Fresh isolated Offline WebView2 profile');
+  const wrong=await invoke('reserve_history_source',{...scope,expected:'0'.repeat(64)});
+  await assert.rejects(invoke('open_history_source',{...scope,expected:'0'.repeat(64),token:wrong,path:fixture}),/does not match/);
+  assert.equal(await writable(),true);checks.push('Wrong SHA is rejected and releases the native source');
   await evaluate(bundle.outputFiles[0].text+'\n;true');
   const result=await evaluate(`(async()=>{
     const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
@@ -223,4 +229,5 @@ try {
   }
   assert.equal(await fingerprint(),expected,'UI acceptance must also preserve the original fictional ZIP');
   (port==='in-process'?console.error:console.log)(JSON.stringify({checks,openingCancelled:!opening.ok,fixtureBytes:(await fs.stat(fixture)).size,fictionalDataOnly:true},null,2));
-} finally {socket.close()}
+}
+try { await run(); } finally { socket.close(); }

@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Resume text indexing (v0.37.0, unreleased).** In **Search library → Local AI search**, choose **Pause indexing** and wait for the saved section count. Reopen the same encrypted profile and choose **Resume text index**. Unsaved profiles keep progress in memory. [How progress and recovery work](docs/LOCAL_AI_SEARCH.md#build-a-semantic-text-index).
+
 **Cancellable imports (unreleased).** Follow verification, inventory and preview progress after selecting a ZIP. Cancel import keeps the previous preview. Reopen Offline before editing profiles if another window changed the family list. See the [Windows rehearsal and remaining checks](docs/RELEASE.md).
 
 **Verified media connections (unreleased).** Gallery, inline photos, face scans and image search share the original ZIP that Offline verified for this profile. A renamed byte-for-byte copy works. A different download with matching filenames and sizes does not. See [reconnecting a saved preview](#reconnecting-photos).
@@ -16,7 +18,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.36.4.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.37.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. This service is **not connected to import controls or page-backed views yet**. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 
@@ -58,7 +60,7 @@ The prior [v0.13.0 Windows build](https://github.com/MieleMadness/offline/action
 
 ## Full-workspace local text index (v0.15.0 development)
 
-**Search library** still provides instant, profile-scoped keyword search without a model. Its optional **Local AI search** panel builds embeddings for recognized nonempty text using a verified packaged MediaPipe model when available, or a local Ollama installation with `embeddinggemma-2:440m`. Text is split into overlapping 450-character sections, embedded in 16-section batches, with progress and stop/resume during the unlocked session. The index is tied to its source content and local model digest; changing either requires a rebuild.
+**Search library** still provides instant, profile-scoped keyword search without a model. Its optional **Local AI search** panel builds embeddings for recognized nonempty text using a verified packaged MediaPipe model when available, or a local Ollama installation with `embeddinggemma-2:440m`. Text is split into overlapping 450-character sections, embedded in 16-section batches, with resumable checkpoints for encrypted profiles. The index is tied to its source content and local model digest; changing either requires a rebuild.
 
 For **encrypted saved profiles**, the vector index is included inside the same owner-bound AES-GCM encrypted snapshot, using the existing revision-check storage guard. Ordinary session previews keep their index only in memory. Switching profiles or locking removes active index/search data from the visible view. Each workspace supports at most 20,000 text sections and 48 MiB of encoded index data. Older archives without indexes remain readable.
 

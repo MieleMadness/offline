@@ -1,4 +1,4 @@
-# Offline — Optional local AI search (v0.18.2 preview)
+# Offline — Optional local AI search (v0.37.0 preview)
 
 ## Start with keyword search
 
@@ -8,9 +8,13 @@ Open **Search library** and use the top search box. This is instant and does not
 
 Open **Local AI search**. Offline automatically selects the packaged MediaPipe provider when it detects an approved local model bundle. The ordinary preview ships without that bundle. For AI search in the ordinary preview, run Ollama locally at `127.0.0.1:11434` with `embeddinggemma-2:440m`. Use **Check models** in the Ollama setup panel to check whether the model is ready. Downloading the model requires network access. Keyword search remains available with either setup and with AI disabled.
 
-Choose **Build or resume text index**. The app uses the actual records decoded from this profile's archive, splits Unicode text into overlapping sections, and embeds up to 16 at a time. Progress is displayed in text sections. **Stop indexing** stops after the currently running batch; completed partial work is retained only while this profile remains unlocked. Large archives beyond 20,000 sections are refused instead of silently sampling a subset.
+Choose **Build text index**. Offline splits recognized records into overlapping Unicode sections and embeds up to 16 at a time. The limit is 20,000 sections. The progress bar counts processed sections. The text below it identifies the last saved section.
 
-For a saved encrypted workspace, the completed vectors are stored with the existing AES-256-GCM encrypted snapshot, bound to the same owner identity and optimistic revision. A session-only profile never writes unencrypted vectors as a durable index. Older encrypted backups without indexes remain supported. Each index is invalidated when source content or the locally installed model digest changes. Encoded vector payloads are capped at 48 MiB.
+- **Pause indexing** finishes the current batch and saves it. Wait for the confirmation before closing. Offline also saves the first batch and then saves after another 256 sections or 60 seconds, whichever comes first at a batch boundary.
+- **Resume text index** continues from the saved section after reopening and unlocking the same profile. Leaving Search, locking or closing can discard work since the last save. Session-only progress disappears when the session ends. Older previews without a ZIP fingerprint can still build complete indexes. Import the original ZIP again to enable partial saves.
+- **Check text index** verifies the complete index against the current text and model and starts a new build if needed. Changing the ZIP digest, ordered text or model invalidates a partial match. A replacement build preserves the previous completed index until the new one finishes. Only a matching complete index can answer queries.
+
+The encrypted snapshot protects both indexes with the profile key. Saves check the workspace generation and revision. Encrypted backups include partial progress and older backups remain readable. Both sets of encoded vectors share 48 MiB. The preview and history backup limits also apply. If a save fails, the previous committed snapshot remains available. Keyword search works independently.
 
 Enter a search phrase and select **Search text**. The query is embedded locally and compared with cached vectors. Results rank recognized source records and include short matching excerpts. Results are approximate and can be wrong; verify important details against the original archive. Indexing can include sensitive message and account content from your **unlocked** profile. Lock the profile or use separate Windows accounts for stronger isolation.
 

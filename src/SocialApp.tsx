@@ -20,7 +20,7 @@ import ManageProfiles from "./components/ManageProfiles";
 import ImportSummary from "./components/ImportSummary";
 import ImportReview from "./components/ImportReview";
 import type { ImportHealth } from "./import-health";
-import type { TextIndex } from "./text-index";
+import type { SaveIndex } from "./text-checkpoints";
 import { HistoryStore } from "./history-store";
 import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operations";
 import QuickSearch from "./components/QuickSearch";
@@ -268,7 +268,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         } else {
           next = { ...await seal(activeProfileId, archive, key, salt), credential };
           operation.check();
-          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null, operation.signal);
+          await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null, operation.signal,
+            archive.textCheckpoint || archive.textIndex ? { indexWrite: true } : undefined);
         }
         operation.check();
         setSnapshot(next);
@@ -449,34 +450,35 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     }
   }
 
-  async function saveTextIndex(index: TextIndex): Promise<void> {
-    if (!archive || !activeProfile || locked || enrolling) {
-      throw new Error("Finish the current profile operation before saving a text index.");
-    }
-    const operation = begin();
-    if (!operation) throw new Error("Finish the current profile operation before saving a text index.");
-    try {
-      const nextArchive: ImportedArchive = { ...archive, textIndex: index };
-      if (snapshot) {
+  function createIndexWriter(): SaveIndex {
+    // One writer per build. Each commit advances only its own expected revision.
+    // Concurrent profile changes are still rejected by the vault transaction.
+    let previous = snapshot;
+    return async nextArchive => {
+      if (!archive || !activeProfile || locked || enrolling || pendingImport ||
+          archive.sourceSha256 !== nextArchive.sourceSha256 || archive.social !== nextArchive.social) {
+        throw new Error("Reopen the current workspace before saving this index.");
+      }
+      const operation = begin();
+      if (!operation) throw new Error("Finish the current profile operation before saving a text index.");
+      try {
+        if (!previous) {
+          onSessionArchive(nextArchive);
+          return;
+        }
         if (!unlocked) throw new Error("Unlock this saved profile to protect its search index.");
         const next: Snapshot = {
-          ...await seal(activeProfileId, nextArchive, unlocked.key, snapshot.salt, snapshot.epoch),
-          credential: snapshot.credential,
+          ...await seal(activeProfileId, nextArchive, unlocked.key, previous.salt, previous.epoch),
+          credential: previous.credential,
         };
-        // The index is committed within the same authenticated owner-bound
-        // snapshot as all other social records, with optimistic revision checks.
         operation.check();
-        await saveSnapshot(activeProfileId, next, snapshot.revision, operation.signal);
+        await saveSnapshot(activeProfileId, next, previous.revision, operation.signal, { indexWrite: true });
         operation.check();
+        previous = next;
         setSnapshot(next);
         setUnlocked({ key: unlocked.key, archive: nextArchive });
-      } else {
-        // Session-only profiles never persist unencrypted vectors to disk.
-        onSessionArchive(nextArchive);
-      }
-    } finally {
-      finish(operation);
-    }
+      } finally { finish(operation); }
+    };
   }
 
   async function saveFaceReferences(references: FaceReference[]) {
@@ -539,7 +541,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.36.4 · Development preview</span>
+        <span className="soc-version">Offline v0.37.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">
@@ -627,7 +629,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             onSaveFaces={saveFaceReferences}/>}
           {view === "data" && <Data archive={archive} query={query}/>}
           {view === "files" && <Files report={archive.report} query={query}/>}
-          {view === "search" && <QuickSearch onConnect={connectOriginalZip} key={snapshot?.revision ?? archive.report.archiveName} archive={archive} query={query} sourceZip={sourceZip} onSaveIndex={saveTextIndex}/>}
+          {view === "search" && <QuickSearch onConnect={connectOriginalZip} archive={archive} query={query} sourceZip={sourceZip}
+            protectedPreview={!!snapshot} createIndexWriter={createIndexWriter}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
             owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key}/>}
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>

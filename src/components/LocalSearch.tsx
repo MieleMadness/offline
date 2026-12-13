@@ -7,15 +7,16 @@ import OfflineModelPack from "./OfflineModelPack";
 import AiResultDetails, { type AiResultTarget } from "./AiResultDetails";
 import { detectEmbeddedBundle, embeddedModelRevision, embedWithBundledModel, type EmbeddedBundle } from "../embedded-ai";
 import { MAX_EMBEDDED_PHOTOS, searchBundledPhotos } from "../embedded-photo-search";
-import { fingerprint, packVector, searchIndex, textChunks, validIndex, type TextIndex } from "../text-index";
+import { fingerprint, searchIndex, textChunks, validIndex } from "../text-index";
+import { buildTextIndex, type SaveIndex } from "../text-checkpoints";
 
 interface Match { id: string; reason: string; categoryId?: string; target?: AiResultTarget }
 interface SearchStatus { textReady: boolean; imagesReady: boolean }
 interface EmbeddingBatch { modelRevision: string; vectors: number[][] }
 
-export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex }: {
+export default function LocalSearch({ archive, sourceZip, onConnect, protectedPreview, createIndexWriter }: {
   onConnect: () => Promise<string | null>;
-  archive: ImportedArchive; sourceZip: string | null; onSaveIndex: (index: TextIndex) => Promise<void>;
+  archive: ImportedArchive; sourceZip: string | null; protectedPreview: boolean; createIndexWriter: () => SaveIndex;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Match[]>([]);
@@ -31,13 +32,16 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
       return { chunks: [], error: cause instanceof Error ? cause.message :
         "This workspace cannot be indexed safely. Use regular keyword search." };
     }
-  }, [archive]);
+  }, [archive.social]);
   const chunks = prepared.chunks;
-  const [completed, setCompleted] = useState(Array.isArray(archive.textIndex?.vectors) ? archive.textIndex.vectors.length : 0);
+  const [indexNotice, setIndexNotice] = useState("");
+  const [processing, setProcessing] = useState<number | null>(null);
+  const saved = archive.textCheckpoint?.index.vectors.length ?? 0;
+  const complete = archive.textIndex?.vectors.length === chunks.length;
+  const completed = processing ?? (saved || (complete ? chunks.length : 0));
   const alive = useRef(true);
   const pending = useRef(false);
   const cancelled = useRef(false);
-  const cache = useRef<TextIndex | undefined>(archive.textIndex);
 
   useEffect(() => {
     alive.current = true;
@@ -110,35 +114,32 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
   async function buildIndex() {
     if (!start("Indexing text…")) return;
     clearResults();
+    setIndexNotice("");
+    const save = createIndexWriter();
     try {
       const revision = await modelRevision();
-      const hash = await fingerprint(chunks);
       if (stopped()) return;
-      if (!validIndex(cache.current, hash, revision, chunks.length, true)) {
-        cache.current = { version: 1, modelRevision: revision, fingerprint: hash, dimensions: 0, vectors: [] };
-        setCompleted(0);
-      }
-      const index = cache.current!;
-      for (let offset = index.vectors.length; offset < chunks.length; offset += 16) {
-        if (stopped()) return;
-        const batch = await embedTexts(chunks.slice(offset, offset + 16).map(chunk => chunk.text), false);
-        if (stopped()) return;
-        if (batch.modelRevision !== revision || (index.dimensions && batch.vectors[0]?.length !== index.dimensions)) {
-          throw new Error("The model changed. Build the text index again.");
-        }
-        const packed = batch.vectors.map(packVector);
-        index.dimensions = batch.vectors[0]!.length;
-        index.vectors.push(...packed);
-        setCompleted(index.vectors.length);
-      }
-      if (!stopped()) {
-        setBusy("Saving text index…");
-        await onSaveIndex(index);
+      const outcome = await buildTextIndex({
+        archive, chunks, revision, save,
+        active: () => alive.current,
+        pause: () => cancelled.current,
+        progress: done => {
+          if (done === 0 && saved) setIndexNotice("The text, ZIP or model changed. Indexing from the beginning.");
+          setProcessing(done);
+        },
+        embed: texts => embedTexts(texts, false),
+      });
+      if (alive.current && outcome === "current") {
+        setIndexNotice(saved ? "This model already has a complete index. Switch back to the other model to resume." :
+          "The index matches this text and model. You can search now.");
       }
     } catch (cause) {
       if (alive.current) setError(cause instanceof Error ? cause.message :
-        typeof cause === "string" ? cause : "Indexing failed. Build again to resume completed batches.");
-    } finally { finish(); }
+        typeof cause === "string" ? cause : "Indexing stopped. Retry from the last saved batch.");
+    } finally {
+      if (alive.current) setProcessing(null);
+      finish();
+    }
   }
 
   async function search(images: boolean) {
@@ -163,15 +164,15 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
         const revision = await modelRevision();
         const hash = await fingerprint(chunks);
         if (stopped()) return;
-        if (!validIndex(cache.current, hash, revision, chunks.length)) {
+        if (!validIndex(archive.textIndex, hash, revision, chunks.length)) {
           throw new Error("Build this workspace’s text index before searching. The archive or model may have changed.");
         }
         const batch = await embedTexts([query], true);
         if (stopped()) return;
-        if (batch.modelRevision !== revision || batch.vectors[0]?.length !== cache.current!.dimensions) {
+        if (batch.modelRevision !== revision || batch.vectors[0]?.length !== archive.textIndex!.dimensions) {
           throw new Error("The search model changed. Build the index again.");
         }
-        matches = await searchIndex(cache.current!, chunks, batch.vectors[0]!, stopped);
+        matches = await searchIndex(archive.textIndex!, chunks, batch.vectors[0]!, stopped);
       }
       if (!stopped()) {
         setResults(images ? matches.map<Match>(match => ({
@@ -190,7 +191,7 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
   return <details className="soc-local-search">
     <summary>Local AI search</summary>
     <p>Index all imported posts, messages and account records in this workspace, then search by meaning.
-      Saved workspaces keep their index encrypted with the archive. Session indexes stay in memory.
+      Saved workspaces keep their index encrypted. Session indexes stay in memory.
       Image search uses this profile’s verified ZIP. If disconnected, choose the original ZIP when prompted. The embedded model compares up to {MAX_EMBEDDED_PHOTOS} JPEG/PNG photos per query (4 MiB and 25 megapixels each); the Ollama development fallback checks up to eight.
       Results may include unrelated items. Image similarity results may be inaccurate; this model does not generate captions.</p>
     {embedded ? <p className="soc-ai-provider" role="status">
@@ -206,16 +207,32 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
         onClick={() => install(false)}>Download EmbeddingGemma 2 for Ollama</button>}
       <button type="button" disabled={disabled} onClick={checkModels}>Check models</button>
     </div>}
-    <div className="soc-search-actions">
-      <button type="button" disabled={disabled || !status?.textReady || !chunks.length} onClick={buildIndex}>
-        Build or resume text index
-      </button>
-      {busy === "Indexing text…" && <button type="button" onClick={() => {
-        cancelled.current = true; setBusy("Stopping after the current batch…");
-      }}>Stop indexing</button>}
+    <div className="soc-index-progress">
+      <div className="soc-index-count">
+        <strong>Text index</strong>
+        <span>{completed.toLocaleString()} of {chunks.length.toLocaleString()} sections</span>
+      </div>
+      <progress aria-label="Text sections indexed" value={completed} max={chunks.length || 1}/>
+      <p role="status">{!archive.sourceSha256
+        ? "This older preview needs the original ZIP imported again to save partial progress."
+        : saved
+          ? (protectedPreview ? "Saved and encrypted" : "Kept in this session") + " through section " +
+            saved.toLocaleString() + ". Resume checks the original fingerprint, text and model."
+          : complete ? (protectedPreview ? "Saved and encrypted." : "Ready for this session.")
+          : protectedPreview ? "Pause to save your progress. Reopen this profile to continue."
+          : "Progress stays in memory. Save an encrypted copy before closing Offline."}</p>
+      <div className="soc-search-actions">
+        {busy === "Indexing text…" || busy === "Pausing after this batch…" ?
+          <button type="button" disabled={cancelled.current} onClick={() => {
+            cancelled.current = true; setBusy("Pausing after this batch…");
+          }}>{archive.sourceSha256 ? "Pause indexing" : "Stop indexing"}</button> :
+          <button type="button" disabled={disabled || !status?.textReady || !chunks.length} onClick={buildIndex}>
+            {saved ? "Resume text index" : complete ? "Check text index" : "Build text index"}
+          </button>}
+      </div>
     </div>
+    {indexNotice && <p role="status">{indexNotice}</p>}
     {prepared.error && <p className="soc-search-index-warning" role="alert">{prepared.error}</p>}
-    <p role="status">{completed} of {chunks.length} text sections indexed.</p>
     <label>Describe what to find
       <input value={query} maxLength={250} disabled={disabled} onChange={event => {
         setQuery(event.target.value);
@@ -223,7 +240,7 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
       }}/>
     </label>
     <div className="soc-search-actions">
-      <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || completed !== chunks.length}
+      <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || !complete}
         onClick={() => search(false)}>Search text</button>
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !status?.imagesReady}
         onClick={() => search(true)}>Search images in ZIP</button>
