@@ -8,20 +8,34 @@ import type { SaveIndex } from "../text-checkpoints";
 import { isPrivateDataCategory } from "../data-privacy";
 import { timeISOString } from "./Shared";
 
-const filters: { value: PreviewSearchKind; name: string }[] = [
-  { value: "all", name: "Everything" },
-  { value: "post", name: "Posts" },
-  { value: "message", name: "Messages" },
-  { value: "data", name: "Your data" },
-];
+import SearchFilters from "./SearchFilters";
+import SavedSearch, {type SearchOptions} from "./SavedSearch";
 
 const labels = { post: "Post", message: "Message", data: "Data record" } as const;
 const icons = { post: CalendarDays, message: MessageCircle, data: ShieldCheck } as const;
 
-export default function QuickSearch({ archive, query, sourceZip, onConnect, protectedPreview, createIndexWriter }: {
+interface Props {
   onConnect: () => Promise<string | null>;
   archive: ImportedArchive; query: string; sourceZip: string | null; protectedPreview: boolean; createIndexWriter: () => SaveIndex;
-}) {
+  history?: SearchOptions;
+}
+
+export default function QuickSearch(props: Props) {
+  const {history} = props;
+  return <div className="soc-content soc-search-page">
+    <header className="soc-page-heading">
+      <h1>Find a memory<span>.</span></h1>
+      {history ? <div className="soc-timeline-source" role="group" aria-label="Search source">
+        <button type="button" aria-pressed={!history.saved} onClick={()=>history.onChange(false)}>Preview</button>
+        <button type="button" aria-pressed={history.saved} onClick={()=>history.onChange(true)}>Saved library</button>
+      </div> : <p>Search posts, conversations and data across the currently open family profile. Use the search field above or press Ctrl K. Results never leave your computer.</p>}
+    </header>
+    {history?.saved ? <SavedSearch {...history} key={history.snapshot.revision} query={props.query}
+      sourceSha256={props.archive.sourceSha256}/> : <PreviewSearch {...props}/>}
+  </div>;
+}
+
+function PreviewSearch({archive,query,sourceZip,onConnect,protectedPreview,createIndexWriter}: Props) {
   const [filter, setFilter] = useState<PreviewSearchKind>("all");
   const [year, setYear] = useState("all");
   const [shown, setShown] = useState(50);
@@ -41,26 +55,9 @@ export default function QuickSearch({ archive, query, sourceZip, onConnect, prot
   const hasPrivateHits = results.hits.some(hit =>
     hit.kind === "data" && isPrivateDataCategory(hit.categoryId));
 
-  return <div className="soc-content soc-search-page">
-    <header className="soc-page-heading">
-      <h1>Find a memory<span>.</span></h1>
-      <p>Search posts, conversations and data across the currently open family profile. Use the search field above or press Ctrl K. Results never leave your computer.</p>
-    </header>
-    <section className="soc-search-panel" aria-label="Search filters">
-      <div className="soc-search-tabs" role="group" aria-label="Search in">
-        {filters.map(item => <button type="button" key={item.value}
-          className={filter === item.value ? "selected" : ""}
-          aria-pressed={filter === item.value}
-          onClick={() => { setFilter(item.value); setShown(50); }}>{item.name}</button>)}
-      </div>
-      <label className="soc-search-year">
-        Year
-        <select value={year} onChange={event => { setYear(event.target.value); setShown(50); }}>
-          <option value="all">All years</option>
-          {years.map(item => <option value={item} key={item}>{item === "unknown" ? "Undated" : item}</option>)}
-        </select>
-      </label>
-    </section>
+  return <>
+    <SearchFilters filter={filter} year={year} years={years}
+      onFilter={value=>{setFilter(value);setShown(50);}} onYear={value=>{setYear(value);setShown(50);}}/>
     {hasQuery && hasPrivateHits && <div className="soc-search-private" role="status">
       <LockKeyhole size={17} aria-hidden="true"/>
       <span>{privateVisible ? "Private account-data excerpts are visible in this search."
@@ -111,5 +108,5 @@ export default function QuickSearch({ archive, query, sourceZip, onConnect, prot
       <LocalSearch onConnect={onConnect} archive={archive} sourceZip={sourceZip} protectedPreview={protectedPreview} createIndexWriter={createIndexWriter}/>
     </section>
     <p className="soc-soft-caption">Search covers this profile’s currently parsed preview, not every file in Facebook’s export. Imported originals remain unchanged.</p>
-  </div>;
+  </>;
 }

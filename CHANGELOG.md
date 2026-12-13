@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.42.0 · Search the saved library (unreleased)
+
+- Search posts, messages, conversation names, participants and account records across committed batches of the unlocked profile, including partial imports.
+- Page through every match, filter by type or year and open the exact source record. Return to the result with keyboard focus restored.
+- Keep account details hidden until a separate authenticated read of a selected result. Changing the search, page, filters or view clears the reveal.
+- Exercise saved search after a Windows process restart, including results beyond the preview, conversation summaries, private records and locking during a reveal.
+
 ## v0.41.0 · Browse saved conversations (unreleased)
 
 - Browse all committed messages in chronological pages of 25. Join numbered HTML and JSON parts by conversation folder. Keep identically titled chats from different folders separate.

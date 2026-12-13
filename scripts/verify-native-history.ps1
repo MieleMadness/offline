@@ -67,10 +67,14 @@ if ($InProcess) {
             $thread=@{title="Weekend plans"; participants=@(@{name="Morgan"}); messages=$messages}
             $early='<h1>Weekend plans</h1><article class="_a6-g"><div class="_a6-h">Jules</div><div class="_a6-p">Earlier HTML message</div><time datetime="2021-01-01T00:00:00Z">January</time></article><article class="_a6-g"><div class="_a6-h">Jules</div><div class="_a6-p">Undated HTML message</div></article>'
             $other='{"title":"Weekend plans","messages":[{"sender_name":"Casey","content":"Separate chat","timestamp":1577836800}]}'
+            $account=@(0..904 | ForEach-Object {
+                @{title="Fictional profile note $_"; value="Private fixture value $_"; timestamp=1700000000 + $_}
+            })
             $items=[ordered]@{
                 'posts/your_posts_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress -Depth 4))
                 'posts/your_posts_2.json'=[Text.Encoding]::UTF8.GetBytes('{malformed')
                 'posts/your_posts_3.html'=[byte[]]@(255,254,253)
+                'personal_information/profile.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $account -Compress -Depth 4))
                 'messages/inbox/morgan_group/message_1.json'=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $thread -Compress -Depth 5))
                 'messages/inbox/morgan_group/message_2.html'=[Text.Encoding]::UTF8.GetBytes($early)
                 'messages/inbox/casey_group/message_1.json'=[Text.Encoding]::UTF8.GetBytes($other)
@@ -117,7 +121,7 @@ try {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {
-                    foreach ($screen in 'messages-light','messages-dark') {
+                    foreach ($screen in 'messages-light','messages-dark','search-light','search-dark') {
                         Copy-Item -LiteralPath (Join-Path $qaRoot "$screen.png") -Destination $folder.FullName
                     }
                 }

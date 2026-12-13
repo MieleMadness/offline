@@ -8,6 +8,7 @@ import type {Position} from "../saved-pages";
 import HistoryImportControls, {type ImportProps} from "./HistoryImportControls";
 
 export default function HistoryBrowser(props: ImportProps & {
+  fromSearch: boolean; onSearch: () => void;
   initialRow?: Position; fromMessage: boolean; onTimeline: () => void; onMessages: () => void;
 }) {
   const {owner, snapshot, workspaceKey} = props;
@@ -68,6 +69,7 @@ export default function HistoryBrowser(props: ImportProps & {
       <p>Import posts, messages and account data from your original export. Your preview stays unchanged.</p>
       {batch && <div className="soc-history-views">
         <button type="button" className="soc-timeline-link" onClick={props.onTimeline}>View saved timeline</button>
+        <button type="button" className="soc-timeline-link" onClick={props.onSearch}>Search saved library</button>
         <button type="button" className="soc-timeline-link" onClick={props.onMessages}>View saved conversations</button>
       </div>}</div>
     {!current?.error && <HistoryImportControls {...props} ready={!!current} saved={batch?.manifest}
@@ -117,8 +119,8 @@ export default function HistoryBrowser(props: ImportProps & {
                 <h3>{row.title}</h3>
                 {row.concealed ? <p>Hidden until you choose to show this account-data record.</p> :
                   <p className="soc-history-body">{row.body || "No supported text fields are available in this view. Media is not loaded here."}</p>}
-                {target && <button type="button" className="soc-timeline-link" onClick={props.fromMessage ? props.onMessages : props.onTimeline}>
-                  {props.fromMessage ? "Back to saved message" : "Back to saved post"}</button>}
+                {target && <button type="button" className="soc-timeline-link" onClick={props.fromSearch ? props.onSearch : props.fromMessage ? props.onMessages : props.onTimeline}>
+                  {props.fromSearch ? "Back to search results" : props.fromMessage ? "Back to saved message" : "Back to saved post"}</button>}
                 {record.kind === "data" && <button type="button" aria-expanded={shown} onClick={() => {
                   const rows = new Set(revealed.context === revealContext ? revealed.rows : []);
                   if (shown) rows.delete(ordinal); else rows.add(ordinal);
