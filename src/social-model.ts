@@ -77,6 +77,7 @@ export interface ImportedArchive {
   faceReferences?: import("./face-data").FaceReference[];
   report: ArchiveReport;
   social: SocialArchive;
+  imageIndex?: import("./image-checkpoints").ImageIndex;
   textIndex?: import("./text-index").TextIndex;
   textCheckpoint?: import("./text-checkpoints").TextCheckpoint;
 }

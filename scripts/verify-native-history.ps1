@@ -36,6 +36,12 @@ try {
             $pixel=[Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==')
             $image.Write($pixel,0,$pixel.Length)
         } finally { $image.Dispose() }
+        if ($InProcess) {
+            foreach ($number in 2..6) {
+                $photo=$zip.CreateEntry("photos/test$number.png",[IO.Compression.CompressionLevel]::NoCompression).Open()
+                try { $photo.Write($pixel,0,$pixel.Length) } finally { $photo.Dispose() }
+            }
+        }
         $padding=$zip.CreateEntry('media/fictional-padding.bin',[IO.Compression.CompressionLevel]::NoCompression).Open()
         try { $chunk=New-Object byte[] (1024*1024); for($i=0;$i -lt 64;$i++) { $padding.Write($chunk,0,$chunk.Length) } }
         finally { $padding.Dispose() }
@@ -52,8 +58,9 @@ try {
     if ($InProcess) {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
-        foreach ($phase in 'workspace','index-start','index-switch','index-resume') {
-            if ($phase -ne 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-index' }
+        foreach ($phase in 'workspace','index-start','index-switch','index-resume','image-start','image-resume') {
+            if ($phase -like 'image-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-image' }
+            elseif ($phase -ne 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-index' }
             $stderr=Join-Path $qaRoot "$phase.log"
             $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
             try {

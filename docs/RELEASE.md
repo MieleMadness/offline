@@ -1,6 +1,6 @@
 # Windows rehearsal for the combined preview
 
-This is an unsigned engineering build. Version 0.37.0 runs the synthetic suite directly against a separate test WebView2 instance on its own runner. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
+This is an unsigned engineering build. Version 0.38.0 runs the synthetic suite directly against a separate test WebView2 instance on its own runner. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
 
 ## How to verify
 
@@ -14,7 +14,7 @@ The December 12 comparison found the heads of #12, #14–24, #26, #28–32, #41 
 
 | Separate work | Replacement to verify |
 | --- | --- |
-| #13 and #27 | Verify credential rotation and local search against the current model. The text index port starts at 9616017 and 9f613bf. Test text recovery across separate WebView2 processes with synthetic embeddings. Real model acceptance and image recovery remain open. |
+| #13 and #27 | Verify credential rotation and local search against the current model. The text index port starts at 9616017 and 9f613bf. Test text recovery across separate WebView2 processes with synthetic embeddings. Exercise bundled image recovery in separate WebView2 processes with the real ZIP reader and synthetic inference. Real model acceptance remains open. |
 | #25 | 3839d5e brought in the 5,125-photo ZIP test. Repeat it with the verified original handle. |
 | #33–40 | 1844de4 integrated the eight audit fixes. Keep the newer encrypted recovery, privacy, message search, result navigation and gallery tests. |
 | #43 | Carry over selected cancellation and packaging work. Keep encrypted profiles and recovery. Review the application license, remaining accessibility checks and Store identity separately. |

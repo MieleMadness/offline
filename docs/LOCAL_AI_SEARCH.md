@@ -1,4 +1,4 @@
-# Offline — Optional local AI search (v0.37.0 preview)
+# Offline — Optional local AI search (v0.38.0 preview)
 
 ## Start with keyword search
 
@@ -22,6 +22,14 @@ Enter a search phrase and select **Search text**. The query is embedded locally 
 
 Select **Search images in ZIP**. If disconnected, choose the original ZIP for this profile. Offline compares its SHA-256 digest with the saved fingerprint and searches through the verified handle. Older previews without a fingerprint require a new import. The packaged provider compares up to 24 JPEG/PNG photos from the first 250 candidates. The Ollama fallback considers up to eight supported JPEG/PNG photos. Both limit each photo to 4 MiB and 25 megapixels. The local EmbeddingGemma 2 model creates image vectors and ranks them against your text query in one shared embedding space. It does not generate photo captions. Unsupported HEIC, video, GIF, WebP and other formats are not indexed by this feature.
 
+### Resume a bundled photo search
+
+Start a search, choose **Pause photo search** and wait for the saved count. After reopening the encrypted profile, enter any search phrase and select **Resume photo search**. Reconnect the original ZIP when prompted. The count includes unreadable photos so they do not shift the restart position. A complete index answers new queries after Offline verifies the ZIP and its ordered photo list again.
+
+Offline saves the first position, every four additional positions and the final or paused position. A lock, profile switch or exit can discard work since the last committed save. A session-only profile keeps progress in memory. Protected backups include the image index. Each save checks the profile revision and recovery size limits.
+
+The encrypted index holds up to 24 Float32 vectors or skip markers. The encoded vectors take at most 96 KiB before metadata and backup overhead. The index stores hashes of the ZIP and ordered member identities, the model revision and a format version. It contains no original pixels, live connection handle or search phrases. Changes to the source, ordering or model require rebuilding. The eight-image Ollama path continues to compare images per query.
+
 ## Offline boundaries
 
 The native client uses an explicit loopback Ollama address, disables proxies and redirects and bounds native response sizes; model acquisition is opt-in. No archive data is intentionally uploaded to remote services. Ollama is a separate local process: its logs, memory, model download settings and other processes are outside Offline's protection. Local AI is not required to browse a family export.
@@ -43,4 +51,4 @@ A future approved Complete build can run text embedding inside the app via Media
 
 ## v0.18.0 — Local photo similarity in a future Complete build
 
-With an approved packaged EmbeddingGemma 2 text/vision model, the **Search images in ZIP** action compares up to **24 JPEG/PNG photos** from the current family's original export to the text query using local image embeddings. The native reader enforces 4 MiB and 25 MP limits; the directory scan stops after 250 candidate photos. Image comparisons show progress and can be stopped. Each query uses temporary in-memory vectors only—no photo index is persisted yet. In the ordinary development build, no model is bundled and the local Ollama fallback still examines at most eight supported photos. Neither feature contacts a cloud AI service to process archives. See [model staging gates](EMBEDDED_AI.md).
+With an approved packaged EmbeddingGemma 2 text/vision model, the **Search images in ZIP** action compares up to **24 JPEG/PNG photos** from the current family's original export to the text query using local image embeddings. The native reader enforces 4 MiB and 25 MP limits; the directory scan stops after 250 candidate photos. Version 0.38.0 adds the bounded recovery described above. In the ordinary development build, no model is bundled and the local Ollama fallback still examines at most eight supported photos. Neither feature contacts a cloud AI service to process archives. See [model staging gates](EMBEDDED_AI.md).

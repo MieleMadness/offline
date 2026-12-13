@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.38.0 · Encrypted image recovery (unreleased)
+
+- Pause and resume bundled photo indexing in a protected profile. Verify the original ZIP and ordered selection on each search.
+- Preserve Float32 ranking precision and skipped positions. Check storage limits and restore both indexes through encrypted backups.
+- Keep Ollama searches query-only. The ordinary preview still ships without bundled model weights.
+
 ## v0.37.0 · Resume text indexing (unreleased)
 
 - Save encrypted text checkpoints, show the saved section count and resume after reopening a protected profile. Preserve an existing completed index until its replacement succeeds.

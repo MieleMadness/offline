@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Resume photo search (v0.38.0, unreleased).** With the approved bundled model, **Pause photo search** saves progress in a protected profile. Reopen the profile, reconnect the original ZIP when prompted and resume with any phrase. The ordinary preview uses Ollama and has no persistent photo index. See [image search and limits](docs/LOCAL_AI_SEARCH.md#image-search-experimental).
+
 **Resume text indexing (v0.37.0, unreleased).** In **Search library → Local AI search**, choose **Pause indexing** and wait for the saved section count. Reopen the same encrypted profile and choose **Resume text index**. Unsaved profiles keep progress in memory. [How progress and recovery work](docs/LOCAL_AI_SEARCH.md#build-a-semantic-text-index).
 
 **Cancellable imports (unreleased).** Follow verification, inventory and preview progress after selecting a ZIP. Cancel import keeps the previous preview. Reopen Offline before editing profiles if another window changed the family list. See the [Windows rehearsal and remaining checks](docs/RELEASE.md).
@@ -18,7 +20,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.37.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.38.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. This service is **not connected to import controls or page-backed views yet**. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 

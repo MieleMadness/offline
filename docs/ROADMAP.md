@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## v0.38.0 · Resume bounded photo searches (unreleased)
+
+Built on [0.37.0 Windows verification](https://github.com/MieleMadness/offline/actions/runs/49068209785). Item 03 now covers [encrypted image recovery](LOCAL_AI_SEARCH.md#resume-a-bundled-photo-search) with the approved bundled provider. Real-model validation, full-gallery coverage and distribution remain open.
+
 ## v0.37.0 · Resume encrypted text indexing (unreleased)
 
 Work continues from the [verified 0.36.4 integration build](https://github.com/MieleMadness/offline/actions/runs/49019850454). See item 03 and the [saved progress and recovery guide](LOCAL_AI_SEARCH.md#build-a-semantic-text-index).
@@ -31,7 +35,7 @@ The [first combined run](https://github.com/MieleMadness/offline/actions/runs/49
 - [x] Preserve a completed index while saving bounded, encrypted partial batches. Bind resume to owner, archive generation, ZIP digest, text content and model revision. Two ZIPs can have identical indexed text.
 - [x] Exercise pause and cold restart across isolated Windows processes with synthetic embeddings. Check lock and profile switch during inference, stale writes, owner isolation, PIN rotation, backup limits and legacy recovery.
 - [ ] Verify restart with an approved real local model.
-- [ ] Design image recovery separately. Bind progress to the verified ZIP digest, ordered member identities, preprocessing and model revision. Reconnect the original on restart. Never persist a runtime handle or reuse the saved-history cursor. Today's image search scans a bounded set per query.
+- [x] Add separate bounded image recovery. Bind progress to the verified ZIP digest, ordered member identities, preprocessing and model revision. Reconnect the original on restart. Never persist a runtime handle or reuse the saved-history cursor. Store up to 24 Float32 vectors or skip markers. Keep the eight-photo Ollama adapter query-only.
 
 Full-history import depends on its own restart and browsing checks. Signing and release qualification remain separate.
 

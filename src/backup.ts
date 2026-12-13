@@ -1,6 +1,7 @@
 import { SECTION_IDS } from "./archive";
 import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor } from "./profiles";
 import type { ImportedArchive } from "./social-model";
+import { validateImageIndex } from "./image-checkpoints";
 import { validateTextIndexes } from "./text-checkpoints";
 import { MAX_CIPHER_BYTES } from "./storage-limits";
 import type { Snapshot } from "./vault";
@@ -177,6 +178,7 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
     throw new Error("The decrypted backup contains unsupported social data.");
   }
   // Older backups may omit the index and the media path lists.
+  if (root.imageIndex !== undefined) validateImageIndex(root.imageIndex, root.sourceSha256);
   validateTextIndexes(root.textIndex, root.textCheckpoint, root.sourceSha256);
   for (const post of social.posts) {
     const item = record(post);
