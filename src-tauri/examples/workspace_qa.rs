@@ -21,9 +21,16 @@ fn main() {
     let name = root.file_name().unwrap().to_str().unwrap();
     uuid::Uuid::parse_str(name.strip_prefix("offline-native-history-").unwrap()).unwrap();
     let phase = std::env::args().nth(1).unwrap_or_else(|| "workspace".into());
-    assert!(matches!(phase.as_str(), "workspace" | "index-start" | "index-switch" | "index-resume"));
-    let profile = root.join(if phase == "workspace" { "isolated-webview" } else { "isolated-index" });
-    if phase == "index-resume" || phase == "index-switch" {
+    assert!(matches!(phase.as_str(), "workspace" | "image-start" | "image-resume" | "index-start" | "index-switch" | "index-resume"));
+    let folder = match phase.as_str() {
+        "workspace" => "isolated-webview",
+        "image-start" | "image-resume" => "isolated-image",
+        _ => "isolated-index",
+    };
+    let profile = root.join(folder);
+    if phase == "image-resume" {
+        assert_eq!(profile.canonicalize().unwrap(), resolved.join(folder));
+    } else if phase == "index-resume" || phase == "index-switch" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join("isolated-index"));
         fictional::NEXT.store(32, std::sync::atomic::Ordering::Release);
     } else {
@@ -33,7 +40,7 @@ fn main() {
     let mut context = tauri::generate_context!();
     context.config_mut().app.windows[0].visible = false;
     let mut builder = offline_lib::builder();
-    if phase != "workspace" {
+    if phase.starts_with("index-") {
         builder = builder.invoke_handler(tauri::generate_handler![
             fictional::ai_search_status, fictional::ai_text_model_revision,
             fictional::ai_embed_texts, fictional::release_batch, fictional::next_section

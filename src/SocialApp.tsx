@@ -269,7 +269,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           next = { ...await seal(activeProfileId, archive, key, salt), credential };
           operation.check();
           await saveSnapshot(activeProfileId, next, snapshot?.revision ?? null, operation.signal,
-            archive.textCheckpoint || archive.textIndex ? { indexWrite: true } : undefined);
+            archive.textCheckpoint || archive.textIndex || archive.imageIndex ? { indexWrite: true } : undefined);
         }
         operation.check();
         setSnapshot(next);
@@ -460,7 +460,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         throw new Error("Reopen the current workspace before saving this index.");
       }
       const operation = begin();
-      if (!operation) throw new Error("Finish the current profile operation before saving a text index.");
+      if (!operation) throw new Error("Finish the current profile operation before saving the search index.");
       try {
         if (!previous) {
           onSessionArchive(nextArchive);
@@ -541,7 +541,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         <button type="button" className="soc-restore-nav" disabled={busy}
           onClick={onOpenRestore}><ArchiveRestore size={17} aria-hidden="true"/> Restore encrypted backup</button>
         <button className="soc-license-link" type="button" onClick={() => setShowLicenses(true)}><ScrollText size={15} aria-hidden="true"/> Open-source model licenses</button>
-        <span className="soc-version">Offline v0.37.0 · Development preview</span>
+        <span className="soc-version">Offline v0.38.0 · Development preview</span>
       </div>
     </aside>
     <div className="soc-main">

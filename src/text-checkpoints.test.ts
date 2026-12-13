@@ -3,6 +3,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseBackup, validateRecoveredArchive } from "./backup";
 import { openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace } from "./history-backup";
+import { packImageVector } from "./image-checkpoints";
 import { HistoryStore } from "./history-store";
 import { PROFILE_COLORS } from "./profiles";
 import type { ImportedArchive } from "./social-model";
@@ -142,6 +143,12 @@ describe("text indexing checkpoints", () => {
       await store.append(source,null,[{kind:"post",id:"row",value:{text:"private"}}],"history-cursor");
     }
     const candidate=await paused(archive);
+    candidate.imageIndex = {
+      version: 1, sourceSha256: source, selectionSha256: "b".repeat(64),
+      modelRevision: "mediapipe:1.2.2:" + "c".repeat(64), total: 4,
+      slots: [packImageVector(Array(768).fill(0.5)), null],
+    };
+    expect(() => validateRecoveredArchive({...candidate, imageIndex: {...candidate.imageIndex, slots: ["bad"]}})).toThrow();
     const next=await seal(owner,candidate,key,initial.salt,initial.epoch);
     const oversized={...next,ciphertext:new ArrayBuffer((history?48:90)*1024*1024+1)};
     await expect(saveSnapshot(owner,oversized,initial.revision,undefined,{indexWrite:true})).rejects.toThrow(/backup limit/);
@@ -164,6 +171,7 @@ describe("text indexing checkpoints", () => {
     await restoreRecoveredWorkspace(owner,recovered,changed);
     const saved=(await loadSnapshot(owner))!;
     const restored=await unseal(owner,saved,changed);
+    expect(restored.imageIndex).toEqual(candidate.imageIndex);
     expect(restored.textCheckpoint).toEqual(candidate.textCheckpoint);
     const again=await HistoryStore.open(owner,saved,changed);
     expect((await again.checkpoint())?.manifest.nextCursor).toBe(history?"history-cursor":undefined);

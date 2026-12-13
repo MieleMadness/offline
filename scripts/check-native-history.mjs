@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
 const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
-assert.ok(['history','workspace','index-start','index-switch','index-resume'].includes(mode));
+assert.ok(['history','workspace','index-start','index-switch','index-resume','image-start','image-resume'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
 const fingerprint = async () => {
@@ -66,15 +66,24 @@ const invoke=(command,args={})=>evaluate(`window.__TAURI_INTERNALS__.invoke(${JS
 async function writable() {try{const file=await fs.open(fixture,'r+');await file.close();return true}catch{return false}}
 const checks=[];
 async function run() {
-  let ready=false;
-  for(let i=0;i<120&&!ready;i++) {
+  let ready=false, lastError;
+  for(let i=0;i<180&&!ready;i++) {
     try { ready=await evaluate("document.readyState==='complete'&&!!window.__TAURI_INTERNALS__&&localStorage.length>=0"); }
-    catch { /* The initial target can precede the application document. */ }
+    catch (error) { lastError=error.message; }
     if(!ready)await delay(250);
   }
+  if(!ready) console.error(mode,lastError,await evaluate("[document.readyState,location.protocol,typeof window.__TAURI_INTERNALS__]").catch(e=>e.message));
   assert.ok(ready,'Owned Offline application document must finish loading');
   const root=fileURLToPath(new URL('../',import.meta.url)), require=createRequire(path.join(root,'package.json'));
   const {build}=require('esbuild');
+  if (mode.startsWith('image-')) {
+    assert.equal(port,'in-process');
+    const {verifyImageRestart}=await import('./check-image-restart.mjs');
+    await verifyImageRestart({mode,evaluate,command,expected,fixture,build,root});
+    assert.equal(await fingerprint(),expected);
+    assert.equal(await writable(),true);
+    return;
+  }
   const bundle=await build({stdin:{resolveDir:root,contents:`
     export {HistoryImportSession} from './src/history-import';
     export {HistoryStore} from './src/history-store';
@@ -192,7 +201,7 @@ async function run() {
   const sessionId='fictional-gallery';
   await invoke('begin_photo_gallery',{sessionId,token:media});
   const page=await invoke('page_photo_gallery',{sessionId,...args});
-  assert.equal(page.total,1);
+  assert.equal(page.total,port==='in-process'?6:1);
   assert.equal(page.entries[0].path,member);
   assert.deepEqual(await invoke('list_archive_photos',{token:media,...args}),page);
   const photo={token:media,member,index:page.entries[0].zipIndex};

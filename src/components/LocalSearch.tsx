@@ -26,6 +26,9 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
   const [status, setStatus] = useState<SearchStatus | null>(null);
   const [skippedPhotos, setSkippedPhotos] = useState(0);
   const [embedded, setEmbedded] = useState<EmbeddedBundle | null>(null);
+  const photoIndex = embedded && archive.imageIndex?.modelRevision === embeddedModelRevision(embedded)
+    && archive.imageIndex.sourceSha256 === archive.sourceSha256 ? archive.imageIndex : undefined;
+  const resumePhotos = photoIndex && photoIndex.slots.length < photoIndex.total;
   const prepared = useMemo(() => {
     try { return { chunks: textChunks(archive), error: "" }; }
     catch (cause) {
@@ -152,9 +155,14 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
         const token = sourceZip ?? await onConnect();
         if (!token || stopped()) return;
         if (embedded) {
-          const comparison = await searchBundledPhotos(embedded, token, query, stopped, (done, total) => {
+          const save = createIndexWriter();
+          const comparison = await searchBundledPhotos(embedded, token, query, () => !alive.current, (done, total) => {
             if (!stopped()) setBusy("Comparing local photos " + done + " of " + total + "…");
-          });
+          }, archive.sourceSha256 ? {
+            sourceSha256: archive.sourceSha256, index: archive.imageIndex,
+            pause: () => cancelled.current,
+            save: imageIndex => save({ ...archive, imageIndex }),
+          } : undefined);
           matches = comparison.matches;
           skipped = comparison.skipped;
         } else {
@@ -243,14 +251,27 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || !complete}
         onClick={() => search(false)}>Search text</button>
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !status?.imagesReady}
-        onClick={() => search(true)}>Search images in ZIP</button>
+        onClick={() => search(true)}>{resumePhotos ? "Resume photo search" : "Search images in ZIP"}</button>
     </div>
+    {embedded && archive.sourceSha256 && <div className="soc-index-progress soc-photo-progress">
+      <div className="soc-index-count">
+        <strong>Photo index</strong>
+        {photoIndex && <span>{photoIndex.slots.length} of {photoIndex.total} checked</span>}
+      </div>
+      {photoIndex && <progress aria-label="Photo positions saved" value={photoIndex.slots.length} max={photoIndex.total}/>}
+      <p role="status">{photoIndex
+        ? (protectedPreview ? "Saved and encrypted. " : "Kept in this session. ") +
+          (resumePhotos ? "Enter any phrase to continue after the last checked photo." :
+            "Ready for another search. The original ZIP must be connected.")
+        : protectedPreview ? "Searching images saves progress in this encrypted profile. You can pause after a photo."
+          : "Photo search progress stays in memory until you save an encrypted copy."}</p>
+    </div>}
     {busy && <p role="status">{busy}</p>}
-    {busy.startsWith("Comparing local photos") && <button
+    {(busy.startsWith("Comparing local photos") || busy === "Pausing after this photo…") && <button disabled={cancelled.current}
       className="soc-ai-stop" type="button" onClick={() => {
         cancelled.current = true;
-        setBusy("Stopping after the current local photo…");
-      }}>Stop photo comparison</button>}
+        setBusy("Pausing after this photo…");
+      }}>Pause photo search</button>}
     {error && <p role="status">{error}</p>}
     {skippedPhotos > 0 && <p role="status">Skipped {skippedPhotos} unsupported or unreadable {skippedPhotos === 1 ? "photo" : "photos"}.</p>}
     <OfflineModelPack/>

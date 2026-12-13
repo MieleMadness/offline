@@ -127,7 +127,7 @@ The MediaPipe Universal Embedder 1.2.2 published JavaScript API rejected the doc
 
 ## v0.18.0 — Local photo embedding inputs
 
-The embedded vision path uses the active media token. Native `read_archive_ai_image` reads a single exact ZIP member/index without extraction, then requires JPEG or PNG, at most 4 MiB uncompressed bytes and at most 25 million reported pixels via `imagesize` header parsing. GIF/WebP and unsupported formats are excluded; image bytes and vectors are held in memory during the query, not written to public logs or a durable photo-index cache. User cancellation prevents further queued embeddings; an already-running model call may finish. In-process decoders and model libraries still require security review.
+The embedded vision path uses the active media token. Native `read_archive_ai_image` reads a single exact ZIP member/index without extraction, then requires JPEG or PNG, at most 4 MiB uncompressed bytes and at most 25 million reported pixels via `imagesize` header parsing. Offline excludes GIF, WebP and unsupported formats. In v0.38.0 the packaged model keeps image bytes transient and can save up to 24 derived vectors or skip markers inside the encrypted snapshot. These vectors may reveal sensitive content. Treat them like the source records. The session-only path keeps vectors in memory. Pause can finish the current photo. Lock and profile changes invalidate pending work. In-process decoders and model libraries still require security review.
 
 ## v0.22.2 local face candidates
 
