@@ -1,3 +1,4 @@
+import {checkDuplicateReview} from "./check-duplicate-review.mjs";
 import {checkSavedSearch} from "./check-saved-search.mjs";
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -54,7 +55,11 @@ const harness = `
             messages++;
             continue;
           }
-          if(row.sourceOrdinal!==ordinal || row.value.text!=="Fictional history row "+ordinal) throw Error("Missing or duplicate history record");
+          const paired=ordinal>=600 && ordinal<=625 || ordinal>=1600 && ordinal<=1650;
+          const day=Math.min(625,ordinal%1000)-599;
+          const text=paired ? "Fictional field journal, day "+day+". We took the riverside trail home." : "Fictional history row "+ordinal;
+          if(row.sourceOrdinal!==(ordinal<1000 ? ordinal : ordinal-1000) || row.value.text!==text ||
+            row.value.sourcePath!==(ordinal<1000 ? "posts/your_posts_1.json" : "posts/your_posts_4.json")) throw Error("Wrong history position");
           ordinal++;
         }
       }
@@ -176,6 +181,7 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
   if(!first) await wait("document.querySelector('.soc-sidebar').getBoundingClientRect().right<=1");
   const screenshot=await command('Page.captureScreenshot',{format:'png'});
   await fs.writeFile(path.join(path.dirname(fixture),mode+'.png'),Buffer.from(screenshot.data,'base64'));
+  await checkDuplicateReview({first,click,wait,command,evaluate,fixture,unlock});
   if(first){
     await click("Search saved library");
     await wait("!!document.querySelector('.soc-saved-search')");
@@ -260,7 +266,9 @@ export async function checkImportRestart({mode, evaluate, command, fixture, buil
     assert.equal(await evaluate("document.querySelectorAll('.soc-saved-timeline article').length"),1);
     await click('View source');
     await wait("document.activeElement.querySelector('.soc-history-body')?.textContent==='Fictional history row 10249'");
-    assert.equal(await evaluate("document.querySelector('#history-batch-number').value"),'21');
+    // Balanced reads interleave 25 chat batches and 2 account batches between post files.
+    assert.equal(await evaluate("document.querySelector('#history-batch-number').value"),'48');
+    assert.ok(await evaluate("document.querySelector('.soc-history-source').textContent.includes('posts/your_posts_4.json')"));
     await click('Back to saved post');
     await expectRow(10249);
     await wait("document.activeElement.textContent==='View source'");

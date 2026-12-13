@@ -1,6 +1,6 @@
 # Reviewing repeated records in Saved history
 
-**Design proposal for roadmap item 04.** Offline currently keeps every imported occurrence. The first review tool should help someone answer “Are these the same post or message?” without changing the archive, saved history, search results or dashboard totals.
+**Item 04 · v0.45.0 development preview.** Review possible repeats in one verified import. Offline preserves every occurrence, the original archive, search results and dashboard totals.
 
 ## What the paired exports show
 
@@ -8,16 +8,17 @@ The [paired export test](../src-tauri/src/social_history.rs) builds three fictio
 
 Grouping by text alone would put eight records into two groups. Keeping one per group would discard six records. The rules below suggest just one pair per ZIP, the two dated messages. Even that pair could be an intentional repeat. Keep all 507 records available.
 
-## Proposed experience
+## How to review
 
-1. Open **Saved history → Review possible duplicates** in the unlocked profile. Run only on request. Show progress, a cancel button and whether the scan covers a partial import. Explain that missing dates, attachments and account records limit coverage.
-2. List possible matches by most recent date. Show the record type, author or sender, date and number of occurrences. Page groups and their occurrences in sets of 25. Use “No matches found in the records checked” for a completed scan with no candidates.
-3. Open a group to compare every occurrence, including the original text, per-post engagement when available, source path, format, ZIP entry and record number. Label the reason for the suggestion. Flag differing counters. Never choose the larger number or fill in a missing count from another occurrence.
-4. **View source** opens the exact saved record. Returning restores the group, page and focus. **Keep separate** dismisses a suggestion for this review only. **Undo** restores it. Closing the review clears decisions. There is no delete, merge or automatic adjustment of statistics.
+1. Unlock the profile and open **Saved history → Review possible duplicates**. This starts a local scan. You can cancel it or review a paused import. Resume the import first if you want to include any remaining files.
+2. Browse matches from newest to oldest. Each row shows the type, author or sender, date, excerpt and number of occurrences. Use **Next** and **Previous** to move through groups or occurrences in sets of 25.
+3. Select a group to read the shared text and compare file paths, formats, ZIP entries and record numbers. Posts also show available engagement counts. If counts differ or one copy lacks a count, Offline flags the difference and keeps each value with its source.
+4. Choose **View source** to see one saved record and its batch and row. **Back to comparison** restores your place and keyboard focus.
+5. Use **Keep separate** to dismiss a group until you leave the review. **Undo** restores the last dismissal. Opening another section or locking the profile clears the review. No records are deleted or merged.
 
-## Candidate rules for the first implementation
+## Matching rules
 
-Scope the scan to the current owner, archive generation, verified ZIP digest and saved checkpoint. Inspect only records with a validated reader receipt, entry number and source ordinal. Exclude legacy rows without that evidence. Treat a retried import of the same source position as a checkpoint concern, never as a second occurrence.
+The scan covers one profile, archive generation, verified ZIP digest and saved checkpoint. It requires a validated reader receipt, entry number and source ordinal. Legacy rows without that evidence are excluded. A repeated read of the same source position counts once.
 
 - Compare posts with posts and messages with messages. Require at least two distinct ZIP entries. A batch boundary is not a new source. Leave account records out of the scan.
 - Require equal, valid saved timestamps in seconds, the same nonempty author or sender, and identical nonempty saved text. Preserve case, whitespace, emoji and line breaks. Skip known clipped fields and placeholder identities. Skip media, attachments and references to them until there is a reliable way to compare those items.
@@ -26,11 +27,13 @@ Scope the scan to the current owner, archive generation, verified ZIP digest and
 
 ## Local processing and limits
 
-Use the [saved page reader](../src/saved-pages.ts) to authenticate one batch at a time. Extend the scan callback to pass the verified document reference. Keep a bounded in-memory map from a digest of the structured key to source positions. Re-read candidate rows and compare all fields before showing a match. Never treat digest equality as proof. Keep text out of the retained index, logs, storage and backup.
+The [saved page reader](../src/saved-pages.ts) authenticates one batch at a time and supplies its reader receipt. The [review scan](../src/duplicate-review.ts) first groups source positions by SHA-256 of the matching fields. It reads potential matches again and compares the exact fields, even when digests agree. The returned index contains positions, source IDs, timestamps and difference flags. The interface reads text only for the visible page. No review data is written to disk or included in backups.
 
-Check the revision before displaying a page or opening a source. If import resumes or the workspace changes, discard results and offer a fresh scan. Cancel on lock, profile switch or exit. Clear the review, including any text shown and dismissed groups. If the index reaches its memory limit, report incomplete coverage and the number of batches checked. Never present a limited scan as complete.
+The scan allows up to 65,536 eligible positions and 4,194,304 UTF-16 code units of distinct keys during exact comparison. Exceeding either limit stops review and reports how many complete batches were scanned. Partial suggestions are withheld. This limit is independent of the import and backup budgets. Fields ending in the ellipsis character are conservatively skipped because the reader uses it for clipping. A genuine ellipsis can therefore exclude a match.
 
-## Acceptance checks before enabling review
+Offline verifies the checkpoint before displaying each page or opening a source. If another window changes the saved history, the next read stops and offers a fresh scan. Locking, switching profiles or leaving review cancels active reads.
+
+## Acceptance checks
 
 | Fictional case | Expected result |
 | --- | --- |

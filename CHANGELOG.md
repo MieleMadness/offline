@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.45.0 · Review possible duplicates (unreleased)
+
+- Check saved posts and messages for exact matches across ZIP entries within one profile. Use the conversation folder to distinguish chats. Recheck candidates against the encrypted records.
+- Page through suggestions and occurrences, compare engagement, open a specific source and restore focus on return. Keep separate and Undo affect only the open review. Original data, backups and totals stay unchanged.
+- Show partial import coverage and review limits. Stop on cancellation, lock or changed checkpoints.
+
 ## v0.44.0 · Post engagement and paired exports (unreleased)
 
 - Show explicit JSON post counts in both timelines and summarize each available metric with coverage, maximum and post date on Dashboard. Open the highest post directly. Preserve reported zeros and leave missing counts unknown.
