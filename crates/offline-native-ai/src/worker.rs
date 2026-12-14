@@ -17,7 +17,7 @@ pub(crate) use photo_cache::ENCODED;
 pub(super) const UNREADABLE: &str = "Unreadable desktop photo";
 
 enum Input {
-    DesktopPhoto(String, usize),
+    DesktopSearch(String, Arc<[(String, usize)]>),
     Query(String),
     Photo(String, usize),
     BackgroundPhoto(String, usize),
@@ -138,6 +138,34 @@ fn photo_scheduling_only_lowers_the_dedicated_thread() {
     assert_eq!(priority(), original);
 }
 
+// One query followed by at most LIMIT images, all on the existing worker.
+// The renderer may poll slowly. Queue only the small vectors, never decoded pixels.
+// Stop on model and ownership errors. Unreadable entries keep their own position.
+fn stream_search(
+    query: NativeVector,
+    members: &[(String, usize)],
+    reply: &mpsc::Sender<Output>,
+    check: impl Fn() -> Result<(), String>,
+    mut encode: impl FnMut(&str, usize) -> Output,
+) -> Result<(), String> {
+    let send = |value| {
+        check()?;
+        reply
+            .send(value)
+            .map_err(|_| "Photo search closed".to_owned())
+    };
+    send(Ok(query))?;
+    for (name, index) in members {
+        check()?;
+        let result = encode(name, *index);
+        match result {
+            Err(error) if error != UNREADABLE => return Err(error),
+            entry => send(entry)?,
+        }
+    }
+    Ok(())
+}
+
 fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
     #[cfg(windows)]
     yield_to_interactive_work();
@@ -180,19 +208,19 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
                     engine.insert(search)
                 }
             };
-            match job.input {
+            let vector = match job.input {
                 Input::Query(text) => search.query(&text, check),
                 Input::Photo(member, index) => search.photo(&member, index, check),
-                Input::DesktopPhoto(member, index) => {
-                    // Re-read through the registered handle for every request, including hits.
-                    let bytes = sources
-                        .native_photo(&owner.token, &member, index)
-                        .map_err(|_| UNREADABLE)?;
-                    cache.resolve(
-                        bytes,
-                        || owner.check(&job.cancelled),
-                        |rgb| search.encode_photo(rgb, check),
-                    )
+                Input::DesktopSearch(text, members) => {
+                    let query = search.query(&text, check)?;
+                    let active = || owner.check(&job.cancelled);
+                    return stream_search(query, &members, &job.reply, active, |member, index| {
+                        // Read through the registered handle even for a cache hit.
+                        let bytes = sources
+                            .native_photo(&owner.token, member, index)
+                            .map_err(|_| UNREADABLE)?;
+                        cache.resolve(bytes, active, |rgb| search.encode_photo(rgb, check))
+                    });
                 }
                 Input::BackgroundPhoto(member, index) => {
                     let rgb = search.prepare_photo(&member, index, check)?;
@@ -202,9 +230,14 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
                     job.owner.check(&job.cancelled)?;
                     search.encode_photo(rgb, check)
                 }
-            }
+            }?;
+            job.reply
+                .send(Ok(vector))
+                .map_err(|_| "Photo search closed".to_owned())
         })();
-        let _ = job.reply.send(result);
+        if let Err(error) = result {
+            let _ = job.reply.send(Err(error));
+        }
     }
 }
 
@@ -283,8 +316,23 @@ impl PhotoWorker {
         self.submit(Input::Query(text.into()))
     }
 
-    pub(super) fn desktop_photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {
-        self.submit_photo(member, index, Input::DesktopPhoto)
+    pub(super) fn desktop_search(
+        &self,
+        text: &str,
+        members: Arc<[(String, usize)]>,
+    ) -> Result<PhotoTicket, String> {
+        validate_native_query(text)?;
+        miele_photo_ai_core::validate_query(text)?;
+        if members.is_empty() || members.len() > offline_lib::desktop_photos::LIMIT {
+            return Err("Invalid photo comparison size".into());
+        }
+        if members
+            .iter()
+            .any(|(name, _)| name.is_empty() || name.len() > 65535)
+        {
+            return Err("Invalid ZIP member length".into());
+        }
+        self.submit(Input::DesktopSearch(text.into(), members))
     }
 
     pub fn photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {
@@ -380,6 +428,72 @@ mod tests {
     use crate::tests::Fixture;
 
     #[test]
+    fn batch_finishes_without_polling_and_preserves_skips() {
+        let (reply, results) = mpsc::channel();
+        let members = [
+            ("first".into(), 9),
+            ("invalid".into(), 7),
+            ("last".into(), 4),
+        ];
+        let vector = |value| NativeVector([value; 512]);
+        stream_search(
+            vector(1.),
+            &members,
+            &reply,
+            || Ok(()),
+            |_, index| {
+                if index == 7 {
+                    Err(UNREADABLE.into())
+                } else {
+                    Ok(vector(index as f32))
+                }
+            },
+        )
+        .unwrap();
+        drop(reply);
+        let values: Vec<_> = results
+            .into_iter()
+            .map(|entry| entry.map(|v| v.values()[0]))
+            .collect();
+        assert_eq!(values, vec![Ok(1.), Ok(9.), Err(UNREADABLE.into()), Ok(4.)]);
+    }
+
+    #[test]
+    fn cancellation_or_model_failure_stops_the_batch_before_the_next_read() {
+        let members = [("first".into(), 2), ("second".into(), 3)];
+        for cancel in [false, true] {
+            let (reply, results) = mpsc::channel();
+            let stopped = AtomicBool::new(false);
+            let result = stream_search(
+                NativeVector([0.; 512]),
+                &members,
+                &reply,
+                || {
+                    if stopped.load(Ordering::Relaxed) {
+                        Err("cancelled".to_owned())
+                    } else {
+                        Ok(())
+                    }
+                },
+                |_, index| {
+                    assert_eq!(index, 2);
+                    if cancel {
+                        stopped.store(true, Ordering::Relaxed);
+                        Ok(NativeVector([1.; 512]))
+                    } else {
+                        Err("graph failed".into())
+                    }
+                },
+            );
+            assert_eq!(
+                result.unwrap_err(),
+                if cancel { "cancelled" } else { "graph failed" }
+            );
+            assert_eq!(results.try_iter().count(), 1);
+        }
+    }
+
+    #[test]
     fn bounded_queue_cancellation_and_stale_delivery() {
         let f = Fixture::create();
         let sources = Arc::new(MediaSources::default());
@@ -397,6 +511,16 @@ mod tests {
         };
         assert!(worker.query(&"x".repeat(501)).is_err());
         assert!(worker.photo("", 0).is_err());
+        assert!(worker.desktop_search("red", Arc::from([])).is_err());
+        assert!(worker
+            .desktop_search(
+                "red",
+                vec![("valid".into(), 0); offline_lib::desktop_photos::LIMIT + 1].into()
+            )
+            .is_err());
+        assert!(worker
+            .desktop_search("red", vec![("".into(), 0)].into())
+            .is_err());
         let ticket = worker.query("red").unwrap();
         assert!(ticket.try_result().unwrap().is_none());
         assert!(worker.query("busy").err().unwrap().contains("full"));

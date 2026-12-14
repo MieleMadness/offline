@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Desktop photo comparison
+
+- Compare the selected photos sequentially on the worker without a round trip to the interface between images. Reduce progress checks during long operations and interrupt the wait on Stop or a change of archive.
+
 ## Unreleased · Desktop photo search
 
 - Reuse up to eight successful image embeddings for repeated searches and duplicate photos in the same active archive. A source change discards the cache.

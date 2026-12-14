@@ -41,17 +41,19 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
   const alive = useRef(true);
   const pending = useRef(false);
   const cancelled = useRef(false);
+  const photoAbort = useRef<AbortController | null>(null);
   const cache = useRef<TextIndex | undefined>(archive.textIndex);
 
   useEffect(() => {
     alive.current = true;
     void checkModels();
-    return () => { alive.current = false; cancelled.current = true; };
+    return () => { alive.current = false; cancelled.current = true; photoAbort.current?.abort(); };
   }, []);
 
   useEffect(() => {
     if (photoOwner.current && photoOwner.current !== sourceZip) {
       cancelled.current = true;
+      photoAbort.current?.abort();
       photoOwner.current = null;
       setResults([]);
       setSkippedPhotos(0);
@@ -72,6 +74,7 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
     return true;
   }
   function finish() {
+    photoAbort.current = null;
     pending.current = false;
     if (alive.current) { setPhotoProgress(null); setBusy(""); }
   }
@@ -181,8 +184,9 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
             }
           };
           setBusy("Comparing local photos…");
+          if (nativePhotos) photoAbort.current = new AbortController();
           const comparison = nativePhotos
-            ? await searchNativePhotos(token, query, stopped, progress)
+            ? await searchNativePhotos(token, query, stopped, progress, photoAbort.current?.signal)
             : await searchBundledPhotos(embedded!, token, query, stopped, progress);
           matches = comparison.matches;
           skipped = comparison.skipped;
@@ -275,6 +279,7 @@ export default function LocalSearch({ archive, sourceZip, onConnect, onSaveIndex
     {busy.startsWith("Comparing local photos") && <button
       className="soc-ai-stop" type="button" onClick={() => {
         cancelled.current = true;
+        photoAbort.current?.abort();
         setBusy("Stopping after the current local photo…");
       }}>Stop photo comparison</button>}
     {error && <p role="status">{error}</p>}

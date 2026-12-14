@@ -55,3 +55,31 @@ it("cleans up on poll failure without obscuring the error", async () => {
   await assertion;
   expect(ipc).toHaveBeenLastCalledWith("native_photo_search", { request: { kind: "cancel", token: "a", id: "job" } });
 });
+
+it("backs off during inference and resumes fast polls when progress advances", async () => {
+  vi.useFakeTimers();
+  ipc.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending).mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...pending, done: 1 }).mockResolvedValueOnce({ kind: "complete", ...result });
+  const search = searchNativePhotos("a", "green", () => false, vi.fn());
+  await vi.advanceTimersByTimeAsync(1399);
+  expect(ipc).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ipc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(await search).toEqual(result);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("wakes an idle poll on Stop without another progress request", async () => {
+  vi.useFakeTimers();
+  const stop = new AbortController();
+  ipc.mockResolvedValueOnce(pending).mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ kind: "cancelled" });
+  const search = searchNativePhotos("a", "green", () => false, vi.fn(), stop.signal);
+  await vi.advanceTimersByTimeAsync(201);
+  stop.abort();
+  expect(await search).toEqual({ matches: [], skipped: 0 });
+  expect(ipc).toHaveBeenCalledTimes(3);
+  expect(ipc).toHaveBeenLastCalledWith("native_photo_search", { request: { kind: "cancel", token: "a", id: "job" } });
+  expect(vi.getTimerCount()).toBe(0);
+});

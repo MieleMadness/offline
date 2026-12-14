@@ -19,7 +19,7 @@ struct Session {
 
 struct Job {
     id: String,
-    members: Vec<(String, usize)>,
+    members: Arc<[(String, usize)]>,
     done: usize,
     query: Option<NativeVector>,
     ticket: PhotoTicket,
@@ -49,30 +49,28 @@ impl Job {
         }
     }
 
-    // At most one ticket is live. The caller can stop between any two photos.
+    // Drain only ready results, bounded by the host-selected member count.
     // Never wait on a ZIP read, model load or graph while holding the state lock.
-    fn advance(&mut self, worker: &PhotoWorker) -> Result<Reply, String> {
-        match self.ticket.try_result() {
-            Ok(None) => return Ok(self.progress()),
-            Ok(Some(vector)) => {
-                if let Some(query) = &self.query {
-                    self.scores.push((
-                        similarity(query, &vector),
-                        self.members[self.done].0.clone(),
-                    ));
-                    self.done += 1;
-                } else {
-                    self.query = Some(vector);
+    fn advance(&mut self) -> Result<Reply, String> {
+        while self.done < self.members.len() {
+            match self.ticket.try_result() {
+                Ok(None) => return Ok(self.progress()),
+                Ok(Some(vector)) => {
+                    if let Some(query) = &self.query {
+                        self.scores.push((
+                            similarity(query, &vector),
+                            self.members[self.done].0.clone(),
+                        ));
+                        self.done += 1;
+                    } else {
+                        self.query = Some(vector);
+                    }
                 }
+                Err(error) if self.query.is_some() && error == crate::worker::UNREADABLE => {
+                    self.done += 1
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) if self.query.is_some() && error == crate::worker::UNREADABLE => {
-                self.done += 1
-            }
-            Err(error) => return Err(error),
-        }
-        if let Some((name, index)) = self.members.get(self.done) {
-            self.ticket = worker.desktop_photo(name, *index)?;
-            return Ok(self.progress());
         }
         self.scores.sort_by(|a, b| b.0.total_cmp(&a.0));
         Ok(Reply::Complete {
@@ -128,12 +126,14 @@ impl PhotoProvider for DesktopPhotos {
             });
         }
         let session = state.as_mut().expect("active photo session");
+        let members: Arc<[(String, usize)]> = members.into();
+        let ticket = session.worker.desktop_search(query, members.clone())?;
         let job = Job {
             id,
             members,
             done: 0,
             query: None,
-            ticket: session.worker.query(query)?,
+            ticket,
             scores: vec![],
         };
         let progress = job.progress();
@@ -152,7 +152,7 @@ impl PhotoProvider for DesktopPhotos {
             .as_mut()
             .filter(|j| j.id == id)
             .ok_or("Photo comparison cancelled")?;
-        let result = job.advance(&session.worker);
+        let result = job.advance();
         if !matches!(result, Ok(Reply::Pending { .. })) {
             session.job = None;
         }

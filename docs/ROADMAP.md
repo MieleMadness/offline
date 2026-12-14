@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Desktop worker progress
+
+The optional launcher now uses [one worker request per comparison](NATIVE_PHOTO_ADAPTER.md). Installed acceptance and sustained resource checks remain open.
+
 ## December 13, 2026 · Repeat desktop searches
 
 The optional desktop worker passed the generated 24 MP repeat-search and archive-switch test. Keep installed integration, sustained memory and broader collection checks open. See [native photo adapter](NATIVE_PHOTO_ADAPTER.md).

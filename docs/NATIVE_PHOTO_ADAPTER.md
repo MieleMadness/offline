@@ -1,5 +1,13 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · One ticket per comparison
+
+A single request carries a verified archive generation, query and host-selected list of up to eight entries. The existing worker returns the query vector and up to eight ordered image results through the ticket. No pixel buffers cross the channel. The host drains ready results, scores them and returns only progress or final matches. A slow renderer no longer delays the next photo. Cancellation and source checks happen before reading and before delivery. An unreadable member keeps its position. A graph failure ends the batch. Archive switching and cancellation still discard obsolete results.
+
+The interface checks after 200 ms, increasing the delay to 400 ms then 800 ms when progress is unchanged. Progress resets the delay. Stop, workspace changes and unmount interrupt the timer. A running inference can still finish before cancellation takes effect.
+
+Eleven native and 21 frontend tests passed, including a full batch without polling, skip ordering, failure, cancellation and the adaptive progress timer. Clippy, the optional launcher build and TypeScript passed. The generated CPU dispatcher test passed twice during concurrent Open Photo inference and 4K playback (153.84 s and 137.49 s, within the original 300 s deadline). It ranked seven byte-identical 24 MP PNGs with one inference and skipped the invalid entry. The repeat search with a different query took 1.00 s in both runs, compared with 2.41 s at the previous checkpoint. The three distinct smaller images took 70.01 s in the second trial and 0.80 s on repeat. These timings use a 200 ms test poll. The interface’s adaptive delay and installed performance require separate acceptance.
+
 ## December 13, 2026 · Repeat desktop searches
 
 The opt-in CPU worker reopens each requested member through the active archive handle and checks its SHA-256 digest before reuse. The FIFO holds eight successful 512-float image vectors at most (16 KiB of vector data). It stores no queries, pixels, paths or files. Each worker is bound to one model. Changing source generation invalidates all entries, even on returning to a previous archive. Cancellation and archive validity checks still apply to cache hits.
