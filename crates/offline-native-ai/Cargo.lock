@@ -2720,6 +2720,8 @@ dependencies = [
  "ort",
  "serde_json",
  "sha2",
+ "tauri",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

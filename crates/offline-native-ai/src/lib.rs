@@ -1,4 +1,6 @@
-//! Blocking and worker-based, opt-in native photo retrieval. No IPC, storage or download path.
+//! Opt-in native photo retrieval. Only ranked matches reach the desktop.
+mod desktop;
+pub use desktop::DesktopPhotos;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits, RgbImage};
 use miele_photo_ai_core::{MODEL_KEY, OUTPUT_DIMENSIONS};
 use miele_photo_ai_native::{Checkpoint, Session, SessionOptions};

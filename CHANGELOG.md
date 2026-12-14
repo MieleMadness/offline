@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased · Desktop photo comparison
+
+- Add a separate native launcher for local photo search with the pinned model. Keep the standard provider selection and saved text indexes intact.
+- Show progress, stop and retry controls. Clear stale results on archive changes and put search results above model pack inspection.
+- Run the dedicated Windows photo thread below normal priority when available. Keep one worker through source changes and release model memory after the active archive closes.
+
 ## Unreleased · Archive image reads
 
 - Validate photo dimensions directly on the JPEG or PNG bytes from the archive. The native worker skips one Base64 encoding and two decodings per photo. Desktop previews and desktop AI still receive the same MIME type and Base64 content.

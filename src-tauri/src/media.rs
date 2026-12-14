@@ -55,7 +55,7 @@ fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), S
     Ok(())
 }
 
-fn scan_photo_members<R: Read + Seek>(
+pub(crate) fn scan_photo_members<R: Read + Seek>(
     mut zip: ZipArchive<R>, mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
 ) -> Result<(), String> {
     if zip.len() > MAX_ZIP_ENTRIES {

@@ -1,5 +1,7 @@
 # Offline
 
+The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) connects **Local AI search → Search images in ZIP** to the native CPU worker. It checks up to eight JPEG or PNG photos from the active archive. You can see progress, stop and retry without installing Ollama. The standard launcher keeps its existing providers.
+
 Large archive photos now stay in their original compressed format on the way to the opt-in native worker. Preview and desktop AI responses keep their existing format.
 
 The opt-in native photo worker now has a [cross-app test](docs/NATIVE_PHOTO_ADAPTER.md) for rotated and mirrored JPEGs and a transparent PNG in a verified archive.

@@ -26,6 +26,18 @@ const INPUTS: &[(&str, &str)] = &[
     ),
 ];
 fn main() {
+    // This optional binary links the desktop library directly. Tauri only
+    // attaches the application's manifest to its own package's binaries.
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") {
+        let manifest =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/windows.manifest");
+        println!("cargo:rerun-if-changed={}", manifest.display());
+        println!("cargo:rustc-link-arg-bin=offline-native-ai=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-bin=offline-native-ai=/MANIFESTINPUT:{}",
+            manifest.display()
+        );
+    }
     let root = Path::new("../.open-photo");
     println!("cargo:rerun-if-changed={}", root.display());
     for (file, expected) in INPUTS {

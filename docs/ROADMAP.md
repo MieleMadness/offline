@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Opt-in desktop integration
+
+Open Photo #128 now has a [desktop launcher and command](NATIVE_PHOTO_ADAPTER.md) for verified ZIP photo comparisons. The worker test passed twice while a generated 4K video played. The standard backend is unchanged. Installed WebView2 interaction, representative archives, sustained resource measurements and the decision to enable by default remain open.
+
 ## December 13, 2026 · Photo processing overhead
 
 Open Photo #128 remains in progress. The [native worker](NATIVE_PHOTO_ADAPTER.md) takes validated compressed bytes directly from the archive reader. Desktop activation, representative archive tests and installed resource measurements remain open.

@@ -34,3 +34,19 @@ impl MediaSources {
 pub fn validate_native_query(text: &str) -> Result<(), String> {
     crate::search::validate_query(text)
 }
+
+/// Install one provider against the exact registry used by the desktop.
+/// The adapter depends on this crate, so the launcher supplies the factory.
+pub fn run_with_photos(
+    make: impl FnOnce(std::sync::Arc<MediaSources>) -> Box<dyn crate::desktop_photos::PhotoProvider> + Send + 'static,
+) {
+    use tauri::Manager;
+    crate::builder()
+        .setup(move |app| {
+            let registry = app.state::<MediaSources>().inner().clone();
+            app.manage(make(std::sync::Arc::new(registry)));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to launch Offline with native photo search");
+}

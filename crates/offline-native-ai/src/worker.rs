@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
+pub(super) const UNREADABLE: &str = "Unreadable desktop photo";
+
 enum Input {
+    DesktopPhoto(String, usize),
     Query(String),
     Photo(String, usize),
     BackgroundPhoto(String, usize),
@@ -94,7 +97,45 @@ fn serve_pending_query(
     }
 }
 
+// This is a dedicated worker, never a reused runtime or UI thread. Leave
+// existing non-default priorities alone. Scheduling is best effort.
+#[cfg(windows)]
+fn yield_to_interactive_work() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        THREAD_PRIORITY_NORMAL,
+    };
+    // SAFETY: the pseudo-handle is for this worker and never leaves the thread.
+    unsafe {
+        let current = GetCurrentThread();
+        if GetThreadPriority(current) == THREAD_PRIORITY_NORMAL {
+            SetThreadPriority(current, THREAD_PRIORITY_BELOW_NORMAL);
+        }
+    }
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn photo_scheduling_only_lowers_the_dedicated_thread() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: only query the priority of the calling thread.
+    let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+    let original = priority();
+    thread::spawn(move || {
+        yield_to_interactive_work();
+        yield_to_interactive_work();
+        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(priority(), original);
+}
+
 fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
+    #[cfg(windows)]
+    yield_to_interactive_work();
     let mut engine: Option<PhotoSearch<'_>> = None;
     loop {
         match wake.recv_timeout(Duration::from_millis(250)) {
@@ -134,6 +175,12 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
             match job.input {
                 Input::Query(text) => search.query(&text, check),
                 Input::Photo(member, index) => search.photo(&member, index, check),
+                Input::DesktopPhoto(member, index) => {
+                    let rgb = search
+                        .prepare_photo(&member, index, check)
+                        .map_err(|_| UNREADABLE)?;
+                    search.encode_photo(rgb, check)
+                }
                 Input::BackgroundPhoto(member, index) => {
                     let rgb = search.prepare_photo(&member, index, check)?;
                     serve_pending_query(&slot, &job.owner, |text, cancelled| {
@@ -221,6 +268,10 @@ impl PhotoWorker {
         validate_native_query(text)?;
         miele_photo_ai_core::validate_query(text)?;
         self.submit(Input::Query(text.into()))
+    }
+
+    pub(super) fn desktop_photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {
+        self.submit_photo(member, index, Input::DesktopPhoto)
     }
 
     pub fn photo(&self, member: &str, index: usize) -> Result<PhotoTicket, String> {

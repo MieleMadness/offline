@@ -429,3 +429,6 @@ fn varied_archive_worker_parity() {
         wait();
     }
 }
+
+#[path = "desktop_tests.rs"]
+mod desktop_tests;

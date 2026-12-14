@@ -127,10 +127,11 @@ pub async fn read_profile_archive(
     Ok(ConnectedImport { archive, token: sources.register(file, generation)? })
 }
 
-#[derive(Default)]
+// Clones share both revocation and generation with the optional photo worker.
+#[derive(Clone, Default)]
 pub struct MediaSources {
-    generation: AtomicUsize,
-    active: Mutex<HashMap<String, Arc<VerifiedSource>>>,
+    generation: Arc<AtomicUsize>,
+    active: Arc<Mutex<HashMap<String, Arc<VerifiedSource>>>>,
 }
 
 pub(crate) struct VerifiedSource {
@@ -226,8 +227,9 @@ pub async fn open_media_source(
 }
 
 #[tauri::command]
-pub fn close_media_source(token: String, sources: State<'_, MediaSources>) {
+pub fn close_media_source(app: tauri::AppHandle, token: String, sources: State<'_, MediaSources>) {
     sources.close(&token);
+    crate::desktop_photos::clear(&app, Some(&token));
 }
 
 fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -395,7 +397,9 @@ mod tests {
         let sources = MediaSources::default();
         let generation = sources.generation();
         let token = sources.register(File::open(&path).unwrap(), generation).unwrap();
+        let provider_registry = sources.clone();
         sources.reset();
+        assert!(provider_registry.source(&token).is_err());
         assert!(sources.source(&token).is_err());
         assert!(sources.register(File::open(&path).unwrap(), generation).is_err());
         fs::remove_file(path).unwrap();

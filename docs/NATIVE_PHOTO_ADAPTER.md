@@ -1,5 +1,33 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Native desktop photo search
+
+The optional offline-native-ai binary calls Offline's Tauri builder and installs a provider during setup. It shares the window's verified media registry and generation. The standard binary exposes a disabled status and rejects work without a provider. No model path is accepted from the webview. Native vectors stay in memory and never enter the text index.
+
+### Development launch
+
+Prepare the pinned shared crates as described below. Install the locked frontend dependencies. Start the frontend from the repository root with `npm run dev`. In a separate development shell set OFFLINE_NATIVE_PHOTO_BUNDLE to the absolute path of the verified local model folder. From the repository root run
+
+    cargo run --locked --manifest-path crates/offline-native-ai/Cargo.toml --bin offline-native-ai
+
+The loader checks model files on first use. In Local AI search choose Search images in ZIP. Only this launch path selects the native provider. To return to the standard providers, close the optional build and use the standard launcher. No model installation, vector conversion or index rewrite is involved.
+
+### Scope and cancellation
+
+The host selects up to eight JPEG or PNG entries using the registered archive and exact ZIP indices. Input limits remain 4 MiB and 25 megapixels per image. The webview submits a query and polls one job at 200 ms intervals with one outstanding request. Each poll advances at most one result. Images that cannot be read or decoded count as skipped. Inference errors end the comparison. Only the ranked member names, scores, progress and skipped count go to the UI.
+
+Stop drops the ticket. A graph already in flight can finish before observing cancellation. A closed source revokes the ticket and clears the job. An immediate switch can reuse the thread. Without a new source the idle loop releases the graphs. Reloading the main webview revokes all sources and drops the provider's active session. Windows lowers the dedicated worker thread from normal to below normal where available. Other priorities are preserved.
+
+### Verification
+
+The ordinary host passed 14 focused archive and media checks. The adapter passed seven tests and locked Clippy with warnings denied. The optional Windows binary built with the desktop common-controls manifest. TypeScript, 26 frontend tests and a production Vite bundle passed. Headless Edge at 460 and 960 pixels exercised progress, stop and retry with simulated desktop replies.
+
+With OFFLINE_TEST_GEMMA and OPENPHOTO_LARGE_REPORT set to the verified CPU bundle and generated Open Photo 24 MP reference, run
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib desktop_large_photo_search -- --ignored --nocapture --test-threads=1
+
+The test drives the native command dispatcher against a synthetic registered ZIP. It compares seven generated photos to the Open Photo reference score, skips one malformed entry, excludes the ninth entry, switches sources and cancels a replacement search. It passed in 184.42 s before and 183.59 s after the scheduling change with an unchanged 300 s job deadline. A separate Open Photo production frontend played a generated 4K clip at the same time. These are single debug trials. The installed desktop, representative archives and sustained resource limits remain unverified.
+
 ## December 13, 2026 · Compressed photo input
 
 Archive previews and both AI paths use the same ZIP member reader. The AI reader checks the MIME type and dimensions on the original buffer. The desktop response encodes only after validation. Native inference takes ownership of the buffer after the source check. The member and index checks, 4 MiB input limit, 25 MP pixel limit and archive lifetime rules remain in place.
@@ -53,13 +81,13 @@ Open Photo generated a 6000 × 4000 RGB gradient. Offline generated the same gra
 
 Create one `PhotoWorker` for the active verified source. Submit a query or photo and poll its ticket with `try_result` until a value or error arrives. Drop obsolete tickets on query changes. Use the switching procedure above for another source in the same registry. Check the current workspace again before displaying results. There is one running operation and one queue slot. An occupied queue rejects new work. Dropping a queued ticket lets the next submission replace it immediately.
 
-The worker lazily loads one CPU session. Dropping it signals cancellation without blocking the caller. Inference stops at the next checkpoint. A new session can report busy until the previous graphs finish dropping. The idle loop checks source validity every 250 ms. Results are checked again at collection. This library has no desktop command, persisted index or default activation.
+The worker lazily loads one CPU session. Dropping it signals cancellation without blocking the caller. Inference stops at the next checkpoint. A new session can report busy until the previous graphs finish dropping. The idle loop checks source validity every 250 ms. Results are checked again at collection. The library is now available to the optional desktop launcher. There is no persisted index or default activation.
 
 With the fixture variables below, run `cargo test --offline --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib tests::worker_parity_and_idle_revocation -- --ignored --exact --test-threads=1`. Run the adapter tests separately from model tests to isolate the process-wide session lease. Five ordinary tests passed. The opt-in test compared both 512-component vectors at 1e-5 tolerance against the synthetic reference, then confirmed release after closing the idle source. A repeat debug test process took 30.19 seconds and reached an observed 736,874,496-byte peak working set on this PC. That measurement includes the test host. Desktop integration, representative workloads and installed resource limits remain open.
 
 ## Local scope
 
-This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128). It is a separate Rust library for blocking workers. The standard Offline build has no ORT dependency or new command. MediaPipe, Ollama, AI pack approval and encrypted family storage are unchanged. No existing vector is imported, rewritten or relabeled.
+This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleMadness/Open-Photo/issues/128). It is a separate Rust library for blocking workers. The standard Offline build has no ORT dependency. Its native photo command reports that no provider is installed. MediaPipe, Ollama, AI pack approval and encrypted family storage are unchanged. No existing vector is imported, rewritten or relabeled.
 
 - The consumer depends on the Offline library with its opt-in `native-ai-host` feature. The host owns the verified original ZIP handle and source token. Use the expected SHA-256 from the owner's verified profile. Never accept a replacement hash from an unverified caller.
 - `PhotoSearch::load` admits one session, holds the lease until the graphs drop and uses one intra-op thread on CPU. A shared environment survives session drops. Run on a blocking worker. Keep checking workspace generation, owner and cancellation through the supplied callback. A native graph already in progress can finish before cancellation is observed.
