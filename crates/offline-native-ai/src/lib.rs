@@ -107,19 +107,24 @@ impl<'a> PhotoSearch<'a> {
         sources: &'a MediaSources,
         token: &str,
         bundle: &Path,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<Self, String> {
+        Self::load_with_options(sources, token, bundle, SessionOptions::new(true, 1)?, check)
+    }
+
+    fn load_with_options(
+        sources: &'a MediaSources,
+        token: &str,
+        bundle: &Path,
+        options: SessionOptions,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Self, String> {
         sources.check_native(token)?;
         let lease = Lease::acquire()?;
-        let session = Session::load_checked(
-            bundle,
-            SessionOptions::new(true, 1)?,
-            environment,
-            |point| {
-                check(point)?;
-                sources.check_native(token)
-            },
-        )?;
+        let session = Session::load_checked(bundle, options, environment, |point| {
+            check(point)?;
+            sources.check_native(token)
+        })?;
         Ok(Self {
             session,
             sources,

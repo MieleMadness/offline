@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 14, 2026 · Optimized CPU comparison
+
+The [one-, two- and four-thread comparison](NATIVE_PHOTO_ADAPTER.md) passed with matching results. Two threads reduced elapsed time by 46% with 4% more CPU time. Verify performance under competing loads and cancellation before changing the one-thread default.
+
 ## December 14, 2026 · Uncached archive switching
 
 The [four-pass CPU test](NATIVE_PHOTO_ADAPTER.md) verified fresh image calculations across repeated archive changes and release on closure. Measure optimized builds and installed resource use before enabling the worker by default.

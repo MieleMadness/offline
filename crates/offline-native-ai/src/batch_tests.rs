@@ -182,10 +182,26 @@ fn uncached_archive_switches() {
     let tokens = archives.each_ref().map(|archive| archive.connect(&sources));
     assert_ne!(tokens[0], tokens[1]);
     let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
-    let mut worker = PhotoWorker::start(sources.clone(), tokens[0].clone(), bundle).unwrap();
+    // This override is confined to this ignored test. No application setting.
+    let threads = std::env::var("OFFLINE_TEST_INTRA_THREADS")
+        .map(|value| value.parse::<usize>().expect("integer thread count"))
+        .unwrap_or(1);
+    let options = crate::SessionOptions::new(true, threads).unwrap();
+    println!("intra-op threads {threads}");
+    let mut worker = PhotoWorker::start_with_options(
+        sources.clone(),
+        tokens[0].clone(),
+        bundle,
+        KEEP_WARM,
+        options,
+    )
+    .unwrap();
     let loads = LOADS.load(Ordering::Relaxed);
     let encodes = ENCODED.load(Ordering::Relaxed);
     memory("before switches");
+    #[cfg(windows)]
+    let cpu_start = process_cpu();
+    let started = Instant::now();
     let mut delta = 0_f64;
     let mut previous: Option<PhotoTicket> = None;
     for (pass, query) in cases.iter().take(4).enumerate() {
@@ -227,6 +243,9 @@ fn uncached_archive_switches() {
         );
         memory("after pass");
     }
+    println!("four searches {:?}", started.elapsed());
+    #[cfg(windows)]
+    println!("process CPU {:?}", process_cpu() - cpu_start);
     for token in tokens {
         sources.close_native(&token);
     }
@@ -238,4 +257,45 @@ fn uncached_archive_switches() {
     println!("released after {:?}", closed.elapsed());
     memory("after close");
     assert!(worker.query("blue").is_err());
+}
+
+// Sum user and kernel time across the worker and the runtime's internal threads.
+#[cfg(windows)]
+fn process_cpu() -> Duration {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: all output buffers live for the call and the handle refers to this process.
+    let ok = unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exited,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    assert_ne!(ok, 0);
+    let ticks = |t: FILETIME| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime);
+    Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
+}
+
+// Only synthetic test jobs reach this clock. Report intervals without paths,
+// source tokens or query text. The worker starts each request with a fresh clock.
+pub(super) fn measure(clock: &std::cell::Cell<Instant>, point: miele_photo_ai_native::Checkpoint) {
+    use miele_photo_ai_native::Checkpoint::*;
+    let phase = match point {
+        Ready => "load",
+        QueryFinished => "query",
+        PrepareImage => "archive and decode",
+        Vision => "preprocess",
+        VisionFinished => "vision",
+        ImageFinished => "image text",
+        _ => return,
+    };
+    let now = Instant::now();
+    let elapsed = now - clock.replace(now);
+    println!("phase {phase} {} us", elapsed.as_micros());
 }

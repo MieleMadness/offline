@@ -177,6 +177,7 @@ fn run(
     slot: Slot,
     wake: mpsc::Receiver<()>,
     keep_warm: Duration,
+    options: super::SessionOptions,
 ) {
     #[cfg(windows)]
     yield_to_interactive_work();
@@ -216,13 +217,28 @@ fn run(
             continue;
         };
         debug_assert!(Arc::ptr_eq(&job.owner, &owner));
-        let check = |_| job.owner.check(&job.cancelled);
+        #[cfg(test)]
+        let clock = matches!(&job.input, Input::DesktopSearch(..))
+            .then(|| std::cell::Cell::new(Instant::now()));
+        let check = |_point| {
+            #[cfg(test)]
+            if let Some(clock) = &clock {
+                batch_tests::measure(clock, _point);
+            }
+            job.owner.check(&job.cancelled)
+        };
         let result = (|| {
             job.owner.check(&job.cancelled)?;
             let search = match &mut engine {
                 Some(search) => search,
                 None => {
-                    let search = PhotoSearch::load(&sources, &job.owner.token, &bundle, check)?;
+                    let search = PhotoSearch::load_with_options(
+                        &sources,
+                        &job.owner.token,
+                        &bundle,
+                        options,
+                        check,
+                    )?;
                     #[cfg(test)]
                     LOADS.fetch_add(1, Ordering::Relaxed);
                     engine.insert(search)
@@ -292,6 +308,22 @@ impl PhotoWorker {
         bundle: PathBuf,
         keep_warm: Duration,
     ) -> Result<Self, String> {
+        Self::start_with_options(
+            sources,
+            token,
+            bundle,
+            keep_warm,
+            super::SessionOptions::new(true, 1)?,
+        )
+    }
+
+    fn start_with_options(
+        sources: Arc<MediaSources>,
+        token: String,
+        bundle: PathBuf,
+        keep_warm: Duration,
+        options: super::SessionOptions,
+    ) -> Result<Self, String> {
         sources.check_native(&token)?;
         let owner = Arc::new(Owner {
             sources,
@@ -304,7 +336,7 @@ impl PhotoWorker {
         let (wake, inbox) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("offline-photo".into())
-            .spawn(move || run(registry, bundle, worker_slot, inbox, keep_warm))
+            .spawn(move || run(registry, bundle, worker_slot, inbox, keep_warm, options))
             .map_err(|e| e.to_string())?;
         Ok(Self { owner, slot, wake })
     }

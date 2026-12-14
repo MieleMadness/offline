@@ -1,5 +1,34 @@
 # Offline native photo search adapter
 
+## December 14, 2026 · Optimized CPU comparison
+
+Use the same generated batch and pinned model as the uncached test below. In a prepared PowerShell session run the candidates sequentially in separate test processes. Only the ignored test reads this variable. Both application entry points still select one intra-op thread.
+
+    $previous = $env:OFFLINE_TEST_INTRA_THREADS
+    try {
+        foreach ($count in 2, 4, 1) {
+            $env:OFFLINE_TEST_INTRA_THREADS = "$count"
+            cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib uncached_archive_switches -- --ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE) { throw "Comparison failed for $count threads" }
+        }
+    } finally {
+        $env:OFFLINE_TEST_INTRA_THREADS = $previous
+    }
+
+Each process runs four five-photo searches across two synthetic ZIPs and compares every image and query vector to Open Photo. Elapsed time includes one model load, result polling, vector checks and three source switches. It excludes fixture setup and final graph teardown. Windows CPU time adds user and kernel time across all threads in the test process. Stage durations cover intervals between the shared engine’s cooperative checks, including host work at those boundaries. The desktop build omits the clocks.
+
+| CPU threads | Four searches | Process CPU | Mean vision stage per image | Peak working set |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 272.57 s | 271.06 s | 11.92 s | 1,119,313,920 bytes |
+| 2 | 147.20 s | 282.47 s | 6.34 s | 1,120,174,080 bytes |
+| 4 | 87.94 s | 313.63 s | 3.67 s | 1,122,705,408 bytes |
+
+All 60 fresh image vectors and 12 query vectors matched Open Photo within 5.56e-17 against a 1e-5 tolerance. Each process loaded the model once, rejected prior tickets and released its model within 364 ms of closing the archives. With one thread the vision stage used 238.39 s of 272.57 s. Archive reads, hashing, decoding and preprocessing together took about 1.20 s across 20 images.
+
+Four threads cut elapsed time by 68% with 16% more CPU time than one thread. Two threads cut elapsed time by 46% with 4% more CPU time. These are sequential synthetic runs on one Windows PC. The default remains one thread. Compare responsiveness, cancellation and concurrent workloads before changing the CPU policy. Representative archives and installed acceptance remain open.
+
+The 11 ordinary adapter tests, formatting, warnings-denied Clippy and the locked release build of the optional launcher passed. The launcher was not installed or run.
+
 ## December 14, 2026 · Uncached searches across archives
 
 Use the same eight generated images and verified CPU model as the full batch comparison below. Run from the prepared Offline checkout.
