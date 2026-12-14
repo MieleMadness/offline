@@ -1,5 +1,11 @@
 # Offline — Family archive acceptance checklist
 
+## v0.48.0 — Streaming backup and recovery
+
+Run the [large-archive checks](HISTORY_BACKUPS.md#large-archive-checks). At 24,000 records the backup must exceed 128 MiB. Exit the disposable restore host after staging eight pages. Confirm the profile is absent on restart and the same file restores without orphaned pages. Resume to 25,000 records and verify one oversize diagnostic. Confirm the original ZIP and backup hashes are unchanged.
+
+For an optional [near-limit run](HISTORY_BACKUPS.md#near-limit-rehearsal), add `-NearLimit` to the in-process invocation. Expect a file over 330 MiB, 295 recovered pages, 60,000 unique posts on completion and one oversized document skipped.
+
 ## v0.47.0 — Large history and compact recovery
 
 Run the [large-archive checks](HISTORY_BACKUPS.md#large-archive-checks) on Windows. Verify three partial resumes above the old recovery ceiling, independent version 5 restore, one oversized file skipped, and all 18,000 posts after reconnecting the original ZIP. Check both inputs remain unchanged. Review timing and sampled memory separately from correctness. Unit tests cover mixed checkpoint reads, downgrade attempts, malformed frames and budget refusal without overwriting the last good snapshot.

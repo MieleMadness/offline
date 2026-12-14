@@ -1,6 +1,6 @@
 //! Portable encrypted preview backup. Never writes decrypted social records or an original ZIP.
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -70,11 +70,7 @@ fn publish_backup(
     }
     let (temporary, mut file) = created.ok_or("Could not reserve a temporary backup filename.")?;
     let result = (|| -> Result<(), String> {
-        write_and_flush(&mut file, contents.as_bytes()).map_err(|error| match error.kind() {
-            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded =>
-                "Storage is full. Free space or choose another drive, then save the backup again.".to_string(),
-            _ => "Could not write and flush the backup. Check disk space and try again.".to_string(),
-        })?;
+        write_and_flush(&mut file, contents.as_bytes()).map_err(storage_error)?;
         drop(file);
         fs::hard_link(&temporary, path)
             .map_err(|_| "Could not safely finalize backup. Check filesystem support or choose a new filename.".to_string())?;
@@ -89,7 +85,54 @@ fn publish_backup(
 // commits the exact advertised byte count. Reload/cancellation discard it.
 const MAX_CHUNK: usize = 2 * 1024 * 1024;
 
+const STREAM_LIMIT: usize = 352 * 1024 * 1024;
+const PREFIX: &[u8] = b"OFFLINE6 ";
+
+struct PendingFile {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl PendingFile {
+    fn create(destination: &Path) -> Result<Self, String> {
+        if destination.exists() { return Err("A backup already exists at this location. Choose a new filename.".into()); }
+        let path = unique_temporary_path(destination, 0)?;
+        let file = OpenOptions::new().write(true).create_new(true).open(&path)
+            .map_err(|_| "Cannot create a backup in the selected folder.")?;
+        Ok(Self {path, file: Some(file)})
+    }
+
+    fn publish(mut self, destination: &Path) -> Result<(), String> {
+        let file = self.file.take().ok_or("The backup transfer failed.")?;
+        file.sync_all().map_err(storage_error)?;
+        drop(file);
+        fs::hard_link(&self.path, destination)
+            .map_err(|_| "Could not safely finalize backup. Check filesystem support or choose a new filename.".to_string())
+    }
+}
+
+impl Drop for PendingFile {
+    fn drop(&mut self) {
+        self.file.take();
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn storage_error(error: std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded =>
+            "Storage is full. Free space or choose another drive, then save the backup again.".into(),
+        _ => "Could not write and flush the backup. Check disk space and try again.".into(),
+    }
+}
+
+enum Stream {
+    Read(BufReader<File>),
+    Write(PendingFile),
+}
+
 struct Transfer {
+    stream: Option<Stream>,
     token: String,
     destination: Option<PathBuf>,
     bytes: String,
@@ -100,6 +143,7 @@ struct Transfer {
 impl Transfer {
     fn new(path: &Path, size: Option<usize>) -> Result<Self, String> {
         checked_path(path)?;
+        let mut stream = None;
         let (bytes, destination, size) = if let Some(size) = size {
             if size == 0 || size as u64 > MAX_BACKUP_BYTES {
                 return Err("Encrypted backup data is empty or exceeds 128 MiB.".into());
@@ -107,16 +151,62 @@ impl Transfer {
             if path.exists() { return Err("A backup already exists at this location. Choose a new filename.".into()); }
             (String::with_capacity(size), Some(path.to_owned()), size)
         } else {
-            let data = read_backup(path)?;
-            let len = data.len();
-            (data, None, len)
+            let file = File::open(path).map_err(|_| "The backup file could not be opened.")?;
+            let len = file.metadata().map_err(|_| "Cannot inspect this backup.")?.len();
+            if len > STREAM_LIMIT as u64 { return Err("This backup exceeds the 352 MiB safety limit.".into()); }
+            let mut reader = BufReader::new(file);
+            if reader.fill_buf().map_err(|_| "Cannot read this backup.")?.starts_with(PREFIX) {
+                stream = Some(Stream::Read(reader));
+                (String::new(), None, len as usize)
+            } else {
+                let data = read_backup(path)?;
+                let size = data.len();
+                (data, None, size)
+            }
         };
-        Ok(Self {token: uuid::Uuid::new_v4().to_string(), destination, bytes, size, offset: 0})
+        Ok(Self {stream, token: uuid::Uuid::new_v4().to_string(), destination, bytes, size, offset: 0})
+    }
+
+    fn writer(path: &Path) -> Result<Self, String> {
+        checked_path(path)?;
+        Ok(Self {stream: Some(Stream::Write(PendingFile::create(path)?)),
+            token: uuid::Uuid::new_v4().to_string(), destination: Some(path.into()),
+            bytes: String::new(), size: STREAM_LIMIT, offset: 0})
     }
 
     fn advance(&mut self, offset: usize, chunk: Option<String>) -> Result<(usize, String), String> {
         if offset != self.offset || offset >= self.size {
             return Err("The backup transfer position changed.".into());
+        }
+        if let Some(stream) = self.stream.as_mut() {
+            let data = match stream {
+                Stream::Read(input) => {
+                    if chunk.is_some() { return Err("The selected backup is read-only.".into()); }
+                    let mut line = Vec::new();
+                    input.take(MAX_CHUNK as u64).read_until(b'\n', &mut line)
+                        .map_err(|_| "Could not read a backup part.")?;
+                    if !line.ends_with(b"\n") || line.len() > self.size - offset {
+                        return Err("The backup part is truncated or too long.".into());
+                    }
+                    self.offset += line.len();
+                    String::from_utf8(line).map_err(|_| "Invalid backup encoding.")?
+                }
+                Stream::Write(pending) => {
+                    let part = chunk.ok_or("Missing backup part.")?;
+                    if part.len() > MAX_CHUNK || part.len() > self.size - offset || !part.ends_with('\n')
+                        || (offset == 0 && !part.as_bytes().starts_with(PREFIX)) {
+                        return Err("Invalid backup part.".into());
+                    }
+                    let file = pending.file.as_mut().ok_or("The backup transfer failed.")?;
+                    if let Err(error) = file.write_all(part.as_bytes()) {
+                        pending.file.take();
+                        return Err(storage_error(error));
+                    }
+                    self.offset += part.len();
+                    String::new()
+                }
+            };
+            return Ok((self.offset, data));
         }
         if self.destination.is_some() {
             let part = chunk.ok_or("Missing backup data.")?;
@@ -136,6 +226,18 @@ impl Transfer {
     }
 
     fn finish(self) -> Result<(), String> {
+        match self.stream {
+            Some(Stream::Write(pending)) => {
+                if self.offset == 0 { return Err("The backup transfer is incomplete.".into()); }
+                return pending.publish(self.destination.as_deref().ok_or("Missing backup destination.")?);
+            }
+            Some(Stream::Read(mut input)) => {
+                if !input.fill_buf().map_err(|_| "Cannot verify backup length.")?.is_empty() {
+                    return Err("The backup changed during recovery.".into());
+                }
+            }
+            None => {}
+        }
         if self.offset != self.size { return Err("The backup transfer is incomplete.".into()); }
         if let Some(path) = self.destination { write_backup(&path, &self.bytes)?; }
         Ok(())
@@ -152,13 +254,17 @@ impl BackupTransfers {
 }
 
 #[tauri::command]
-pub fn start_backup_transfer(state: tauri::State<'_, BackupTransfers>, path: String, size: Option<usize>)
-    -> Result<(String, usize), String>
+pub fn start_backup_transfer(state: tauri::State<'_, BackupTransfers>, path: String, size: Option<usize>, stream: Option<bool>)
+    -> Result<(String, usize, bool), String>
 {
     let mut slot = state.0.lock().map_err(|_| "Cannot access backup transfer.")?;
     if slot.is_some() { return Err("Finish the previous backup transfer first.".into()); }
-    let transfer = Transfer::new(Path::new(&path), size)?;
-    let result = (transfer.token.clone(), transfer.size);
+    let transfer = if stream == Some(true) {
+        Transfer::writer(Path::new(&path))?
+    } else {
+        Transfer::new(Path::new(&path), size)?
+    };
+    let result = (transfer.token.clone(), transfer.size, transfer.stream.is_some());
     *slot = Some(transfer);
     Ok(result)
 }
@@ -172,11 +278,16 @@ pub fn transfer_backup_chunk(state: tauri::State<'_, BackupTransfers>, token: St
 }
 
 #[tauri::command]
-pub fn end_backup_transfer(state: tauri::State<'_, BackupTransfers>, token: String, commit: bool) -> Result<(), String> {
+pub fn end_backup_transfer(state: tauri::State<'_, BackupTransfers>, token: String, commit: bool, length: Option<usize>) -> Result<(), String> {
     let mut slot = state.0.lock().map_err(|_| "Cannot access backup transfer.")?;
     if !slot.as_ref().is_some_and(|t| t.token == token) { return Err("This backup transfer expired.".into()); }
     let transfer = slot.take().ok_or("This backup transfer expired.")?;
-    if commit { transfer.finish()?; }
+    if commit {
+        if transfer.stream.is_some() && length != Some(transfer.offset) {
+            return Err("The backup transfer is incomplete.".into());
+        }
+        transfer.finish()?;
+    }
     Ok(())
 }
 
@@ -187,6 +298,34 @@ mod tests {
     fn test_file(suffix: &str) -> PathBuf {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("offline-synthetic-{unique}-{suffix}.offlinevault"))
+    }
+
+    #[test]
+    fn streamed_file_is_private_until_complete_and_cleans_up_on_cancel() {
+        let folder = test_file("stream");
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("test.offlinevault");
+        let line = "OFFLINE6 fictional\n";
+        {
+            let mut writer = Transfer::writer(&path).unwrap();
+            writer.advance(0, Some(line.into())).unwrap();
+            assert!(!path.exists());
+            assert!(writer.advance(0, Some("replay\n".into())).is_err());
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        let mut writer = Transfer::writer(&path).unwrap();
+        writer.advance(0, Some(line.into())).unwrap();
+        writer.advance(line.len(), Some("body\n".into())).unwrap();
+        writer.finish().unwrap();
+        assert!(Transfer::writer(&path).is_err());
+        let mut reader = Transfer::new(&path, None).unwrap();
+        assert_eq!(reader.advance(0, None).unwrap().1, line);
+        assert_eq!(reader.advance(line.len(), None).unwrap().1, "body\n");
+        reader.finish().unwrap();
+        fs::write(&path, "OFFLINE6 incomplete").unwrap();
+        assert!(Transfer::new(&path, None).unwrap().advance(0, None).is_err());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(folder).unwrap();
     }
 
     #[test]

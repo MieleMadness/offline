@@ -6,7 +6,8 @@ export const MAX_HISTORY_PAGE_RECORDS = 500;
 export const MAX_HISTORY_PAGE_BYTES = 1024 * 1024;
 export const MAX_HISTORY_STORED_PAGE_BYTES = MAX_HISTORY_PAGE_BYTES + 32 * 1024;
 // Reader-backed imports must remain within the portable recovery budget.
-import { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
+import { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES, MAX_STREAM_BYTES, MAX_CIPHER_BYTES } from "./storage-limits";
+import {withStagedPages, type PublishRestore} from "./recovery-stage";
 export { MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES };
 const encoder = new TextEncoder();
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -285,7 +286,10 @@ export class HistoryStore {
   /** Pages are immutable within a run. Read four at a time, checking the
    * head in each transaction and the snapshot and both owner counts at the
    * boundaries. Never hold a transaction open across Web Crypto awaits. */
-  async verifyCheckpoint() {
+  async verifyCheckpoint(sink?: {
+    begin: (snapshot: Snapshot, head: Head, pages: number) => Promise<void>;
+    page: (page: Page) => Promise<void>;
+  }) {
     const {head, manifest} = await this.readHead();
     const pages = manifest?.pages ?? 0;
     if (pages > MAX_HISTORY_BACKUP_PAGES) throw conflict();
@@ -307,8 +311,9 @@ export class HistoryStore {
     if (!snapshot) throw conflict();
     const db = await openVaultDatabase();
     try {
+      await sink?.begin(snapshot, head, pages);
       const verified = await HistoryStore.verifyPages(this.owner, snapshot, this.key, head, pages,
-        this.windows(db, head, pages), this.signal);
+        this.windows(db, head, pages), this.signal, sink?.page);
       await boundary(false);
       return {checkpoint: {runId: head.runId, revision: head.revision}, manifest: verified};
     } finally { db.close(); releaseScratch(snapshot.ciphertext); }
@@ -343,7 +348,7 @@ export class HistoryStore {
   }
 
   private static async verifyPages(owner: string, snapshot: Snapshot, key: CryptoKey, head: Head,
-    count: number, pages: Page[] | AsyncIterable<Page>, signal?: AbortSignal) {
+    count: number, pages: Page[] | AsyncIterable<Page>, signal?: AbortSignal, accept?: (page: Page) => Promise<void>) {
     if (!snapshot.epoch || !uuid.test(snapshot.epoch) || !/^[a-zA-Z0-9-]{1,100}$/.test(owner)) throw conflict();
     cancelled(signal);
     const archive = await unseal(owner, snapshot, key);
@@ -365,12 +370,13 @@ export class HistoryStore {
       const decoded = decodedPage(await store.decrypt(head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, dataKey));
       index++;
       bytes += page.box.ciphertext.byteLength;
-      if (bytes > MAX_HISTORY_BACKUP_BYTES) throw conflict();
+      if (bytes > MAX_STREAM_BYTES) throw conflict();
       if (decoded.receipt?.parserRevision !== manifest.readerRevision) {
         throw new Error("The history reader receipt does not match its manifest.");
       }
       if (decoded.receipt) verified = addReceipt(verified, decoded.receipt, page.box.ciphertext.byteLength);
       total += decoded.records.length;
+      await accept?.(page);
     }
     if (index !== count || total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
     cancelled(signal);
@@ -385,6 +391,27 @@ export class HistoryStore {
     backupSize(snapshot, history);
     const copy = structuredClone({snapshot, history});
     await HistoryStore.verifyBackup(owner, copy.snapshot, key, copy.history, signal);
+    await HistoryStore.install(owner, copy.snapshot, copy.history.head, table => {
+      for (const page of copy.history.pages) {
+        table.add(page, [owner, copy.history.head.runId, page.index]);
+        releaseScratch(page.box.ciphertext);
+      }
+    }, signal);
+  }
+
+  /** Validate the entire stream before exposing the snapshot or any owner pages. */
+  static async restoreParts(owner: string, snapshot: Snapshot, key: CryptoKey, head: Head, count: number,
+    pages: AsyncIterable<Page>, publish: PublishRestore, signal?: AbortSignal) {
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_HISTORY_BACKUP_PAGES) throw conflict();
+    await withStagedPages(async (accept, move) => {
+      await HistoryStore.verifyPages(owner, snapshot, key, head, count, pages, signal, accept);
+      await publish(() => HistoryStore.install(owner, snapshot, head,
+        (table, fail) => move(table, count, owner, head.runId, fail), signal));
+    }, signal);
+  }
+
+  private static async install(owner: string, snapshot: Snapshot, head: Head,
+    enqueue: (table: IDBObjectStore, fail: (reason: Error) => void) => void, signal?: AbortSignal) {
     const db = await openVaultDatabase();
     try {
       cancelled(signal);
@@ -405,13 +432,9 @@ export class HistoryStore {
             }
             if (--pending !== 0) return;
             try {
-              tx.objectStore(SNAPSHOTS).add(copy.snapshot, owner);
-              tx.objectStore(HISTORY_HEADS).add(copy.history.head, owner);
-              for (const page of copy.history.pages) {
-                tx.objectStore(HISTORY_PAGES).add(page, [owner, copy.history.head.runId, page.index]);
-                // IndexedDB has synchronously cloned the verified private copy.
-                releaseScratch(page.box.ciphertext);
-              }
+              tx.objectStore(SNAPSHOTS).add(snapshot, owner);
+              tx.objectStore(HISTORY_HEADS).add(head, owner);
+              enqueue(tx.objectStore(HISTORY_PAGES), reason => { failure = reason; abort(); });
             } catch (cause) { failure = cause; abort(); }
           };
         };
@@ -483,8 +506,8 @@ export class HistoryStore {
       }
       const updated: Head = { owner: this.owner, epoch: this.snapshot.epoch!, runId,
         revision: crypto.randomUUID(), box: await this.encrypt(runId, "manifest", encoder.encode(JSON.stringify({...next, keyHex}))) };
-      if (next.totals && (next.pages > MAX_HISTORY_BACKUP_PAGES ||
-          this.snapshot.ciphertext.byteLength + next.totals.pageBytes + updated.box.ciphertext.byteLength > MAX_HISTORY_BACKUP_BYTES)) {
+      if (next.totals && (next.pages > MAX_HISTORY_BACKUP_PAGES || this.snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES ||
+          this.snapshot.ciphertext.byteLength + next.totals.pageBytes + updated.box.ciphertext.byteLength > MAX_STREAM_BYTES)) {
         throw new Error("This batch would exceed the history backup limit. Previous batches are still saved.");
       }
       await this.transaction<void>("readwrite", (tx, done, fail) => {

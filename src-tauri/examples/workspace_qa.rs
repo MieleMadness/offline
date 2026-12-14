@@ -23,11 +23,11 @@ fn main() {
     let phase = std::env::args().nth(1).unwrap_or_else(|| "workspace".into());
     assert!(matches!(phase.as_str(), "workspace" | "history-start" | "history-resume" | "image-start" | "image-resume" | "index-start" | "index-switch" | "index-resume"
         | "recovery-interrupt" | "recovery-resume" | "recovery-restore"
-        | "large-start" | "large-resume" | "large-restore"));
+        | "large-start" | "large-resume" | "large-interrupt" | "large-restore"));
     let folder = match phase.as_str() {
         "workspace" => "isolated-webview",
         "large-start" | "large-resume" => "isolated-large",
-        "large-restore" => "isolated-large-restore",
+        "large-interrupt" | "large-restore" => "isolated-large-restore",
         "history-start" | "history-resume" => "isolated-import",
         "recovery-interrupt" | "recovery-resume" => "isolated-recovery",
         "recovery-restore" => "isolated-restore",
@@ -35,7 +35,7 @@ fn main() {
         _ => "isolated-index",
     };
     let profile = root.join(folder);
-    if phase == "large-resume" || phase == "image-resume" || phase == "history-resume" || phase == "recovery-resume" {
+    if phase == "large-restore" || phase == "large-resume" || phase == "image-resume" || phase == "history-resume" || phase == "recovery-resume" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join(folder));
     } else if phase == "index-resume" || phase == "index-switch" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join("isolated-index"));
@@ -101,7 +101,7 @@ fn main() {
             let status = test.wait().unwrap();
             // Deliberately skip Tauri teardown with a pending IndexedDB write.
             // This exit belongs only to the disposable recovery test process.
-            if phase == "recovery-interrupt" && status.code() == Some(73) {
+            if matches!(phase.as_str(), "recovery-interrupt" | "large-interrupt") && status.code() == Some(73) {
                 std::process::exit(73);
             }
             window.app_handle().exit(status.code().unwrap_or(1));

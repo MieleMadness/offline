@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.48.0 · Streamed history recovery (unreleased)
+
+- Increase the combined recovery budget to 256 MiB. Save larger histories as independently authenticated parts in one version 6 file. Continue to open backup versions 1–5.
+- Read only the descriptor when selecting a streamed backup. Authenticate the snapshot and each page, stage encrypted pages privately, then install the verified history in a single transaction with no overwrite.
+- Verify interrupted restores and retry across Windows processes, mixed or reordered parts, wrong credentials, truncated data and quota rollback on synthetic archives.
+
 ## v0.47.0 · Larger encrypted history backups (unreleased)
 
 - Raise combined encrypted history capacity from 48 to 88 MiB. Use a compact version 5 capsule for larger backups and retain the existing formats for smaller workspaces. Keep the native file limit at 128 MiB.

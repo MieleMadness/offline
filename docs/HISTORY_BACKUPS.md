@@ -1,32 +1,42 @@
-# Encrypted history backups — v0.47.0
+# Encrypted history backups — v0.48.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
 ## Formats and authentication
 
-Preview-only workspaces retain backup versions 1 (legacy) and 2. Through 48 MiB of combined ciphertext, legacy history uses version 3 and reader history uses version 4. Larger histories use version 5 and require Offline 0.47.0 or later. Export never silently omits additional history. Files requiring newer page formats are rejected by older applications; preview-only files remain compatible.
+Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. New version 6 files require Offline 0.48.0 or later.
 
 Version 3 retains legacy history; version 4 carries reader receipts. Each encrypts a recovery capsule with the workspace key and a fresh AES-GCM nonce. Additional authenticated data uses separate `offline.history-backup.v3` / `.v4` domains and binds owner, generation, capsule revision, credential label and salt. Downgrading a version-4 header to version 3 or 2 fails authentication. Profile metadata, including the name, remains visible; only the owner ID is an authentication boundary, as with earlier backups.
 
 Version 5 uses the same authenticated fields in its own `offline.history-backup.v5` domain. The capsule contains a big-endian 32-bit length and a UTF-8 JSON header up to 1,024 bytes. It binds the original snapshot revision, run ID, head revision, page count and reader flag. A sequence of binary frames carries the snapshot, manifest and ordered pages. Each frame holds a big-endian 32-bit ciphertext length, a 12-byte IV and the exact stored ciphertext. The reader rejects bad lengths, trailing bytes and mismatched reader metadata. It derives the owner and epoch from the authenticated envelope and checks the run and page index during decryption. Only the outer JSON needs base64 encoding.
 
-The capsule contains the original encrypted snapshot, encrypted manifest and every encrypted page. Reader pages include an encrypted import receipt with input cursor, document position and any diagnostic. The manifest retains the wrapped page key, resume cursor and reader revision. No plaintext history key is returned by capture/checkpoint APIs. Original page bytes are preserved. Snapshot/page authentication, owner, generation, run, position, page/record counts, reader receipts and source fingerprints must agree before recovery writes.
+For versions 3–5, the capsule contains the original encrypted snapshot, encrypted manifest and every encrypted page. Reader pages include an encrypted import receipt with input cursor, document position and any diagnostic. The manifest retains the wrapped page key, resume cursor and reader revision. No plaintext history key is returned by capture/checkpoint APIs. Original page bytes are preserved. Snapshot/page authentication, owner, generation, run, position, page/record counts, reader receipts and source fingerprints must agree before recovery writes.
 
-Capture checks the saved revision and history checkpoint and reads pages in one bounded read-only transaction. A competing checkpoint change rejects capture. A successful file is a coherent point-in-time copy; later writes are not included. Missing pages, orphaned runs, mismatched owner metadata and corrupted data reject the whole export.
+For versions 3–5, capture checks the saved revision and history checkpoint and reads pages in one bounded read-only transaction. A competing checkpoint change rejects capture. A successful file is a coherent point-in-time copy; later writes are not included. Missing pages, orphaned runs, mismatched owner metadata and corrupted data reject the whole export.
+
+## Streamed recovery
+
+**Keep the complete `.offlinevault` file.** Offline handles the parts inside this one file. Select it in Restore, provide the original PIN or passphrase and leave room for temporary encrypted pages. A failed restore can be restarted from the same file. A partial history resumes from its last saved import batch after you reconnect the original ZIP. A restore interrupted midway starts again at the beginning of the backup.
+
+The version 6 file starts with `OFFLINE6 ` followed by a JSON header and a newline. Only the header is needed for the credential prompt. The authenticated descriptor names the original snapshot revision, length and IV, the encrypted history head, run ID and page count. Each following line contains a fresh 12-byte IV and ciphertext in base64. The snapshot uses slices of up to 1 MiB. Each subsequent part holds one original page IV and ciphertext. AES-GCM additional data binds the version, owner, epoch, new export revision, credential type, salt and a big-endian four-byte part number. The descriptor uses number zero. A different export of the same checkpoint has its own revision. The reader verifies the selected header again, every part and exact end of file. Visible profile metadata, file size and part boundaries are observable.
+
+The exporter rechecks the checkpoint between four-page windows and validates owner counts at both ends. A private temporary file is flushed and linked without replacing an existing destination only after validation finishes. Cancellation removes the temporary file. Abrupt process or OS termination can leave an encrypted temporary file beside the chosen destination.
+
+During restore, an exclusive Web Lock protects the staging area. Only encrypted page boxes and their bindings enter scratch rows with a reserved numeric key prefix outside profile lookups. The app authenticates the original snapshot, run, page positions, receipts and totals before changing the catalog. A single strict vault transaction moves the staged pages to the owner and installs the snapshot and head. This can temporarily require space for both staged and installed pages. Failed staging is cleaned up on exit or on the next streamed restore after a crash. Version 6 keeps one complete encrypted preview and its decoded contents in memory. History pages are processed incrementally.
 
 ## Atomic recovery
 
-Recovery verifies the outer capsule and its complete contents before persistence. A write transaction spanning snapshots, history heads and history pages checks that the target owner has no saved snapshot, checkpoint or pages, then adds the entire bundle. A competing restore, quota/write failure or cancellation aborts the transaction, including any already queued snapshot/head/page additions. Recovery never overwrites an occupied or orphaned owner slot.
+Recovery verifies the complete contents before publishing profile data. A write transaction spanning snapshots, history heads and history pages checks that the target owner has no saved snapshot, checkpoint or pages, then adds the entire bundle. A competing restore, quota/write failure or cancellation aborts the transaction, including any already queued snapshot/head/page additions. Recovery never overwrites an occupied or orphaned owner slot.
 
 The family catalog remains in localStorage. Its existing verified staging and best-effort compensation surround the IndexedDB operation; localStorage and IndexedDB are not one atomic store. Power-loss recovery across that catalog boundary and native interactive acceptance remain limitations. No original Facebook ZIP or independent backup file is modified.
 
 ## Single-file limits
 
-- At most 88 MiB combined ciphertext for the original snapshot, history manifest and pages.
+- Version 6 allows up to 256 MiB combined ciphertext for the original snapshot, history manifest and pages. The preview is capped at 90 MiB. The encoded file is capped at 352 MiB.
 - At most 4,096 history pages, each retaining the 500-record / 1 MiB record-array limit. Reader receipts add at most 16 KiB; stored page envelopes have a separate 1 MiB + 32 KiB bound.
-- Version 3 and 4 payloads retain the 72 MiB inner JSON limit. Version 5 allows 90 MiB for the encrypted capsule, including frame metadata and authentication. The native file limit stays at 128 MiB.
+- Version 3 and 4 payloads retain the 72 MiB inner JSON limit. Version 5 allows 90 MiB for the encrypted capsule, including frame metadata and authentication. Version 5 retains its 88 MiB combined budget. The native limit for versions 1–5 remains 128 MiB.
 
-The original ZIP can be much larger. Saved history stops before committing a batch above either recovery limit. Earlier batches remain available. The separate preview parser and vector index budgets are unchanged. The native bridge passes at most 2 MiB of file content per message and checks byte offsets and the final length. A single transfer owns the native buffer. Cancellation or a workspace reload discards an unfinished transfer. Publication still uses a flushed temporary file and an atomic no-overwrite link. Export and restore still assemble a complete file in memory. Larger histories need streaming or multipart recovery.
+The original ZIP can be much larger. Saved history stops before committing a batch above either recovery limit. Earlier batches remain available. The separate preview parser and vector index budgets are unchanged. The native bridge passes at most 2 MiB of file content per message and checks byte offsets and the final length. A single transfer owns the native buffer. Cancellation or a workspace reload discards an unfinished transfer. Publication still uses a flushed temporary file and an atomic no-overwrite link. Only versions 1–5 assemble the complete encoded file in memory.
 
 Backups contain neither original ZIPs nor media binaries. The original ZIP is still required for media access and future verified-source import continuation. Lock/unmount cancels pending export preparation; cancellation between transfer chunks discards the buffered file. A final native write already dispatched can finish.
 
@@ -55,15 +65,42 @@ Vault writes request strict IndexedDB durability and progress follows transactio
 
 ## Large archive checks
 
-Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the default full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses three disposable processes. Eighteen 4 MiB JSON members contain 1,000 fictional posts each. A nineteenth member exceeds 4 MiB by one byte. The ZIP remains read-only.
+Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses four disposable processes. Twenty-five 4 MiB JSON members contain 1,000 fictional posts each. A final member exceeds 4 MiB by one byte.
 
-1. Save a preview and pause after 12,000 records. Exit the first process.
-2. Reopen the vault, resume to 14,000, 16,000 and 17,000 records in separate sessions and export a version 5 file.
-3. Restore in a fresh profile with just the file and passphrase. Reconnect the original ZIP, finish at 18,000 records, and reopen the completed import. Verify each document, ordinal and post body, 18,000 distinct IDs, one skipped file and unchanged input hashes.
+1. Save a preview, pause at 12,000 posts and exit.
+2. Reopen the vault and resume to 14,000, 16,000, 17,000 and 24,000 posts in separate sessions. Write a version 6 file above 128 MiB.
+3. Start restoring in a fresh WebView2 profile. Exit the disposable test process after eight staged pages, with zero visible snapshots or heads.
+4. Reopen that profile, restore the same file and verify one snapshot, one head and exactly 120 pages. Reconnect the ZIP and finish at 25,000 posts. Reopen the completed import. Check every source ordinal and post body, distinct IDs, one skipped member and unchanged input hashes.
 
 The harness samples WebView2 JavaScript heap and backing storage approximately every 125 ms when the renderer responds. PowerShell samples the native host working set every 250 ms. These independent samples can miss short peaks, especially during synchronous encoding. Garbage collection can move allocations into a later phase. Report each metric separately. No timing or memory threshold determines pass or fail.
 
-### Local Windows sample
+### Local Windows sample for 0.48.0
+
+The version 6 backup held 24,000 posts in 120 pages. Its encoded size was 145.2 MiB. After interrupting the first restore, the new process found eight scratch pages and no visible profile. Retrying recovered the expected 120 pages with no scratch rows left. Reconnecting the ZIP yielded 25,000 distinct posts across 126 batches, including one skip diagnostic.
+
+| Operation | Elapsed seconds | Sampled JS heap high in MiB | Sampled backing storage high in MiB |
+| --- | ---: | ---: | ---: |
+| Save 24,000-post backup | 8.42 | 85 | 52 |
+| Restore after interruption | 11.24 | 69 | 99 |
+| Resume to 25,000 | 4.05 | 69 | 106 |
+| Reopen completed history | 1.05 | 55 | 109 |
+
+The sampled native host working set peaked at 52 MiB in the resume and export process and 47 MiB in the retry and completion process. These figures cover separate processes and a larger fixture than the previous run. They do not measure total memory or guarantee a particular reduction on another device.
+
+### Near-limit rehearsal
+
+Run `./scripts/verify-native-history.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -InProcess -NearLimit` after building the test host. This optional local run replaces the standard workload with 60,000 fictional posts, plus the oversized member. Use the example path for your Cargo target directory. Allow several GiB of free temporary space for the ZIP, backup and disposable profiles.
+
+The local debug run saved 59,000 posts in a 334.0 MiB file in 13.1 seconds. The interrupted restore left eight scratch pages and no installed profile. Retry recovered 295 pages in 23.4 seconds. Reconnecting the ZIP took another 9.0 seconds to finish. All 60,000 IDs and document positions were distinct. The preview and final page ciphertext occupied 254.5 MiB plus the small manifest. The count and contents were unchanged on reopening.
+
+| Operation | Sampled JS heap high in MiB | Sampled backing storage high in MiB |
+| --- | ---: | ---: |
+| Export | 84 | 50 |
+| Restore | 74 | 83 |
+
+The sampled native process working set peaked at 51 MiB during resume and export, and 47 MiB during restore and completion. The run used normal Windows host memory. A constrained-memory environment and actual power loss remain untested.
+
+### Earlier 0.47.0 local Windows sample
 
 These results come from one debug WebView2 run on fictional data. The 17,000-record backup held 80.6 MiB of preview and page ciphertext plus a small manifest. The resulting file was 107.4 MiB. Completion brought the preview and pages to 84.6 MiB. The archive had 91 batches including the oversized member diagnostic.
 

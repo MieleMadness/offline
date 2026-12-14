@@ -1,4 +1,4 @@
-# Encrypted history import coordinator · v0.47.0
+# Encrypted history import coordinator · v0.48.0
 
 ## Using Saved history
 
@@ -10,7 +10,7 @@
 
 Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
 
-The import stops before the encrypted preview, history metadata and pages exceed 88 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
+The import stops before the encrypted preview, history metadata and pages exceed 256 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
 
 ## Recovering an interrupted import
 
@@ -88,7 +88,7 @@ Reader pages encrypt `{version: 2, records, receipt}`. Receipts include parser r
 
 Social-record counts exclude receipts. Record arrays remain capped at 500 records and 1 MiB UTF-8 JSON. Receipts have a separate 16 KiB limit and stored page envelopes are bounded to 1 MiB + 32 KiB. `HistoryStore.receipt(page)` reads one authenticated receipt with the same workspace checks as page reads. Diagnostic codes remain encrypted at rest and survive resume/recovery; they must be presented in future import coverage reporting.
 
-Receipt-bearing history uses backup version 4 through 48 MiB and compact version 5 above that threshold. Legacy versions 1–3 remain readable. The authenticated version cannot be changed to discard receipts. The single-file limit is 88 MiB combined ciphertext and 4,096 pages. Multipart recovery remains open.
+Smaller receipt-bearing backups use version 4. Larger ones use [streamed version 6](HISTORY_BACKUPS.md#streamed-recovery). Existing versions 1–5 remain readable. The combined limit is 256 MiB and 4,096 pages. The encrypted preview remains subject to its own 90 MiB ceiling.
 
 Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext and the old encryption namespace, but older executables cannot reopen the upgraded live vault. This prevents older PIN-change/import code from dropping authenticated reader metadata. Keep an independent backup before testing if downgrade access matters. The family catalog remains a separate localStorage store with existing staged/compensated updates, not a cross-store atomic transaction.
 

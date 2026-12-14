@@ -18,7 +18,7 @@ export interface PortableBackup {
   snapshot: Snapshot;
   /** Version 3 uses a separately authenticated recovery capsule, not a vault snapshot. */
   recovery?: true;
-  recoveryVersion?: 3 | 4 | 5;
+  recoveryVersion?: 3 | 4 | 5 | 6;
 }
 
 export function encode64(bytes: Uint8Array): string {
@@ -63,7 +63,7 @@ function record(value: unknown): Record<string, unknown> {
 
 /** Format codec only. Live workspace exports must use preparePreviewBackup to
  * check the persisted revision and refuse omission of paginated history. */
-export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot, recoveryVersion?: 3 | 4 | 5): string {
+export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot, recoveryVersion?: 3 | 4 | 5 | 6): string {
   if (snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES) throw new Error("The saved preview is too large for portable backup.");
   const content = JSON.stringify({
     format: FORMAT, version: recoveryVersion ?? (snapshot.epoch === undefined ? 1 : 2), createdAt: new Date().toISOString(),
@@ -79,14 +79,15 @@ export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot, reco
   return content;
 }
 
-export function parseBackup(contents: string): PortableBackup {
+export function parseBackup(contents: string, streamHeader = false): PortableBackup {
   if (contents.length > MAX_BACKUP_CHARS) throw new Error("The backup exceeds 128 MiB.");
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== 4 && root.version !== 5)) {
+  if (root.format !== FORMAT || (streamHeader ? root.version !== 6 : ![1, 2, 3, 4, 5].includes(root.version as number))) {
     throw new Error("This backup version or file type is unsupported.");
   }
+  const version = root.version as number;
   const owner = record(root.profile);
   if (typeof owner.id !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(owner.id)
       || typeof owner.displayName !== "string" || owner.displayName.length > 100
@@ -96,7 +97,7 @@ export function parseBackup(contents: string): PortableBackup {
     throw new Error("This backup has invalid profile information.");
   }
   const meta = record(root.snapshot);
-  if ((root.version >= 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
+  if ((version >= 2 && meta.epoch === undefined) || (root.version === 1 && meta.epoch !== undefined)) {
     throw new Error("This backup has unsupported encryption metadata.");
   }
   if (typeof meta.revision !== "string" || !/^[a-zA-Z0-9-]{8,100}$/.test(meta.revision)
@@ -111,7 +112,7 @@ export function parseBackup(contents: string): PortableBackup {
   const cipher = decode64(meta.ciphertext, MAX_CIPHER_BYTES);
   if (cipher.byteLength < 16) throw new Error("This backup has no authenticated encrypted content.");
   return {
-    ...(root.version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4 | 5} : {}),
+    ...(version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4 | 5 | 6} : {}),
     profile: {
       id: owner.id, displayName: cleanProfileName(owner.displayName),
       accent: owner.accent as ProfileColor, createdAt: owner.createdAt,

@@ -1,8 +1,8 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.47.0 (unreleased)
+## 04 · Resumable history imports · v0.48.0 (unreleased)
 
-Built on [verified 0.46.0](https://github.com/MieleMadness/offline/actions/runs/49183857474) from [interrupted import recovery](https://github.com/MieleMadness/offline/pull/56). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.47.0](https://github.com/MieleMadness/offline/actions/runs/49188228831) from [large history recovery](https://github.com/MieleMadness/offline/pull/57). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -21,7 +21,10 @@ Built on [verified 0.46.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Measure [large-archive import and recovery](HISTORY_BACKUPS.md#large-archive-checks) in WebView2. Check 4 MiB text members, repeated resumes, a version 5 backup above 48 MiB and restoration into a fresh profile. Verify all 18,000 unique posts.
 - [x] Raise the single-file recovery budget to 88 MiB of combined ciphertext. Check the complete saved prefix in four-page windows.
 - [x] Transfer encrypted files in chunks of up to 2 MiB across the native bridge. Measure native working set separately from renderer heap and backing storage.
-- [ ] Reduce renderer memory during backup and restore. Design authenticated multipart recovery above 88 MiB with missing, reordered and mixed parts rejected before committing. Test low-memory machines.
+- [x] Stream [authenticated parts](HISTORY_BACKUPS.md#streamed-recovery) inside one version 6 file. Raise the combined recovery budget to 256 MiB. Refuse missing, mixed, extra or reordered parts before publishing the profile.
+- [x] Restore a backup over 128 MiB and resume to 25,000 fictional records. Check the native process and WebView2 separately.
+- [x] Run the [near-limit rehearsal](HISTORY_BACKUPS.md#near-limit-rehearsal). Interrupt and retry a 334 MiB file, recover 59,000 posts and resume to 60,000 unique posts at 254.5 MiB combined.
+- [ ] Measure transient disk use on low-memory machines. Add progress and cancellation controls for long restores.
 
 ### Windows verification for 0.44.0
 

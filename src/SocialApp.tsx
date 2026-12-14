@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { saveBackupFile } from "./backup-io";
+import type { SelectedBackup } from "./workspace-file";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Archive, ArchiveRestore, ArrowDownToLine, ArrowRight, CalendarDays, Check, Download,
@@ -34,8 +34,7 @@ import { WorkspaceMedia, legacyMediaHelp, importStages, type ImportProgress } fr
 import { photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
-import { recoveredProfileName, requireSessionPreviewConfirmation, validateRecoveredArchive, type PortableBackup } from "./backup";
-import { openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace } from "./history-backup";
+import { recoveredProfileName, requireSessionPreviewConfirmation, validateRecoveredArchive } from "./backup";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
@@ -106,16 +105,12 @@ export default function SocialApp() {
   }
 
   async function recoverBackup(
-    backup: PortableBackup, secret: string, confirmedPreview: ImportedArchive | null,
+    backup: SelectedBackup, secret: string, confirmedPreview: ImportedArchive | null,
   ): Promise<void> {
     const owner = backup.profile;
     const known = profiles.find(p => p.id === owner.id);
     if (!known && profiles.length >= 20) throw new Error("This library already has 20 profiles.");
-    // Verify owner-bound decryption and the decoded schema BEFORE a persistent write.
     const key = await deriveKey(secret, backup.snapshot.salt);
-    let recovered;
-    try { recovered = await openWorkspaceBackup(backup, key); }
-    catch { throw new Error("Incorrect PIN or passphrase, or the backup is damaged."); }
     if (await loadSnapshot(owner.id)) {
       throw new Error("This profile already has an encrypted saved preview. Nothing was replaced.");
     }
@@ -123,11 +118,10 @@ export default function SocialApp() {
     const recoveredProfiles = known ? profiles : [...profiles, {
       ...owner, displayName: recoveredProfileName(owner, profiles),
     }];
-    // Establish a verified owner mapping before writing ciphertext. If the
-    // snapshot cannot be saved, restore the previous family catalog.
-    await commitCatalogBackedChange(profiles, activeProfileId,
-      recoveredProfiles, owner.id,
-      () => restoreRecoveredWorkspace(owner.id, recovered, key));
+    // Stage the catalog only after every part has authenticated.
+    const {recoverWorkspaceFile} = await import("./workspace-file");
+    await recoverWorkspaceFile(backup, key, commit =>
+      commitCatalogBackedChange(profiles, activeProfileId, recoveredProfiles, owner.id, commit));
     if (!known) setProfiles(recoveredProfiles);
     setArchivesByProfile(current => {
       const next = { ...current };
@@ -481,9 +475,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.check();
       if (typeof target !== "string") return;
-      const content = await prepareWorkspaceBackup(activeProfile, snapshot, unlocked.key, operation.signal);
+      const {exportWorkspaceFile} = await import("./workspace-file");
       operation.check();
-      await saveBackupFile(target, content, operation.signal);
+      await exportWorkspaceFile(target, activeProfile, snapshot, unlocked.key, operation.signal);
       if (!operation.signal.aborted) {
         setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
       }

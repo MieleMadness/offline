@@ -1,16 +1,15 @@
 import { useState, type FormEvent } from "react";
-import { readBackupFile } from "../backup-io";
+import type { SelectedBackup } from "../workspace-file";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArchiveRestore, ArrowLeft, FileLock2, FolderOpen, Info, LockKeyhole } from "lucide-react";
-import { parseBackup, type PortableBackup } from "../backup";
 import type { ImportedArchive } from "../social-model";
 
 export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }: {
   onCancel: () => void;
-  onRestore: (backup: PortableBackup, secret: string, confirmedPreview: ImportedArchive | null) => Promise<void>;
+  onRestore: (backup: SelectedBackup, secret: string, confirmedPreview: ImportedArchive | null) => Promise<void>;
   getSessionPreview: (profileId: string) => ImportedArchive | null;
 }) {
-  const [backup, setBackup] = useState<PortableBackup | null>(null);
+  const [backup, setBackup] = useState<SelectedBackup | null>(null);
   const [secret, setSecret] = useState("");
   const [confirmedPreview, setConfirmedPreview] = useState<ImportedArchive | null>(null);
   const [busy, setBusy] = useState(false);
@@ -27,8 +26,8 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
       if (typeof path !== "string") return;
-      const contents = await readBackupFile(path);
-      setBackup(parseBackup(contents));
+      const {selectBackupFile} = await import("../workspace-file");
+      setBackup(await selectBackupFile(path));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Could not read the encrypted backup.");
