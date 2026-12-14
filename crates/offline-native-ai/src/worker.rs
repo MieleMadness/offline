@@ -9,6 +9,11 @@ use std::{
     time::Duration,
 };
 
+#[path = "photo_cache.rs"]
+mod photo_cache;
+#[cfg(test)]
+pub(crate) use photo_cache::ENCODED;
+
 pub(super) const UNREADABLE: &str = "Unreadable desktop photo";
 
 enum Input {
@@ -136,6 +141,7 @@ fn photo_scheduling_only_lowers_the_dedicated_thread() {
 fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
     #[cfg(windows)]
     yield_to_interactive_work();
+    let mut cache = photo_cache::PhotoCache::default();
     let mut engine: Option<PhotoSearch<'_>> = None;
     loop {
         match wake.recv_timeout(Duration::from_millis(250)) {
@@ -147,9 +153,11 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
             (mailbox.owner.clone(), mailbox.pending.take())
         };
         // The graph only holds the verified model. All archive access goes
-        // through a fresh token, and request data never survives this loop.
+        // through a checked token. Only the generation-bound image cache persists.
         // A concurrent switch invalidates this snapshot at the next check.
+        cache.bind(&owner);
         if sources.check_native(&owner.token).is_err() {
+            cache = photo_cache::PhotoCache::default();
             engine = None;
         } else if let Some(search) = &mut engine {
             if search.token != owner.token {
@@ -176,10 +184,15 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
                 Input::Query(text) => search.query(&text, check),
                 Input::Photo(member, index) => search.photo(&member, index, check),
                 Input::DesktopPhoto(member, index) => {
-                    let rgb = search
-                        .prepare_photo(&member, index, check)
+                    // Re-read through the registered handle for every request, including hits.
+                    let bytes = sources
+                        .native_photo(&owner.token, &member, index)
                         .map_err(|_| UNREADABLE)?;
-                    search.encode_photo(rgb, check)
+                    cache.resolve(
+                        bytes,
+                        || owner.check(&job.cancelled),
+                        |rgb| search.encode_photo(rgb, check),
+                    )
                 }
                 Input::BackgroundPhoto(member, index) => {
                     let rgb = search.prepare_photo(&member, index, check)?;

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Desktop photo search
+
+- Reuse up to eight successful image embeddings for repeated searches and duplicate photos in the same active archive. A source change discards the cache.
+
 ## Unreleased · Desktop photo comparison
 
 - Add a separate native launcher for local photo search with the pinned model. Keep the standard provider selection and saved text indexes intact.

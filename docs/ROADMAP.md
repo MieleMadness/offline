@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Repeat desktop searches
+
+The optional desktop worker passed the generated 24 MP repeat-search and archive-switch test. Keep installed integration, sustained memory and broader collection checks open. See [native photo adapter](NATIVE_PHOTO_ADAPTER.md).
+
 ## December 13, 2026 · Opt-in desktop integration
 
 Open Photo #128 now has a [desktop launcher and command](NATIVE_PHOTO_ADAPTER.md) for verified ZIP photo comparisons. The worker test passed twice while a generated 4K video played. The standard backend is unchanged. Installed WebView2 interaction, representative archives, sustained resource measurements and the decision to enable by default remain open.

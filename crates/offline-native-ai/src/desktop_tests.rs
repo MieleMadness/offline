@@ -140,6 +140,7 @@ fn desktop_large_photo_search() {
     let sources = MediaSources::default();
     let token = f.connect(&sources);
     let photos = DesktopPhotos::new(Arc::new(sources.clone()), model);
+    let initial = crate::worker::ENCODED.load(std::sync::atomic::Ordering::Relaxed);
     let id = start(&sources, &photos, &token, LIMIT);
     let time = Instant::now();
     let deadline = time + Duration::from_secs(300);
@@ -198,8 +199,67 @@ fn desktop_large_photo_search() {
             _ => panic!("unexpected desktop state"),
         }
     }
+    use std::sync::atomic::Ordering;
+    let encodes = || crate::worker::ENCODED.load(Ordering::Relaxed);
+    // Seven valid ZIP entries are byte-identical. Reuse the embedding but
+    // preserve every entry's own name and stable ranking position.
+    assert_eq!(encodes() - initial, 1);
+    let repeat = |token: &str, total: usize, expected: usize, query: &str| {
+        let started = Instant::now();
+        let Reply::Pending {
+            id, total: count, ..
+        } = send(
+            &sources,
+            &photos,
+            Request::Start {
+                token: token.into(),
+                query: query.into(),
+            },
+        )
+        .unwrap()
+        else {
+            panic!("missing search job")
+        };
+        assert_eq!(count, total);
+        loop {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(200));
+            match send(
+                &sources,
+                &photos,
+                Request::Poll {
+                    token: token.into(),
+                    id: id.clone(),
+                },
+            )
+            .unwrap()
+            {
+                Reply::Complete { matches, skipped } => {
+                    assert_eq!(matches.len(), expected);
+                    assert_eq!(skipped, total - expected);
+                    println!(
+                        "repeat total={total} time={:?} encodes={}",
+                        started.elapsed(),
+                        encodes() - initial
+                    );
+                    break;
+                }
+                Reply::Pending { .. } => {}
+                _ => panic!("cancelled"),
+            }
+        }
+    };
+    repeat(&token, LIMIT, LIMIT - 1, "a blue sky");
+    assert_eq!(encodes() - initial, 1);
     let other = Fixture::create();
     let b = other.connect(&sources);
+    repeat(&b, 3, 3, "red");
+    assert_eq!(encodes() - initial, 4);
+    repeat(&b, 3, 3, "checkerboard");
+    assert_eq!(encodes() - initial, 4);
+    // A new owner must not reuse the first archive's embedding after returning.
+    repeat(&token, LIMIT, LIMIT - 1, "green");
+    assert_eq!(encodes() - initial, 5);
     let replacement = start(&sources, &photos, &b, 3);
     photos.clear(Some(&token));
     std::thread::sleep(Duration::from_millis(200));

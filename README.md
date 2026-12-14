@@ -1,5 +1,7 @@
 # Offline
 
+When you change your search in the [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md), Offline can reuse results for up to eight identical photo files in the current ZIP. It checks each file again and keeps the image vectors in memory only. Switching archives clears them.
+
 The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) connects **Local AI search → Search images in ZIP** to the native CPU worker. It checks up to eight JPEG or PNG photos from the active archive. You can see progress, stop and retry without installing Ollama. The standard launcher keeps its existing providers.
 
 Large archive photos now stay in their original compressed format on the way to the opt-in native worker. Preview and desktop AI responses keep their existing format.

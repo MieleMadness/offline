@@ -1,5 +1,11 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Repeat desktop searches
+
+The opt-in CPU worker reopens each requested member through the active archive handle and checks its SHA-256 digest before reuse. The FIFO holds eight successful 512-float image vectors at most (16 KiB of vector data). It stores no queries, pixels, paths or files. Each worker is bound to one model. Changing source generation invalidates all entries, even on returning to a previous archive. Cancellation and archive validity checks still apply to cache hits.
+
+Nine ordinary tests, Clippy and the optional launcher build passed. A separate synthetic CPU test through the desktop dispatcher ranked seven byte-identical 6000 × 4000 PNGs with one image inference and skipped a malformed eighth member. First ranking took 39.41 s including startup. A different query took 2.61 s with no additional image inference. Three distinct smaller images in a second archive took 54.51 s, then 1.40 s with a new query. Returning to the original archive required fresh inference. Cancellation also passed. These timings describe a limited generated fixture. Installed acceptance and broader archive workloads remain open.
+
 ## December 13, 2026 · Native desktop photo search
 
 The optional offline-native-ai binary calls Offline's Tauri builder and installs a provider during setup. It shares the window's verified media registry and generation. The standard binary exposes a disabled status and rejects work without a provider. No model path is accepted from the webview. Native vectors stay in memory and never enter the text index.
