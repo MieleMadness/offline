@@ -1,4 +1,4 @@
-import {HistoryImportSession} from "./history-import";
+import {HistoryImportSession, SavedHistoryVerificationError} from "./history-import";
 import {createNativeHistoryReader, type NativeHistoryReader} from "./history-source";
 import type {HistoryManifest} from "./history-store";
 import type {Snapshot} from "./vault";
@@ -40,6 +40,9 @@ export async function importHistory({owner, snapshot, workspaceKey, path, signal
 }
 
 export function historyImportError(error: unknown) {
+  if (error instanceof SavedHistoryVerificationError) {
+    return "Couldn’t verify all saved batches. Lock and reopen the profile. If this continues, keep the original ZIP and restore a verified backup in an empty library.";
+  }
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (message.includes("does not match the workspace's verified original")) {
     return "This ZIP differs from the original. Choose the exact export used for this profile.";

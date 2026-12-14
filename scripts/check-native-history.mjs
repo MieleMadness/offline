@@ -7,7 +7,8 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
 const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
-assert.ok(['history','workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume'].includes(mode));
+assert.ok(['history','workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume',
+  'recovery-interrupt','recovery-resume','recovery-restore'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
 const fingerprint = async () => {
@@ -76,6 +77,12 @@ async function run() {
   assert.ok(ready,'Owned Offline application document must finish loading');
   const root=fileURLToPath(new URL('../',import.meta.url)), require=createRequire(path.join(root,'package.json'));
   const {build}=require('esbuild');
+  if (mode.startsWith('recovery-')) {
+    assert.equal(port,'in-process');
+    const {checkRecovery}=await import('./check-import-recovery.mjs');
+    await checkRecovery({mode,evaluate,command,fixture,build,root});
+    return;
+  }
   if (mode.startsWith('history-')) {
     assert.equal(port,'in-process');
     const {checkImportRestart}=await import('./check-import-restart.mjs');

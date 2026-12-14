@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.46.0 · Interrupted imports and recovery (unreleased)
+
+- Request strict durability for encrypted vault writes. Verify all prior saved pages once when starting or resuming an import, before continuing from the checkpoint. Stop if pages are missing, damaged or orphaned.
+- Provide storage-specific guidance for failed imports, restores and backup writes. A failed backup write leaves the destination available for retry.
+- Exercise a forced test-host exit with a pending transaction, real WebView2 quota failures, independent version 4 backup recovery and resumed imports. Inject disk-full and quota errors into native backup writes using fictional files.
+
 ## v0.45.0 · Review possible duplicates (unreleased)
 
 - Check saved posts and messages for exact matches across ZIP entries within one profile. Use the conversation folder to distinguish chats. Recheck candidates against the encrypted records.

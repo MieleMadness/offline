@@ -21,15 +21,18 @@ fn main() {
     let name = root.file_name().unwrap().to_str().unwrap();
     uuid::Uuid::parse_str(name.strip_prefix("offline-native-history-").unwrap()).unwrap();
     let phase = std::env::args().nth(1).unwrap_or_else(|| "workspace".into());
-    assert!(matches!(phase.as_str(), "workspace" | "history-start" | "history-resume" | "image-start" | "image-resume" | "index-start" | "index-switch" | "index-resume"));
+    assert!(matches!(phase.as_str(), "workspace" | "history-start" | "history-resume" | "image-start" | "image-resume" | "index-start" | "index-switch" | "index-resume"
+        | "recovery-interrupt" | "recovery-resume" | "recovery-restore"));
     let folder = match phase.as_str() {
         "workspace" => "isolated-webview",
         "history-start" | "history-resume" => "isolated-import",
+        "recovery-interrupt" | "recovery-resume" => "isolated-recovery",
+        "recovery-restore" => "isolated-restore",
         "image-start" | "image-resume" => "isolated-image",
         _ => "isolated-index",
     };
     let profile = root.join(folder);
-    if phase == "image-resume" || phase == "history-resume" {
+    if phase == "image-resume" || phase == "history-resume" || phase == "recovery-resume" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join(folder));
     } else if phase == "index-resume" || phase == "index-switch" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join("isolated-index"));
@@ -53,16 +56,24 @@ fn main() {
             let mut test = Command::new("node")
                 .current_dir(env!("CARGO_MANIFEST_DIR"))
                 .arg("../scripts/check-native-history.mjs")
-                .arg("in-process").arg(root.join("fictional.zip")).arg(phase)
+                .arg("in-process").arg(root.join("fictional.zip")).arg(&phase)
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let mut input = test.stdin.take().unwrap();
             let output = BufReader::new(test.stdout.take().unwrap());
             for line in output.lines() {
                 let message: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
                 let method = message["method"].as_str().unwrap().to_owned();
-                assert!(matches!(method.as_str(), "Runtime.evaluate" | "Input.dispatchKeyEvent"
-                    | "Emulation.setDeviceMetricsOverride" | "Emulation.setEmulatedMedia"
-                    | "Page.captureScreenshot" | "Emulation.setFocusEmulationEnabled"));
+                if method == "Storage.overrideQuotaForOrigin" {
+                    assert!(matches!(phase.as_str(), "recovery-resume" | "recovery-restore"));
+                    let origin = &message["params"]["origin"];
+                    assert!(matches!(origin.as_str(), Some("http://tauri.localhost" | "https://tauri.localhost")));
+                    assert!(message["params"] == serde_json::json!({"origin":origin})
+                        || message["params"] == serde_json::json!({"origin":origin,"quotaSize":1}));
+                } else {
+                    assert!(matches!(method.as_str(), "Runtime.evaluate" | "Input.dispatchKeyEvent"
+                        | "Emulation.setDeviceMetricsOverride" | "Emulation.setEmulatedMedia"
+                        | "Page.captureScreenshot" | "Emulation.setFocusEmulationEnabled"));
+                }
                 let params = message["params"].to_string();
                 let (tx, rx) = std::sync::mpsc::channel();
                 window.with_webview(move |view| {
@@ -85,6 +96,11 @@ fn main() {
                 writeln!(input, "{reply}").unwrap();
             }
             let status = test.wait().unwrap();
+            // Deliberately skip Tauri teardown with a pending IndexedDB write.
+            // This exit belongs only to the disposable recovery test process.
+            if phase == "recovery-interrupt" && status.code() == Some(73) {
+                std::process::exit(73);
+            }
             window.app_handle().exit(status.code().unwrap_or(1));
         });
         Ok(())

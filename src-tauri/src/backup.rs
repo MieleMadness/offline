@@ -40,6 +40,17 @@ fn unique_temporary_path(destination: &Path, attempt: u32) -> Result<PathBuf, St
 }
 
 fn write_backup(path: &Path, contents: &str) -> Result<(), String> {
+    publish_backup(path, contents, |file, bytes| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+}
+
+fn publish_backup(
+    path: &Path,
+    contents: &str,
+    write_and_flush: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
     checked_path(path)?;
     if contents.is_empty() || contents.len() as u64 > MAX_BACKUP_BYTES {
         return Err("Encrypted backup data is empty or exceeds 128 MiB.".into());
@@ -59,8 +70,11 @@ fn write_backup(path: &Path, contents: &str) -> Result<(), String> {
     }
     let (temporary, mut file) = created.ok_or("Could not reserve a temporary backup filename.")?;
     let result = (|| -> Result<(), String> {
-        file.write_all(contents.as_bytes()).map_err(|_| "The backup write failed. Check disk space.".to_string())?;
-        file.sync_all().map_err(|_| "The backup could not be flushed to disk.".to_string())?;
+        write_and_flush(&mut file, contents.as_bytes()).map_err(|error| match error.kind() {
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded =>
+                "Storage is full. Free space or choose another drive, then save the backup again.".to_string(),
+            _ => "Could not write and flush the backup. Check disk space and try again.".to_string(),
+        })?;
         drop(file);
         fs::hard_link(&temporary, path)
             .map_err(|_| "Could not safely finalize backup. Check filesystem support or choose a new filename.".to_string())?;
@@ -87,6 +101,29 @@ mod tests {
     fn test_file(suffix: &str) -> PathBuf {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("offline-synthetic-{unique}-{suffix}.offlinevault"))
+    }
+
+    #[test]
+    fn storage_failure_before_publication_leaves_no_partial_backup_and_allows_retry() {
+        for (written, reason) in [
+            (3, std::io::ErrorKind::StorageFull),
+            (9, std::io::ErrorKind::QuotaExceeded),
+        ] {
+            let folder = test_file("space");
+            fs::create_dir(&folder).unwrap();
+            let path = folder.join("fictional.offlinevault");
+            let error = publish_backup(&path, "fictional", |file, bytes| {
+                file.write_all(&bytes[..written])?;
+                Err(reason.into())
+            }).unwrap_err();
+            assert!(error.contains("Storage is full"));
+            assert!(!path.exists());
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+            write_backup(&path, "retry").unwrap();
+            assert_eq!(read_backup(&path).unwrap(), "retry");
+            fs::remove_file(path).unwrap();
+            fs::remove_dir(folder).unwrap();
+        }
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.46.0 — Interrupted history and independent restore
+
+Follow the [Windows recovery checks](HISTORY_BACKUPS.md#windows-recovery-checks). In addition to the three-process run, exercise missing and altered early pages, orphaned history, failure before commit, interruption after commit before progress, and retries from the same cursor. Reject damaged history before reading further from the ZIP. Verify that an independent restore can finish with just the encrypted file and passphrase, then reconnect the original export to continue.
+
 ## v0.36.1 — Saved history browsing
 
 The `-WorkspaceLifecycle` native harness now also imports 501 fictional records into its encrypted UI profile before PIN rotation. Verify keyboard opening of Saved history, a 25-row DOM limit, within-batch navigation, the final one-record batch, direct batch selection and retained source receipts. Hold a real decryption result, lock, then release it; rows must remain absent. Another encrypted owner must see only its own empty state. Separate manually encrypted consumer fixtures exercise concealed account details, escaped markup, cleared reveal consent and a zero-record invalid-JSON diagnostic. Inspect desktop light and 600-pixel dark renders. No real vault or private fixture is permitted. See [verification and limitations](VERIFICATION_0.36.1.md).

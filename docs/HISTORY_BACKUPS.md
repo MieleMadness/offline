@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.33.0
+# Encrypted history backups — v0.46.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -30,8 +30,29 @@ Backups contain neither original ZIPs nor media binaries. The original ZIP is st
 
 Vault schema 3 prevents older executables from rewriting receipt-bearing live history. It preserves existing ciphertext but blocks older binaries from reopening the upgraded vault. Preview versions 1/2 and legacy history version 3 remain readable; version-4 files require v0.33.0 or later. Keep an independent backup before testing an upgrade if downgrade access matters.
 
+## Windows recovery checks
+
+The [recovery harness](../scripts/check-import-recovery.mjs) uses disposable WebView2 data folders and 1,003 fictional posts. On Windows with project dependencies installed, run these steps from the repository root using Cargo’s default target directory. If you set `CARGO_TARGET_DIR`, use its debug example path.
+
+```powershell
+npm run build
+if ($LASTEXITCODE) { throw "Frontend build failed" }
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --example workspace_qa
+if ($LASTEXITCODE) { throw "Test host build failed" }
+./scripts/verify-native-history.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -InProcess -RecoveryOnly
+```
+
+Omit `-RecoveryOnly` for the full suite. Run the Rust tests before building this example, as a later Cargo test build can replace the bundled test host with a development build.
+
+1. Commit 500 records and save a version 4 file using the native writer. After the next page and manifest requests succeed, hold the transaction open with reads. Exit the test host before commit. The parent requires the expected exit code and test marker.
+2. Reopen the original vault in another process. Verify the same checkpoint and record order. Set a one-byte storage quota for this isolated app origin. Require a quota error, zero progress updates and no extra page. Remove the quota and finish with exactly 1,003 unique record IDs.
+3. Read the backup through native IPC into a separate, empty WebView2 profile. Re-derive the key with the fictional passphrase. Force a restore quota failure and confirm the snapshot, head and page stores remain empty. Retry without the override. The restore finishes before the importer receives the ZIP path. Resume and check all ordinals and IDs. Opening the completed import again must leave three pages.
+4. Compare the ZIP and backup fingerprints. Native tests separately inject disk-full errors after a partial temporary write and a quota error before publication. Both cases must leave the destination and temporary folder empty and permit a retry.
+
+Vault writes request strict IndexedDB durability and progress follows transaction completion. The suite models an application exit and storage limits. Physical power loss, hardware write caches, a genuinely full filesystem and failures between the catalog and vault writes remain outside these checks.
+
 ## Repeat verification
 
 Run `scripts/verify-local.ps1 -BuildDesktop -OfflineRust` with cached dependencies. Run `node scripts/check-preview-backup-browser.mjs` for isolated Windows Edge storage/crypto checks and restore-component smoke coverage using mocked native reads. Set `OFFLINE_EDGE_PATH` for another Edge location and `OFFLINE_BACKUP_SCREENSHOT` for an optional screenshot path. The script creates a fresh fictional browser profile, uses only its own localhost origin and closes it afterward. It never selects an existing user profile.
 
-See [verified results and exclusions](VERIFICATION_0.31.1.md) and [native acceptance](ACCEPTANCE.md). Independent security review and native end-to-end recovery acceptance remain pending.
+See [verified results and exclusions](VERIFICATION_0.31.1.md) and [native acceptance](ACCEPTANCE.md). Independent security review and interactive file-picker testing remain pending.

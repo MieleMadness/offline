@@ -2,7 +2,7 @@ import { isInteraction, validEngagement } from "./engagement";
 import { createNativeHistoryReader, type NativeHistoryReader } from "./history-source";
 export type {NativeHistoryReader, NativeHistoryRequest} from "./history-source";
 import { validateRecoveredArchive } from "./backup";
-import { HistoryStore, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_RECORDS, type HistoryRecord } from "./history-store";
+import { HistoryStore, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_RECORDS, type HistoryCheckpoint, type HistoryRecord } from "./history-store";
 import { HISTORY_READER_REVISION, parseReaderCursor, readerInt, readerMember, readerObject, readerText,
   validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 import { unseal, type Snapshot } from "./vault";
@@ -69,11 +69,14 @@ function position(receipt: HistoryReceipt, nextRaw: string | null, owner: string
   return {input, next};
 }
 
+export class SavedHistoryVerificationError extends Error {}
+
 /** Explicit one-batch steps only. The caller owns the session signal and must
  * abort it on lock/switch/replacement. The default native transport cancels cooperatively.
  */
 export class HistoryImportSession {
   private pending = false;
+  private verified?: HistoryCheckpoint | null;
   private constructor(private owner: string, private snapshot: Snapshot, private source: string,
     private store: HistoryStore, private signal: AbortSignal, private reader: NativeHistoryReader) {}
 
@@ -88,12 +91,41 @@ export class HistoryImportSession {
     return new HistoryImportSession(owner, saved, archive.sourceSha256, store, signal, reader ?? createNativeHistoryReader(signal));
   }
 
+  private async verifiedCheckpoint() {
+    if (this.verified !== undefined) {
+      const current = await this.store.checkpoint();
+      if (current?.checkpoint.runId !== this.verified?.runId ||
+          current?.checkpoint.revision !== this.verified?.revision) {
+        throw new Error("The import checkpoint changed. Reopen it before continuing.");
+      }
+      return current;
+    }
+    // On cold resume, authenticate every committed page, including the ones
+    // before the last receipt. Reuse the bounded recovery verifier. No file
+    // is written and the captured ciphertext is released before ZIP reads.
+    try {
+      const {history, manifest} = await this.store.captureBackup();
+      this.signal.throwIfAborted();
+      if (!history || !manifest) {
+        this.verified = null;
+        return null;
+      }
+      const {runId, revision} = history.head;
+      this.verified = {runId, revision};
+      return {checkpoint: this.verified, manifest};
+    } catch (cause) {
+      this.signal.throwIfAborted();
+      if (cause instanceof Error && cause.message.includes("checkpoint changed")) throw cause;
+      throw new SavedHistoryVerificationError("Could not verify all saved batches.", {cause});
+    }
+  }
+
   async step(path: string) {
     this.signal.throwIfAborted();
     if (this.pending) throw new Error("A history batch is already in progress for this session.");
     this.pending = true;
     try {
-      const current = await this.store.checkpoint();
+      const current = await this.verifiedCheckpoint();
       let previous: HistoryReceipt | null = null;
       if (current) {
         if (current.manifest.sourceSha256 !== this.source || current.manifest.readerRevision !== HISTORY_READER_REVISION) throw malformed();
@@ -148,6 +180,7 @@ export class HistoryImportSession {
       }
       this.signal.throwIfAborted();
       const committed = await this.store.append(this.source, current?.checkpoint ?? null, records, nextRaw, ownedReceipt);
+      this.verified = {...committed.checkpoint};
       if (committed.manifest.completed) await this.reader.close?.().catch(() => { /* Native EOF already releases its handle. */ });
       return {...committed, receipt: ownedReceipt};
     } finally { this.pending = false; }
