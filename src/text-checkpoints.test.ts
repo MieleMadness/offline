@@ -150,7 +150,7 @@ describe("text indexing checkpoints", () => {
     };
     expect(() => validateRecoveredArchive({...candidate, imageIndex: {...candidate.imageIndex, slots: ["bad"]}})).toThrow();
     const next=await seal(owner,candidate,key,initial.salt,initial.epoch);
-    const oversized={...next,ciphertext:new ArrayBuffer((history?48:90)*1024*1024+1)};
+    const oversized={...next,ciphertext:new ArrayBuffer((history?88:90)*1024*1024+1)};
     await expect(saveSnapshot(owner,oversized,initial.revision,undefined,{indexWrite:true})).rejects.toThrow(/backup limit/);
     expect((await loadSnapshot(owner))!.revision).toBe(initial.revision);
     const cancelled=new AbortController();cancelled.abort();

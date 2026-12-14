@@ -18,16 +18,16 @@ export interface PortableBackup {
   snapshot: Snapshot;
   /** Version 3 uses a separately authenticated recovery capsule, not a vault snapshot. */
   recovery?: true;
-  recoveryVersion?: 3 | 4;
+  recoveryVersion?: 3 | 4 | 5;
 }
 
 export function encode64(bytes: Uint8Array): string {
+  const native = bytes as Uint8Array & {toBase64?: () => string};
+  if (native.toBase64) return native.toBase64();
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += CHUNK) {
     const part = bytes.subarray(offset, offset + CHUNK);
-    let binary = "";
-    for (const value of part) binary += String.fromCharCode(value);
-    chunks.push(btoa(binary));
+    chunks.push(btoa(String.fromCharCode(...part)));
   }
   return chunks.join("");
 }
@@ -40,6 +40,12 @@ export function decode64(raw: unknown, maxBytes: number): Uint8Array {
   const padding = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
   const length = raw.length / 4 * 3 - padding;
   if (length < 0 || length > maxBytes) throw new Error("The backup exceeds the supported size.");
+  const native = Uint8Array as typeof Uint8Array & {fromBase64?: (text: string) => Uint8Array};
+  if (native.fromBase64) {
+    const decoded = native.fromBase64(raw);
+    if (decoded.byteLength !== length) throw new Error("The backup encoding is invalid.");
+    return decoded;
+  }
   const output = new Uint8Array(length);
   let offset = 0;
   for (let i = 0; i < raw.length; i += CHUNK) {
@@ -57,10 +63,10 @@ function record(value: unknown): Record<string, unknown> {
 
 /** Format codec only. Live workspace exports must use preparePreviewBackup to
  * check the persisted revision and refuse omission of paginated history. */
-export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot): string {
+export function serializeBackup(profile: FamilyProfile, snapshot: Snapshot, recoveryVersion?: 3 | 4 | 5): string {
   if (snapshot.ciphertext.byteLength > MAX_CIPHER_BYTES) throw new Error("The saved preview is too large for portable backup.");
   const content = JSON.stringify({
-    format: FORMAT, version: snapshot.epoch === undefined ? 1 : 2, createdAt: new Date().toISOString(),
+    format: FORMAT, version: recoveryVersion ?? (snapshot.epoch === undefined ? 1 : 2), createdAt: new Date().toISOString(),
     profile,
     snapshot: {
       revision: snapshot.revision, credential: snapshot.credential ?? "passphrase",
@@ -78,7 +84,7 @@ export function parseBackup(contents: string): PortableBackup {
   let root: Record<string, unknown>;
   try { root = record(JSON.parse(contents)); }
   catch { throw new Error("This is not a valid Offline encrypted backup."); }
-  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== 4)) {
+  if (root.format !== FORMAT || (root.version !== 1 && root.version !== 2 && root.version !== 3 && root.version !== 4 && root.version !== 5)) {
     throw new Error("This backup version or file type is unsupported.");
   }
   const owner = record(root.profile);
@@ -105,7 +111,7 @@ export function parseBackup(contents: string): PortableBackup {
   const cipher = decode64(meta.ciphertext, MAX_CIPHER_BYTES);
   if (cipher.byteLength < 16) throw new Error("This backup has no authenticated encrypted content.");
   return {
-    ...(root.version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4} : {}),
+    ...(root.version >= 3 ? {recovery: true as const, recoveryVersion: root.version as 3 | 4 | 5} : {}),
     profile: {
       id: owner.id, displayName: cleanProfileName(owner.displayName),
       accent: owner.accent as ProfileColor, createdAt: owner.createdAt,

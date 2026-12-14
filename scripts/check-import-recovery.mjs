@@ -6,6 +6,7 @@ import {createHash} from "node:crypto";
 // This harness is compiled only into the disposable, in-process WebView2 test.
 // The application supplies the importer, AES-GCM storage and native file operations.
 const harness = `
+  import {readBackupFile,saveBackupFile} from "./src/backup-io";
   import {invoke} from "@tauri-apps/api/core";
   import {deriveKey,loadSnapshot,saveSnapshot,seal} from "./src/vault";
   import {HISTORY_HEADS,openVaultDatabase,VAULT_STORES} from "./src/vault-db";
@@ -32,9 +33,9 @@ const harness = `
       const profile=createProfile([],"Fictional Taylor",()=>owner,1);
       const content=await prepareWorkspaceBackup(profile,snapshot,key);
       if(content.includes("Fictional recovery row") || content.includes(file)) throw Error("Unexpected backup text");
-      await invoke("save_encrypted_backup_file",{path:backup,content});
+      await saveBackupFile(backup,content);
     } else {
-      const content=await invoke("read_encrypted_backup_file",{path:backup});
+      const content=await readBackupFile(backup);
       const portable=parseBackup(content);
       if(portable.profile.id!==owner || portable.recoveryVersion!==4) throw Error("Expected the recovery capsule");
       key=await deriveKey(secret,portable.snapshot.salt);

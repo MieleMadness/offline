@@ -1,8 +1,8 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.46.0 (unreleased)
+## 04 · Resumable history imports · v0.47.0 (unreleased)
 
-Built on [verified 0.45.0](https://github.com/MieleMadness/offline/actions/runs/49171079501) from [duplicate review](https://github.com/MieleMadness/offline/pull/55). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.46.0](https://github.com/MieleMadness/offline/actions/runs/49183857474) from [interrupted import recovery](https://github.com/MieleMadness/offline/pull/56). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -18,7 +18,10 @@ Built on [verified 0.45.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] [Verify interrupted imports](HISTORY_IMPORT_COORDINATOR.md#recovering-an-interrupted-import) with strict vault writes and whole-checkpoint validation. Exit the isolated Windows host during batch two and resume at record 501.
 - [x] [Test low storage and independent recovery](HISTORY_BACKUPS.md#windows-recovery-checks). Force WebView2 quota errors on import and restore, inject failed native writes and resume a partial backup in a fresh profile.
 - [ ] Test abrupt OS power loss and a genuinely full filesystem in a disposable VM, including the boundary between the profile catalog and the vault. Never exhaust the user's drive.
-- [ ] Measure time and memory on larger imports and repeated resumes near the 4 MiB source text and 48 MiB encrypted recovery limits. Plan recovery beyond a single backup file.
+- [x] Measure [large-archive import and recovery](HISTORY_BACKUPS.md#large-archive-checks) in WebView2. Check 4 MiB text members, repeated resumes, a version 5 backup above 48 MiB and restoration into a fresh profile. Verify all 18,000 unique posts.
+- [x] Raise the single-file recovery budget to 88 MiB of combined ciphertext. Check the complete saved prefix in four-page windows.
+- [x] Transfer encrypted files in chunks of up to 2 MiB across the native bridge. Measure native working set separately from renderer heap and backing storage.
+- [ ] Reduce renderer memory during backup and restore. Design authenticated multipart recovery above 88 MiB with missing, reordered and mixed parts rejected before committing. Test low-memory machines.
 
 ### Windows verification for 0.44.0
 

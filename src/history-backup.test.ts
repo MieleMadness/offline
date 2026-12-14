@@ -174,6 +174,29 @@ describe("authenticated complete history recovery", () => {
     expect(key.extractable).toBe(false);
   });
 
+  it("detects a competing commit between resume windows without capturing a full backup", async () => {
+    const {store, checkpoint} = await setup();
+    let point = checkpoint;
+    for (let i = 2; i < 9; i++) point = await store.append(digest, point.checkpoint, records, String(i));
+    const original = crypto.subtle.decrypt.bind(crypto.subtle);
+    const capture = vi.spyOn(store, "captureBackup");
+    let changed = false;
+    const spy = vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+      const result = await original(...args);
+      const aad = (args[0] as AesGcmParams).additionalData;
+      if (!changed && aad && new TextDecoder().decode(aad).includes("page/3")) {
+        changed = true;
+        point = await store.append(digest, point.checkpoint, records, "later");
+      }
+      return result;
+    });
+    try {
+      await expect(store.verifyCheckpoint()).rejects.toThrow("checkpoint changed");
+      expect(await store.verifyCheckpoint()).toEqual(point);
+      expect(capture).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); capture.mockRestore(); }
+  });
+
   it("never overwrites existing data and permits only one competing restore", async () => {
     const {key, snapshot, store} = await setup();
     const bundle = (await store.captureBackup()).history!;
@@ -243,7 +266,7 @@ describe("authenticated complete history recovery", () => {
       {...bundle, pages: Array(MAX_HISTORY_BACKUP_PAGES + 1).fill(bundle.pages[0])})).rejects.toThrow("too large");
     await expect(HistoryStore.verifyBackup(profile.id, snapshot, key,
       {...bundle, head: {...bundle.head, box: {...bundle.head.box, ciphertext: new ArrayBuffer(MAX_HISTORY_BACKUP_BYTES)}}}))
-      .rejects.toThrow("48 MiB");
+      .rejects.toThrow("88 MiB");
     expect(await store.page(1)).toEqual(records);
   });
 });

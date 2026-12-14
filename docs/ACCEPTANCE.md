@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.47.0 — Large history and compact recovery
+
+Run the [large-archive checks](HISTORY_BACKUPS.md#large-archive-checks) on Windows. Verify three partial resumes above the old recovery ceiling, independent version 5 restore, one oversized file skipped, and all 18,000 posts after reconnecting the original ZIP. Check both inputs remain unchanged. Review timing and sampled memory separately from correctness. Unit tests cover mixed checkpoint reads, downgrade attempts, malformed frames and budget refusal without overwriting the last good snapshot.
+
 ## v0.46.0 — Interrupted history and independent restore
 
 Follow the [Windows recovery checks](HISTORY_BACKUPS.md#windows-recovery-checks). In addition to the three-process run, exercise missing and altered early pages, orphaned history, failure before commit, interruption after commit before progress, and retries from the same cursor. Reject damaged history before reading further from the ZIP. Verify that an independent restore can finish with just the encrypted file and passphrase, then reconnect the original export to continue.

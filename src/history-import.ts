@@ -5,7 +5,7 @@ import { validateRecoveredArchive } from "./backup";
 import { HistoryStore, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_RECORDS, type HistoryCheckpoint, type HistoryRecord } from "./history-store";
 import { HISTORY_READER_REVISION, parseReaderCursor, readerInt, readerMember, readerObject, readerText,
   validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
-import { unseal, type Snapshot } from "./vault";
+import type { Snapshot } from "./vault";
 
 const encoder = new TextEncoder();
 const malformed = () => new Error("The history batch does not match its authenticated source position.");
@@ -84,10 +84,10 @@ export class HistoryImportSession {
     reader?: NativeHistoryReader) {
     signal.throwIfAborted();
     const saved = structuredClone(snapshot);
-    const archive = await unseal(owner, saved, key);
+    if (!saved.epoch) throw new Error("Re-import and save this workspace with a verified source before continuing history.");
+    const {store, archive} = await HistoryStore.openWithArchive(owner, saved, key, signal);
     validateRecoveredArchive(archive);
-    if (!archive.sourceSha256 || !saved.epoch) throw new Error("Re-import and save this workspace with a verified source before continuing history.");
-    const store = await HistoryStore.open(owner, saved, key, signal);
+    if (!archive.sourceSha256) throw new Error("Re-import and save this workspace with a verified source before continuing history.");
     return new HistoryImportSession(owner, saved, archive.sourceSha256, store, signal, reader ?? createNativeHistoryReader(signal));
   }
 
@@ -100,19 +100,12 @@ export class HistoryImportSession {
       }
       return current;
     }
-    // On cold resume, authenticate every committed page, including the ones
-    // before the last receipt. Reuse the bounded recovery verifier. No file
-    // is written and the captured ciphertext is released before ZIP reads.
+    // Verify the saved prefix once per session without retaining a backup.
     try {
-      const {history, manifest} = await this.store.captureBackup();
+      const current = await this.store.verifyCheckpoint();
       this.signal.throwIfAborted();
-      if (!history || !manifest) {
-        this.verified = null;
-        return null;
-      }
-      const {runId, revision} = history.head;
-      this.verified = {runId, revision};
-      return {checkpoint: this.verified, manifest};
+      this.verified = current ? {...current.checkpoint} : null;
+      return current;
     } catch (cause) {
       this.signal.throwIfAborted();
       if (cause instanceof Error && cause.message.includes("checkpoint changed")) throw cause;

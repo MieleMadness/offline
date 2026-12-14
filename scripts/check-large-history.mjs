@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {createHash} from "node:crypto";
+import {createReadStream} from "node:fs";
+
+// Runs only in the isolated Windows test host. Keep long operations asynchronous
+// so the driver can sample renderer memory while the importer is running.
+const harness = `
+  import {readBackupFile,saveBackupFile} from "./src/backup-io";
+  import {invoke} from "@tauri-apps/api/core";
+  import {deriveKey,loadSnapshot,saveSnapshot,seal} from "./src/vault";
+  import {createProfile} from "./src/profiles";
+  import {HistoryStore} from "./src/history-store";
+  import {importHistory} from "./src/history-run";
+  import {openWorkspaceBackup,prepareWorkspaceBackup,restoreRecoveredWorkspace} from "./src/history-backup";
+  import {parseBackup} from "./src/backup";
+  const owner="fictional-large-history";
+  const secret="Fictional large history example";
+  let snapshot, key, status;
+  const actions={
+    async preview(file){
+      if(await loadSnapshot(owner)) throw Error("Expected an empty workspace");
+      const result=await invoke("read_profile_archive",{jobId:await invoke("reserve_import"),path:file});
+      await invoke("close_media_source",{token:result.token});
+      const salt=crypto.getRandomValues(new Uint8Array(16));
+      key=await deriveKey(secret,salt);
+      snapshot=await seal(owner,result.archive,key,salt);
+      await saveSnapshot(owner,snapshot,null);
+      return {previewBytes:snapshot.ciphertext.byteLength};
+    },
+    async reopen(){
+      snapshot=await loadSnapshot(owner);
+      key=await deriveKey(secret,snapshot.salt);
+      const store=await HistoryStore.open(owner,snapshot,key);
+      return (await store.checkpoint()).manifest.records;
+    },
+    async run(file,target){
+      let last=0, firstMs;
+      const start=performance.now();
+      const result=await importHistory({owner,snapshot,workspaceKey:key,path:file,signal:new AbortController().signal,
+        pause:()=>last>=target,
+        progress:manifest=>{
+          firstMs??=Math.round(performance.now()-start);
+          if(manifest.records<last) throw Error("Checkpoint moved backwards");
+          last=manifest.records;
+        }});
+      return {firstMs,records:last,pages:result.pages,completed:result.completed,
+        skipped:result.totals.skipped,pageBytes:result.totals.pageBytes};
+    },
+    async backup(path){
+      const profile=createProfile([],"Fictional Robin",()=>owner,1);
+      const content=await prepareWorkspaceBackup(profile,snapshot,key);
+      if(content.includes("Fictional volume")) throw Error("Unexpected backup text");
+      await saveBackupFile(path,content);
+      return content.length;
+    },
+    async restore(path){
+      if(await loadSnapshot(owner)) throw Error("Expected a fresh restore profile");
+      const portable=parseBackup(await readBackupFile(path));
+      if(portable.profile.id!==owner || portable.recoveryVersion!==5) throw Error("Expected compact recovery");
+      key=await deriveKey(secret,portable.snapshot.salt);
+      const recovered=await openWorkspaceBackup(portable,key);
+      await restoreRecoveredWorkspace(owner,recovered,key);
+      snapshot=recovered.snapshot;
+      return (await actions.reopen());
+    },
+    async verify(){
+      const store=await HistoryStore.open(owner,snapshot,key);
+      const {manifest}=await store.verifyCheckpoint();
+      const seen=new Set(), ids=new Set();
+      for(let i=0;i<manifest.pages;i++){
+        const {records,receipt}=await store.batch(i);
+        for(const row of records){
+          const doc=Number(receipt.document.sourcePath.slice(-7,-5));
+          const label=doc+"-"+row.sourceOrdinal;
+          if(doc<1 || doc>18 || row.sourceOrdinal<0 || row.sourceOrdinal>=1000 ||
+            row.value.text!=="Fictional volume "+label+" "+"x".repeat(3950)) throw Error("Wrong source record");
+          seen.add(label);
+          ids.add(row.id);
+        }
+      }
+      return [manifest.completed, manifest.records, seen.size, ids.size, manifest.totals.skipped];
+    },
+  };
+  export function start(name,...args){
+    status=null;
+    const start=performance.now();
+    actions[name](...args).then(result=>{status={result,ms:Math.round(performance.now()-start)}},
+      error=>{status={error:String(error),stack:error?.stack?.slice(0,600)}});
+    return true;
+  }
+  export const poll=()=>status;
+`;
+
+export async function checkLargeHistory({mode,evaluate,command,fixture,build,root}) {
+  const file=path.join(path.dirname(fixture),"large.zip");
+  const backup=path.join(path.dirname(fixture),"large.offlinevault");
+  const fingerprint=async()=>{
+    const hash=createHash("sha256");
+    for await (const chunk of createReadStream(backup)) hash.update(chunk);
+    return hash.digest("hex");
+  };
+  const bundle=await build({stdin:{contents:harness,resolveDir:root,loader:"ts"},bundle:true,write:false,
+    format:"iife",globalName:"Large",platform:"browser"});
+  await evaluate(bundle.outputFiles[0].text+"\n;true");
+  async function measure(action,...args){
+    await evaluate("Large.start(..."+JSON.stringify([action,...args])+")");
+    let peakHeap=0, peakBacking=0, samples=0;
+    for(;;){
+      const memory=await command("Runtime.getHeapUsage",{});
+      peakHeap=Math.max(peakHeap,memory.usedSize);
+      peakBacking=Math.max(peakBacking,memory.backingStorageSize??0);
+      samples++;
+      const status=await evaluate("Large.poll()");
+      if(status){
+        if(status.error) throw Error(action+" "+status.error+" "+status.stack);
+        console.error(JSON.stringify({mode,action,...status,samples,peakHeap,peakBacking}));
+        return status.result;
+      }
+      await new Promise(resolve=>setTimeout(resolve,125));
+    }
+  }
+  if(mode==="large-start"){
+    await measure("preview",file);
+    const first=await measure("run",file,12000);
+    assert.equal(first.records,12000);
+  } else if(mode==="large-resume"){
+    assert.equal(await measure("reopen"),12000);
+    for(const target of [14000,16000,17000]){
+      const partial=await measure("run",file,target);
+      assert.equal(partial.records,target);
+      assert.equal(partial.completed,false);
+      assert.ok(partial.pageBytes>48*1024*1024);
+    }
+    const length=await measure("backup",backup);
+    assert.equal(length,(await fs.stat(backup)).size);
+    assert.ok(length<128*1024*1024);
+  } else {
+    const original=await fingerprint();
+    assert.equal(await measure("restore",backup),17000);
+    const done=await measure("run",file,19000);
+    assert.ok(done.completed);
+    const reopened=await measure("run",file,19000);
+    assert.deepEqual({...reopened,firstMs:0},{...done,firstMs:0});
+    assert.deepEqual(await measure("verify"),[true,18000,18000,18000,1]);
+    assert.equal(await fingerprint(),original);
+  }
+  console.error(JSON.stringify({mode,fictionalDataOnly:true},null,2));
+}

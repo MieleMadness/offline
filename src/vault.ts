@@ -38,10 +38,18 @@ export async function seal(owner: string, archive: ImportedArchive, key: CryptoK
   } finally { bytes.fill(0); }
 }
 
+/** Release private scratch buffers promptly on WebView2 versions that support
+ * transfer. Never transfer a caller's snapshot or a buffer needed for retry. */
+export function releaseScratch(buffer: ArrayBuffer) {
+  if (buffer.byteLength >= 128 * 1024) {
+    (buffer as ArrayBuffer & {transfer?: (size: number) => ArrayBuffer}).transfer?.(0);
+  }
+}
+
 export async function unseal(owner: string, snapshot: Snapshot, key: CryptoKey): Promise<ImportedArchive> {
   const bytes = new Uint8Array(await crypto.subtle.decrypt(parameters(owner, snapshot.iv, snapshot.epoch), key, snapshot.ciphertext));
   try { return JSON.parse(new TextDecoder().decode(bytes)); }
-  finally { bytes.fill(0); }
+  finally { bytes.fill(0); releaseScratch(bytes.buffer); }
 }
 
 const openDatabase = openVaultDatabase;
@@ -83,11 +91,15 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
           tx.abort(); return; // Credential changes must atomically rewrap the history key.
         }
         if (!existing.result || existing.result.epoch !== next.epoch) deleteOwnerHistory(tx, owner);
-        if (!options?.indexWrite) { store.put(next, owner); return; }
+        const grows = existing.result?.epoch === next.epoch && existing.result &&
+          next.ciphertext.byteLength > existing.result.ciphertext.byteLength;
+        if (!options?.indexWrite && !grows) { store.put(next, owner); return; }
         // Hold the same transaction across the size check and revision write.
         // Another window cannot append a history page between them.
         const tooLarge = () => {
-          limitError = new Error("Saving this index would exceed the backup limit. Keep your current preview and use keyword search.");
+          limitError = new Error(options?.indexWrite
+            ? "Saving this index would exceed the backup limit. Keep your current preview and use keyword search."
+            : "This change would exceed the backup limit. Your saved workspace is unchanged.");
           tx.abort();
         };
         let bytes = next.ciphertext.byteLength;

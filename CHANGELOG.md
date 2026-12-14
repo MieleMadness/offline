@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.47.0 · Larger encrypted history backups (unreleased)
+
+- Raise combined encrypted history capacity from 48 to 88 MiB. Use a compact version 5 capsule for larger backups and retain the existing formats for smaller workspaces. Keep the native file limit at 128 MiB.
+- Verify committed pages in groups of four on resume. Check for conflicting writes between groups, avoid duplicate preview decryption at session startup and release temporary buffers sooner where supported.
+- Send backups across the Windows bridge in chunks of up to 2 MiB. Verify transfer positions and withhold file publication until all bytes arrive.
+- Check growing same-generation snapshots against the recovery budget. Exercise repeated Windows resumes, independent large-backup recovery, a file over the text limit and final record identity. Record memory samples and elapsed times.
+
 ## v0.46.0 · Interrupted imports and recovery (unreleased)
 
 - Request strict durability for encrypted vault writes. Verify all prior saved pages once when starting or resuming an import, before continuing from the checkpoint. Stop if pages are missing, damaged or orphaned.
