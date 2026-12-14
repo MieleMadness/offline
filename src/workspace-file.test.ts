@@ -118,6 +118,37 @@ describe("authenticated streamed recovery",()=>{
     expect(await count()).toBe(0);
   });
 
+  it("reclaims abandoned scratch pages when storage runs out during staging and cleanup",async()=>{
+    const {snapshot,key} = await seed();
+    const backup = await selectBackupFile(path);
+    await deleteSnapshot(owner,snapshot.revision);
+    const publish = vi.fn(async (commit:()=>Promise<void>)=>commit());
+    const originalAdd = IDBObjectStore.prototype.add;
+    const originalDelete = IDBObjectStore.prototype.delete;
+    let full=false;
+    const quota = new DOMException("Fictional full device","QuotaExceededError");
+    const add = vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
+      if(this.name===HISTORY_PAGES && Array.isArray(args[1]) && args[1][0]===0 && args[1][3]===3){
+        full=true;
+        throw quota;
+      }
+      return originalAdd.apply(this,args);
+    });
+    const remove = vi.spyOn(IDBObjectStore.prototype,"delete").mockImplementation(function(this:IDBObjectStore,...args){
+      if(full && this.name===HISTORY_PAGES) throw quota;
+      return originalDelete.apply(this,args);
+    });
+    try {
+      await expect(recoverWorkspaceFile(backup,key,publish)).rejects.toThrow("Storage is full");
+      expect(publish).not.toHaveBeenCalled();
+      expect(await loadSnapshot(owner)).toBeNull();
+      expect(await count()).toBe(3);
+    } finally {add.mockRestore();remove.mockRestore();}
+    await recoverWorkspaceFile(backup,key,publish);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(await count()).toBe(6);
+  });
+
   it("rolls back a quota failure midway through the final move and permits retry",async()=>{
     const {snapshot,key} = await seed();
     const backup = await selectBackupFile(path);

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.50.0 · Interrupted transfers and disk exhaustion (unreleased)
+
+- Protect temporary backup writes with Windows handle cleanup across all formats. Report full storage when creating or publishing a file.
+- Test process exit during a streamed write, interrupted restore publication, quota failures and retry after failed scratch cleanup.
+- Exercise an actual full NTFS destination on a disposable Windows runner using a fixed 64 MiB virtual disk.
+
 ## v0.49.0 · Backup and restore controls (unreleased)
 
 - Show transfer stages, bytes, progress and cancel controls. Disable cancellation during final publication and clear the restore secret on submission.

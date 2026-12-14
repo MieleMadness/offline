@@ -10,7 +10,7 @@ const harness = `
   import {exportWorkspaceFile,selectBackupFile,recoverWorkspaceFile} from "./src/workspace-file";
   import {invoke} from "@tauri-apps/api/core";
   import {deriveKey,loadSnapshot,saveSnapshot,seal} from "./src/vault";
-  import {createProfile} from "./src/profiles";
+  import {createProfile,commitCatalogBackedChange,safeLoadProfiles,safeActiveId} from "./src/profiles";
   import {openVaultDatabase,VAULT_STORES,HISTORY_PAGES} from "./src/vault-db";
   import {HistoryStore} from "./src/history-store";
   import {importHistory} from "./src/history-run";
@@ -41,6 +41,11 @@ const harness = `
       throw error;
     }
     throw Error("Cancellation did not stop the transfer");
+  }
+  function publish(profile,commit){
+    const before=safeLoadProfiles();
+    const next=before.some(p=>p.id===owner)?before:[...before,profile];
+    return commitCatalogBackedChange(before,safeActiveId(before),next,owner,commit);
   }
   const actions={
     async preview(file){
@@ -111,12 +116,49 @@ const harness = `
         recoverWorkspaceFile(portable,key,commit=>commit()).then(()=>reject(Error("Unexpected recovery")),reject);
       });
     },
+    async quota(path){
+      const portable=await selectBackupFile(path);
+      key=await deriveKey(secret,portable.snapshot.salt);
+      try {
+        await recoverWorkspaceFile(portable,key,commit=>publish(portable.profile,commit));
+        throw Error("Unexpected recovery with exhausted quota");
+      } catch(error){
+        if(error.name!=="QuotaExceededError" || !error.message.includes("Storage is full")) throw error;
+        return error.name;
+      }
+    },
+    async commitCrash(path){
+      const portable=await selectBackupFile(path);
+      key=await deriveKey(secret,portable.snapshot.salt);
+      const add=IDBObjectStore.prototype.add;
+      return new Promise((resolve,reject)=>{
+        IDBObjectStore.prototype.add=function(...args){
+          const request=add.apply(this,args);
+          if(this.name===HISTORY_PAGES && args[1][0]===owner && args[1][2]===7){
+            IDBObjectStore.prototype.add=add;
+            request.addEventListener("success",()=>{
+              const deadline=performance.now()+30000;
+              const hold=()=>{
+                if(performance.now()>=deadline){this.transaction.abort();return;}
+                this.getKey(args[1]).onsuccess=hold;
+              };
+              hold();
+              resolve([this.transaction.durability,safeActiveId(safeLoadProfiles())]);
+            });
+          }
+          return request;
+        };
+        recoverWorkspaceFile(portable,key,commit=>publish(portable.profile,commit))
+          .then(()=>reject(Error("Unexpected commit")),reject);
+      });
+    },
+    async catalog(){return safeLoadProfiles().map(p=>p.id)},
     async restore(path){
       if(await loadSnapshot(owner)) throw Error("Expected a fresh restore profile");
       const portable=await selectBackupFile(path);
       if(portable.profile.id!==owner || portable.recoveryVersion!==6) throw Error("Expected streamed recovery");
       key=await deriveKey(secret,portable.snapshot.salt);
-      const run=(signal,report)=>recoverWorkspaceFile(portable,key,commit=>commit(),signal,report);
+      const run=(signal,report)=>recoverWorkspaceFile(portable,key,commit=>publish(portable.profile,commit),signal,report);
       await cancelTransfer(run);
       if((await actions.counts()).some(Boolean)) throw Error("Canceled restore left data behind");
       await checkTransfer(run,portable.size,false);
@@ -202,13 +244,28 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
     assert.deepEqual(await measure("interrupt",backup),[0,0,8]);
     assert.equal(await fingerprint(),original);
     process.exitCode=73;
+  } else if(mode==="large-commit"){
+    const original=await fingerprint();
+    const origin=await evaluate("location.origin");
+    await command("Storage.overrideQuotaForOrigin",{origin,quotaSize:1});
+    try {
+      assert.equal(await measure("quota",backup),"QuotaExceededError");
+    } finally {await command("Storage.overrideQuotaForOrigin",{origin})}
+    assert.deepEqual(await measure("catalog"),[]);
+    const rows=await measure("counts");
+    assert.deepEqual(rows.slice(0,2),[0,0]);
+    assert.ok(rows[2]<=8);
+    assert.deepEqual(await measure("commitCrash",backup),["strict","fictional-large-history"]);
+    assert.equal(await fingerprint(),original);
+    process.exitCode=73;
   } else {
     const original=await fingerprint();
     const found=await measure("counts");
     assert.deepEqual(found.slice(0,2),[0,0]);
-    assert.ok(found[2]<=8);
+    assert.ok(found[2]<=(documents-1)*5);
     assert.equal(await measure("restore",backup),paused);
     assert.deepEqual(await measure("counts"),[1,1,(documents-1)*5]);
+    assert.deepEqual(await measure("catalog"),["fictional-large-history"]);
     const done=await measure("run",file,total+1);
     assert.ok(done.completed);
     const reopened=await measure("run",file,total+1);

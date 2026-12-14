@@ -80,8 +80,7 @@ fn unique_temporary_path(destination: &Path, attempt: u32) -> Result<PathBuf, St
 
 fn write_backup(path: &Path, contents: &str) -> Result<(), String> {
     publish_backup(path, contents, |file, bytes| {
-        file.write_all(bytes)?;
-        file.sync_all()
+        file.write_all(bytes)
     })
 }
 
@@ -94,29 +93,9 @@ fn publish_backup(
     if contents.is_empty() || contents.len() as u64 > MAX_BACKUP_BYTES {
         return Err("Encrypted backup data is empty or exceeds 128 MiB.".into());
     }
-    if path.exists() {
-        return Err("A backup already exists at this location. Choose a new filename.".into());
-    }
-    // Write to a private temporary file, then finalize with an atomic no-clobber hard link.
-    let mut created = None;
-    for attempt in 0..5 {
-        let temporary = unique_temporary_path(path, attempt)?;
-        match OpenOptions::new().write(true).create_new(true).open(&temporary) {
-            Ok(file) => { created = Some((temporary, file)); break; }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("Cannot create a backup in the selected folder.".into()),
-        }
-    }
-    let (temporary, mut file) = created.ok_or("Could not reserve a temporary backup filename.")?;
-    let result = (|| -> Result<(), String> {
-        write_and_flush(&mut file, contents.as_bytes()).map_err(storage_error)?;
-        drop(file);
-        fs::hard_link(&temporary, path)
-            .map_err(|_| "Could not safely finalize backup. Check filesystem support or choose a new filename.".to_string())?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(&temporary);
-    result
+    let mut pending = PendingFile::create(path)?;
+    write_and_flush(pending.file.as_mut().unwrap(), contents.as_bytes()).map_err(storage_error)?;
+    pending.publish(path)
 }
 
 // Bound the JSON bridge independently of the on-disk limit. One transfer
@@ -132,21 +111,62 @@ struct PendingFile {
     file: Option<File>,
 }
 
+// Arm deletion on the handle before writing any data. Windows closes the
+// handle even when process termination skips Drop. Disarm only after flush.
+#[cfg(windows)]
+fn discard_on_close(file: &File, discard: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetFileInformationByHandle(handle: *mut std::ffi::c_void, class: i32,
+            info: *const u32, size: u32) -> i32;
+    }
+    const FILE_DISPOSITION_INFO: i32 = 4;
+    let delete = u32::from(discard);
+    // SAFETY: the handle is borrowed for this synchronous call and the
+    // FILE_DISPOSITION_INFO structure consists of a single Windows BOOL.
+    let ok = unsafe {
+        SetFileInformationByHandle(file.as_raw_handle(), FILE_DISPOSITION_INFO,
+            &delete, std::mem::size_of_val(&delete) as u32)
+    };
+    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
 impl PendingFile {
     fn create(destination: &Path) -> Result<Self, String> {
         if destination.exists() { return Err("A backup already exists at this location. Choose a new filename.".into()); }
-        let path = unique_temporary_path(destination, 0)?;
-        let file = OpenOptions::new().write(true).create_new(true).open(&path)
-            .map_err(|_| "Cannot create a backup in the selected folder.")?;
-        Ok(Self {path, file: Some(file)})
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // GENERIC_WRITE | DELETE, exclusive until publication.
+            options.access_mode(0x4000_0000 | 0x0001_0000).share_mode(0);
+        }
+        for attempt in 0..5 {
+            let path = unique_temporary_path(destination, attempt)?;
+            let file = match options.open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(publication_error(error, "Cannot create a backup in the selected folder.")),
+            };
+            let pending = Self {path, file: Some(file)};
+            #[cfg(windows)]
+            discard_on_close(pending.file.as_ref().unwrap(), true)
+                .map_err(|e| publication_error(e, "Cannot protect the temporary backup. Choose another drive."))?;
+            return Ok(pending);
+        }
+        Err("Could not reserve a temporary backup filename.".into())
     }
 
     fn publish(mut self, destination: &Path) -> Result<(), String> {
         let file = self.file.take().ok_or("The backup transfer failed.")?;
         file.sync_all().map_err(storage_error)?;
+        #[cfg(windows)]
+        discard_on_close(&file, false).map_err(storage_error)?;
         drop(file);
         fs::hard_link(&self.path, destination)
-            .map_err(|_| "Could not safely finalize backup. Check filesystem support or choose a new filename.".to_string())
+            .map_err(|e| publication_error(e, "Could not safely finalize backup. Check filesystem support or choose a new filename."))
     }
 }
 
@@ -158,10 +178,14 @@ impl Drop for PendingFile {
 }
 
 fn storage_error(error: std::io::Error) -> String {
+    publication_error(error, "Could not write and flush the backup. Check disk space and try again.")
+}
+
+fn publication_error(error: std::io::Error, fallback: &str) -> String {
     match error.kind() {
         std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded =>
             "Storage is full. Free space or choose another drive, then save the backup again.".into(),
-        _ => "Could not write and flush the backup. Check disk space and try again.".into(),
+        _ => fallback.into(),
     }
 }
 
@@ -346,6 +370,76 @@ mod tests {
     fn test_file(suffix: &str) -> PathBuf {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("offline-synthetic-{unique}-{suffix}.offlinevault"))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn process_exit_discards_incomplete_backup_and_allows_retry() {
+        const CHILD: &str = "OFFLINE_EXIT_TEST_ID";
+        if let Ok(id) = std::env::var(CHILD) {
+            let folder = std::env::temp_dir().join(format!("offline-exit-{}", uuid::Uuid::parse_str(&id).unwrap()));
+            let path = folder.join("fictional.offlinevault");
+            let mut writer = Transfer::writer(&path).unwrap();
+            writer.advance(0, Some("OFFLINE6 fictional\n".into())).unwrap();
+            for _ in 0..24 {
+                writer.advance(writer.offset, Some("x".repeat(1024 * 1024 - 1) + "\n")).unwrap();
+            }
+            assert!(!path.exists());
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+            std::process::exit(73); // intentionally skip Drop
+        }
+        let id = uuid::Uuid::new_v4();
+        let folder = std::env::temp_dir().join(format!("offline-exit-{id}"));
+        fs::create_dir(&folder).unwrap();
+        let prior = folder.join("existing.offlinevault");
+        fs::write(&prior, "unchanged").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "backup::tests::process_exit_discards_incomplete_backup_and_allows_retry"])
+            .env(CHILD, id.to_string()).status().unwrap();
+        assert_eq!(status.code(), Some(73));
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert_eq!(read_backup(&prior).unwrap(), "unchanged");
+        let path = folder.join("fictional.offlinevault");
+        let mut retry = Transfer::writer(&path).unwrap();
+        retry.advance(0, Some("OFFLINE6 retry\n".into())).unwrap();
+        retry.finish().unwrap();
+        assert_eq!(read_backup(&path).unwrap(), "OFFLINE6 retry\n");
+        fs::remove_file(prior).unwrap();
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires the bounded GitHub-hosted NTFS test volume"]
+    fn full_test_volume_rejects_stream_then_accepts_retry() {
+        assert_eq!(std::env::var("RUNNER_ENVIRONMENT").unwrap(), "github-hosted");
+        let root = PathBuf::from(std::env::var_os("OFFLINE_TEST_VOLUME").unwrap());
+        let free = available_bytes(&root).unwrap();
+        assert!((4 * 1024 * 1024..64 * 1024 * 1024).contains(&free));
+        let folder = root.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join("fictional.offlinevault");
+        let mut writer = Transfer::writer(&path).unwrap();
+        writer.advance(0, Some("OFFLINE6 fictional\n".into())).unwrap();
+        let mut failure = None;
+        // Fixed upper bound, independent of reported disk space.
+        for _ in 0..65 {
+            let part = "x".repeat(1024 * 1024 - 1) + "\n";
+            if let Err(error) = writer.advance(writer.offset, Some(part)) {
+                failure = Some(error);
+                break;
+            }
+        }
+        assert!(writer.offset > 1024 * 1024);
+        eprintln!("NTFS write stopped after {} bytes, initially {free} free", writer.offset);
+        assert!(failure.unwrap().contains("Storage is full"));
+        assert!(writer.finish().is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        write_backup(&path, "retry").unwrap();
+        assert_eq!(read_backup(&path).unwrap(), "retry");
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(folder).unwrap();
     }
 
     #[test]
