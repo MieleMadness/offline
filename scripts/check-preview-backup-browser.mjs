@@ -142,7 +142,7 @@ try {
     await q.deleteSnapshot(fullProfile.id,fullSnapshot.revision);
     const add=IDBObjectStore.prototype.add;
     IDBObjectStore.prototype.add=function(value,...args){if(this.name===q.HISTORY_PAGES&&value.index===1)throw new DOMException('Fictional quota failure','QuotaExceededError');return add.call(this,value,...args)};
-    try{await blocked(()=>q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key),/Fictional quota/)}finally{IDBObjectStore.prototype.add=add}
+    try{await blocked(()=>q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key),/Storage is full.*restore the encrypted backup again/)}finally{IDBObjectStore.prototype.add=add}
     ok(await q.loadSnapshot(fullProfile.id)===null,'Real IndexedDB transaction rolls the snapshot back on a later page failure');
     await q.restoreRecoveredWorkspace(fullProfile.id,fullRecovery,key);
     const restored=await q.HistoryStore.open(fullProfile.id,fullRecovery.snapshot,key);
@@ -184,11 +184,13 @@ try {
     // Component smoke only: native dialog/file reads are mocked to the generated fictional backup.
     window.__TAURI_INTERNALS__={invoke:async command=>{
       if(command==='plugin:dialog|open')return 'fictional.offlinevault';
-      if(command==='read_encrypted_backup_file')return fullContent;
+      if(command==='start_backup_transfer')return ['fictional-transfer',new TextEncoder().encode(fullContent).length];
+      if(command==='transfer_backup_chunk')return [new TextEncoder().encode(fullContent).length,fullContent];
+      if(command==='end_backup_transfer')return;
       throw Error('Unexpected native command in fictional component test: '+command);
     }};
     const host=document.createElement('div');document.body.append(host);
-    q.createRoot(host).render(q.React.createElement(q.RestoreBackup,{onCancel:()=>{},onRestore:async()=>{throw Error('Native restore was not requested by this test')}}));
+    q.createRoot(host).render(q.React.createElement(q.RestoreBackup,{getSessionPreview:()=>null,onCancel:()=>{},onRestore:async()=>{throw Error('Native restore was not requested by this test')}}));
     let choose;
     for(let i=0;i<80&&!choose;i++){await new Promise(resolve=>setTimeout(resolve,20));choose=[...document.querySelectorAll('button')].find(button=>button.textContent==='Choose backup file')}
     if(!choose)throw Error('Restore component did not render');choose.click();

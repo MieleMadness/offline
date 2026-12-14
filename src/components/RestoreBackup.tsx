@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { readBackupFile } from "../backup-io";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArchiveRestore, ArrowLeft, FileLock2, FolderOpen, Info, LockKeyhole } from "lucide-react";
 import { parseBackup, type PortableBackup } from "../backup";
@@ -27,7 +27,7 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
       if (typeof path !== "string") return;
-      const contents = await invoke<string>("read_encrypted_backup_file", { path });
+      const contents = await readBackupFile(path);
       setBackup(parseBackup(contents));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message :

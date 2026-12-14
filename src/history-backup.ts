@@ -2,8 +2,10 @@ import { decode64, encode64, parseBackup, serializeBackup, validateRecoveredArch
 import { HistoryStore, MAX_HISTORY_BACKUP_PAGES, MAX_HISTORY_STORED_PAGE_BYTES, type HistoryBackup } from "./history-store";
 import { HistoryBackupRequired, preparePreviewBackup } from "./preview-backup";
 import type { FamilyProfile } from "./profiles";
-import { saveSnapshot, unseal, type Snapshot } from "./vault";
+import { releaseScratch, saveSnapshot, unseal, type Snapshot } from "./vault";
 import type { ImportedArchive } from "./social-model";
+import {packHistory, unpackHistory} from "./history-frames";
+import {LEGACY_HISTORY_BYTES, MAX_CIPHER_BYTES} from "./storage-limits";
 
 const encoder = new TextEncoder();
 const MAX_RECOVERY_BYTES = 72 * 1024 * 1024;
@@ -66,32 +68,53 @@ export async function prepareWorkspaceBackup(profile: FamilyProfile, expected: S
     throw new Error("The preview and history source fingerprints do not match.");
   }
   signal?.throwIfAborted();
-  const payload = {
+  const size = history.pages.reduce((n, page) => n + page.box.ciphertext.byteLength,
+    snapshot.ciphertext.byteLength + history.head.box.ciphertext.byteLength);
+  const version = size > LEGACY_HISTORY_BYTES ? 5 : manifest?.readerRevision ? 4 : 3;
+  const bytes = version === 5 ? packHistory(snapshot, history, !!manifest?.readerRevision) : encoder.encode(JSON.stringify({
     format: "offline.history-recovery", version: 1,
     snapshot: JSON.parse(serializeBackup(profile, snapshot)).snapshot,
     history: {head: {...history.head, box: encodeBox(history.head.box)},
       pages: history.pages.map(page => ({...page, box: encodeBox(page.box)}))},
-  };
-  const version = manifest?.readerRevision ? 4 : 3;
-  const bytes = encoder.encode(JSON.stringify(payload));
-  if (bytes.byteLength > MAX_RECOVERY_BYTES) { bytes.fill(0); throw new Error("This complete backup exceeds its supported size. Nothing was omitted."); }
+  }));
+  if (version !== 5 && bytes.byteLength > MAX_RECOVERY_BYTES) { bytes.fill(0); throw new Error("This complete backup exceeds its supported size. Nothing was omitted."); }
+  // The capsule now owns independent bytes for the entire captured run.
+  for (const page of history.pages) releaseScratch(page.box.ciphertext);
+  releaseScratch(snapshot.ciphertext);
   const capsule: Snapshot = {epoch: snapshot.epoch, revision: crypto.randomUUID(),
     credential: snapshot.credential ?? "passphrase", salt: snapshot.salt.slice(),
     iv: crypto.getRandomValues(new Uint8Array(12)), ciphertext: new ArrayBuffer(0)};
   try {
     capsule.ciphertext = await crypto.subtle.encrypt({name: "AES-GCM", iv: capsule.iv,
       additionalData: aad(profile.id, capsule, version)}, key, bytes);
-  } finally { bytes.fill(0); }
+  } finally { bytes.fill(0); releaseScratch(bytes.buffer); }
   signal?.throwIfAborted();
-  const outer = JSON.parse(serializeBackup(profile, capsule));
-  outer.version = version;
-  return JSON.stringify(outer);
+  try { return serializeBackup(profile, capsule, version); }
+  finally { releaseScratch(capsule.ciphertext); }
 }
 
 export interface RecoveredWorkspace {
   snapshot: Snapshot;
   archive: ImportedArchive;
   history?: HistoryBackup;
+}
+
+function readPayload(bytes: Uint8Array, backup: PortableBackup) {
+  if (backup.recoveryVersion === 5) return unpackHistory(bytes, backup.profile.id, backup.snapshot);
+  const payload = object(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes)));
+  if (payload.format !== "offline.history-recovery" || payload.version !== 1) throw new Error("This recovery payload is unsupported.");
+  const original = parseBackup(JSON.stringify({format: "offline.encrypted-backup", version: 2,
+    profile: backup.profile, snapshot: payload.snapshot}));
+  if (original.snapshot.epoch !== backup.snapshot.epoch ||
+    encode64(original.snapshot.salt) !== encode64(backup.snapshot.salt) ||
+    (original.snapshot.credential ?? "passphrase") !== backup.snapshot.credential) {
+    throw new Error("The recovery credential or generation does not match.");
+  }
+  const history = decodeHistory(payload.history);
+  const size = history.pages.reduce((n, page) => n + page.box.ciphertext.byteLength,
+    original.snapshot.ciphertext.byteLength + history.head.box.ciphertext.byteLength);
+  if (size > LEGACY_HISTORY_BYTES) throw new Error("The legacy history backup is too large.");
+  return {snapshot: original.snapshot, history, reader: backup.recoveryVersion === 4};
 }
 
 /** Authenticate the container, original snapshot, complete checkpoint and every page. */
@@ -104,29 +127,23 @@ export async function openWorkspaceBackup(backup: PortableBackup, key: CryptoKey
     signal?.throwIfAborted();
     return {snapshot: backup.snapshot, archive};
   }
-  if (backup.snapshot.ciphertext.byteLength > MAX_RECOVERY_BYTES + 16) throw new Error("The recovery capsule is too large.");
+  const limit = backup.recoveryVersion === 5 ? MAX_CIPHER_BYTES : MAX_RECOVERY_BYTES + 16;
+  if (backup.snapshot.ciphertext.byteLength > limit) throw new Error("The recovery capsule is too large.");
   const bytes = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: backup.snapshot.iv,
     additionalData: aad(backup.profile.id, backup.snapshot, backup.recoveryVersion ?? 3)}, key, backup.snapshot.ciphertext));
+  let decoded;
   try {
     signal?.throwIfAborted();
-    const payload = object(JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes)));
-    if (payload.format !== "offline.history-recovery" || payload.version !== 1) throw new Error("This recovery payload is unsupported.");
-    const original = parseBackup(JSON.stringify({format: "offline.encrypted-backup", version: 2,
-      profile: backup.profile, snapshot: payload.snapshot}));
-    if (original.snapshot.epoch !== backup.snapshot.epoch ||
-      encode64(original.snapshot.salt) !== encode64(backup.snapshot.salt) ||
-      (original.snapshot.credential ?? "passphrase") !== backup.snapshot.credential) {
-      throw new Error("The recovery credential or generation does not match.");
-    }
-    const history = decodeHistory(payload.history);
-    const archive = await unseal(backup.profile.id, original.snapshot, key);
-    validateRecoveredArchive(archive);
-    const manifest = await HistoryStore.verifyBackup(backup.profile.id, original.snapshot, key, history, signal);
-    if (!!manifest.readerRevision !== (backup.recoveryVersion === 4)) throw new Error("The recovery page format does not match its container.");
-    if (archive.sourceSha256 && archive.sourceSha256 !== manifest.sourceSha256) throw new Error("The recovery sources do not match.");
-    signal?.throwIfAborted();
-    return {snapshot: original.snapshot, archive, history};
-  } finally { bytes.fill(0); }
+    decoded = readPayload(bytes, backup);
+  } finally { bytes.fill(0); releaseScratch(bytes.buffer); }
+  const {snapshot, history, reader} = decoded;
+  const archive = await unseal(backup.profile.id, snapshot, key);
+  validateRecoveredArchive(archive);
+  const manifest = await HistoryStore.verifyBackup(backup.profile.id, snapshot, key, history, signal);
+  if (!!manifest.readerRevision !== reader) throw new Error("The recovery page format does not match its container.");
+  if (archive.sourceSha256 && archive.sourceSha256 !== manifest.sourceSha256) throw new Error("The recovery sources do not match.");
+  signal?.throwIfAborted();
+  return {snapshot, archive, history};
 }
 
 export async function restoreRecoveredWorkspace(owner: string, recovered: RecoveredWorkspace,

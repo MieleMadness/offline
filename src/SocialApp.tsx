@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { saveBackupFile } from "./backup-io";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   Archive, ArchiveRestore, ArrowDownToLine, ArrowRight, CalendarDays, Check, Download,
@@ -483,7 +483,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       if (typeof target !== "string") return;
       const content = await prepareWorkspaceBackup(activeProfile, snapshot, unlocked.key, operation.signal);
       operation.check();
-      await invoke("save_encrypted_backup_file", { path: target, content });
+      await saveBackupFile(target, content, operation.signal);
       if (!operation.signal.aborted) {
         setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
       }

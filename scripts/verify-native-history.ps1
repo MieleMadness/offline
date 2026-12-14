@@ -4,9 +4,11 @@ param(
     [switch]$WorkspaceLifecycle,
     [switch]$InProcess,
     [switch]$RecoveryOnly,
+    [switch]$LargeOnly,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
+if ($LargeOnly -and ($RecoveryOnly -or !$InProcess)) { throw 'Use -LargeOnly with -InProcess alone.' }
 if ($RecoveryOnly -and !$InProcess) { throw 'Recovery checks require the isolated test host.' }
 $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -65,6 +67,25 @@ if ($InProcess) {
     $recoveryHash=(Get-FileHash -LiteralPath $recoveryPath -Algorithm SHA256).Hash
 }
 if ($InProcess -and !$RecoveryOnly) {
+    # Full-size JSON members, plus one over the limit to exercise the skip receipt.
+    $largePath=Join-Path $qaRoot 'large.zip'
+    $largeZip=[IO.Compression.ZipFile]::Open($largePath,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $body='x' * 3950
+        foreach ($doc in 1..19) {
+            $name='posts/your_posts_{0:D2}.json' -f $doc
+            $stream=$largeZip.CreateEntry($name,[IO.Compression.CompressionLevel]::NoCompression).Open()
+            try {
+                $rows=@(0..999 | ForEach-Object { '{"text":"Fictional volume ' + $doc + '-' + $_ + ' ' + $body + '"}' })
+                $json='[' + ($rows -join ',') + ']'
+                $bytes=[Text.Encoding]::UTF8.GetBytes($json.PadRight(4MB + [int]($doc -eq 19)))
+                $stream.Write($bytes,0,$bytes.Length)
+            } finally { $stream.Dispose() }
+        }
+    } finally { $largeZip.Dispose() }
+    $largeHash=(Get-FileHash -LiteralPath $largePath -Algorithm SHA256).Hash
+}
+if ($InProcess -and !$RecoveryOnly -and !$LargeOnly) {
     $historyFile=[IO.File]::Open((Join-Path $qaRoot 'history.zip'),[IO.FileMode]::CreateNew)
     try {
         $historyZip=[IO.Compression.ZipArchive]::new($historyFile,[IO.Compression.ZipArchiveMode]::Create,$true)
@@ -130,9 +151,13 @@ try {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
         $phases=@('recovery-interrupt','recovery-resume','recovery-restore')
-        if (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
+        if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-restore') }
+        if ($LargeOnly) { $phases=@('large-start','large-resume','large-restore') }
+        elseif (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
         foreach ($phase in $phases) {
             if ($phase -eq 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview' }
+            elseif ($phase -eq 'large-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
+            elseif ($phase -like 'large-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large' }
             elseif ($phase -eq 'recovery-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-restore' }
             elseif ($phase -like 'recovery-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-recovery' }
             elseif ($phase -like 'history-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-import' }
@@ -142,12 +167,25 @@ try {
             $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
             try {
                 # The final process exercises the full import and all saved views.
-                $timeoutMs = if ($phase -eq 'history-resume') { 360000 } else { 150000 }
-                if (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
+                $timeoutMs = if ($phase -like 'large-*' -or $phase -eq 'history-resume') { 360000 } else { 150000 }
+                if ($phase -like 'large-*') {
+                    $timer=[Diagnostics.Stopwatch]::StartNew()
+                    $peak=0L
+                    while (!$owned.WaitForExit(250)) {
+                        if ($timer.ElapsedMilliseconds -ge $timeoutMs) { throw "Workspace test timed out during $phase" }
+                        $owned.Refresh()
+                        try { $peak=[Math]::Max($peak,$owned.WorkingSet64) }
+                        catch { if (!$owned.HasExited) { throw } }
+                    }
+                    Write-Output "$phase sampled native host working set peak in bytes $peak"
+                } elseif (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
                 $owned.WaitForExit()
                 $expectedExit = if ($phase -eq 'recovery-interrupt') { 73 } else { 0 }
                 if ($owned.ExitCode -ne $expectedExit -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
                     throw "Workspace test failed with exit code $($owned.ExitCode)"
+                }
+                if ($phase -like 'large-*' -and (Get-FileHash -LiteralPath $largePath -Algorithm SHA256).Hash -ne $largeHash) {
+                    throw 'Large import changed the fictional ZIP.'
                 }
                 if ($phase -like 'recovery-*' -and (Get-FileHash -LiteralPath $recoveryPath -Algorithm SHA256).Hash -ne $recoveryHash) {
                     throw 'Recovery changed the fictional ZIP.'
@@ -156,7 +194,7 @@ try {
                 if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
                 Get-Content -LiteralPath $stderr -Tail 50
             }
-            if ($ScreenshotDirectory -and $phase -ne 'workspace' -and $phase -notlike 'recovery-*') {
+            if ($ScreenshotDirectory -and $phase -ne 'workspace' -and $phase -notlike 'large-*' -and $phase -notlike 'recovery-*') {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {

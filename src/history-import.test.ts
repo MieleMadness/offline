@@ -94,7 +94,7 @@ describe("resumable saved history", () => {
 
   it("validates the full saved prefix once per session, including after a lost progress notification",async()=>{
     const {key:workspaceKey,snapshot,store}=await setup();
-    const capture=vi.spyOn(HistoryStore.prototype,"captureBackup");
+    const capture=vi.spyOn(HistoryStore.prototype,"verifyCheckpoint");
     const reader=vi.fn(batch);
     const args={owner,snapshot,workspaceKey,path,reader,signal:new AbortController().signal,pause:()=>false};
     try {

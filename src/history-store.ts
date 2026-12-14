@@ -1,4 +1,4 @@
-import { seal, unseal, type Snapshot } from "./vault";
+import { releaseScratch, seal, unseal, type Snapshot } from "./vault";
 import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
 import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 
@@ -72,7 +72,7 @@ function backupSize(snapshot: Snapshot, history: HistoryBackup): number {
       throw new Error("The history recovery ciphertext is malformed.");
     }
     size += item.box.ciphertext.byteLength;
-    if (size > MAX_HISTORY_BACKUP_BYTES) throw new Error("This history backup exceeds the 48 MiB encrypted-data limit. Nothing was omitted.");
+    if (size > MAX_HISTORY_BACKUP_BYTES) throw new Error("This history backup exceeds the 88 MiB encrypted-data limit. Nothing was omitted.");
   }
   return size;
 }
@@ -91,9 +91,14 @@ function validCursor(cursor: unknown): cursor is string | null {
   return cursor === null || typeof cursor === "string" && cursor.length > 0 && cursor.length <= 8192 &&
     encoder.encode(JSON.stringify(cursor)).byteLength <= 8192;
 }
+function fitsPage(records: HistoryRecord[]) {
+  const bytes = encoder.encode(JSON.stringify(records));
+  try { return bytes.byteLength <= MAX_HISTORY_PAGE_BYTES; }
+  finally { bytes.fill(0); releaseScratch(bytes.buffer); }
+}
 function decodedPage(value: unknown): {records: HistoryRecord[]; receipt: HistoryReceipt | null} {
   const records = Array.isArray(value) ? value : (value as {records?: unknown})?.records;
-  if (!validRecords(records) || encoder.encode(JSON.stringify(records)).byteLength > MAX_HISTORY_PAGE_BYTES) {
+  if (!validRecords(records) || !fitsPage(records)) {
     throw new Error("The history records are malformed.");
   }
   if (Array.isArray(value)) return {records, receipt: null};
@@ -117,15 +122,19 @@ export class HistoryStore {
     private key: CryptoKey, private signal?: AbortSignal) {}
 
   static async open(owner: string, snapshot: Snapshot, key: CryptoKey, signal?: AbortSignal) {
+    return (await HistoryStore.openWithArchive(owner, snapshot, key, signal)).store;
+  }
+
+  static async openWithArchive(owner: string, snapshot: Snapshot, key: CryptoKey, signal?: AbortSignal) {
     if (!/^[a-zA-Z0-9-]{1,100}$/.test(owner) || !snapshot.epoch || !uuid.test(snapshot.epoch)) {
       throw new Error("Save a new encrypted workspace before starting paginated history.");
     }
     cancelled(signal);
-    await unseal(owner, snapshot, key);
+    const archive = await unseal(owner, snapshot, key);
     cancelled(signal);
     const store = new HistoryStore(owner, snapshot, key, signal);
     await store.readHead(); // Fail closed if this snapshot is already stale.
-    return store;
+    return {store, archive};
   }
 
   private aad(runId: string, item: string) {
@@ -150,7 +159,7 @@ export class HistoryStore {
     const bytes = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.iv,
       additionalData: this.aad(runId, item) }, key, box.ciphertext));
     try { cancelled(this.signal); return JSON.parse(new TextDecoder().decode(bytes)); }
-    finally { bytes.fill(0); }
+    finally { bytes.fill(0); releaseScratch(bytes.buffer); }
   }
 
   private async transaction<T>(mode: IDBTransactionMode, action: (
@@ -175,7 +184,12 @@ export class HistoryStore {
           if (vault.result?.epoch !== this.snapshot.epoch || vault.result?.revision !== this.snapshot.revision) {
             fail(conflict()); return;
           }
-          try { action(tx, value => { result = value; }, fail); }
+          // This request only checks revision metadata. Discard the private
+          // IndexedDB clone before reading any additional page or snapshot.
+          try {
+            releaseScratch(vault.result.ciphertext);
+            action(tx, value => { result = value; }, fail);
+          }
           catch (error) { fail(error instanceof Error ? error : conflict()); }
         };
       });
@@ -268,33 +282,97 @@ export class HistoryStore {
     return {...captured, manifest};
   }
 
+  /** Pages are immutable within a run. Read four at a time, checking the
+   * head in each transaction and the snapshot and both owner counts at the
+   * boundaries. Never hold a transaction open across Web Crypto awaits. */
+  async verifyCheckpoint() {
+    const {head, manifest} = await this.readHead();
+    const pages = manifest?.pages ?? 0;
+    if (pages > MAX_HISTORY_BACKUP_PAGES) throw conflict();
+    const boundary = (capture: boolean) => this.transaction<Snapshot | undefined>("readonly", (tx, done, fail) => {
+      const current = tx.objectStore(HISTORY_HEADS).get(this.owner);
+      current.onsuccess = () => { if (!sameCheckpoint(current.result, head ?? null)) fail(conflict()); };
+      const table = tx.objectStore(HISTORY_PAGES);
+      for (const request of [table.index("owner").count(this.owner),
+        table.count(IDBKeyRange.bound([this.owner], [this.owner, []], false, true))]) {
+        request.onsuccess = () => { if (request.result !== pages) fail(new Error("History pages are missing or orphaned.")); };
+      }
+      if (capture) {
+        const saved = tx.objectStore(SNAPSHOTS).get(this.owner);
+        saved.onsuccess = () => done(saved.result);
+      } else done(undefined);
+    });
+    const snapshot = await boundary(!!head);
+    if (!head) return null;
+    if (!snapshot) throw conflict();
+    const db = await openVaultDatabase();
+    try {
+      const verified = await HistoryStore.verifyPages(this.owner, snapshot, this.key, head, pages,
+        this.windows(db, head, pages), this.signal);
+      await boundary(false);
+      return {checkpoint: {runId: head.runId, revision: head.revision}, manifest: verified};
+    } finally { db.close(); releaseScratch(snapshot.ciphertext); }
+  }
+
+  private async *windows(db: IDBDatabase, head: Head, pages: number) {
+    for (let first = 0; first < pages; first += 4) {
+      cancelled(this.signal);
+      const rows = await new Promise<Page[]>((resolve, reject) => {
+        const tx = db.transaction([HISTORY_HEADS, HISTORY_PAGES]);
+        const current = tx.objectStore(HISTORY_HEADS).get(this.owner);
+        const table = tx.objectStore(HISTORY_PAGES);
+        const requests = Array.from({length: Math.min(4, pages - first)}, (_, i) =>
+          table.get([this.owner, head.runId, first + i]));
+        tx.onabort = () => reject(tx.error ?? conflict());
+        tx.oncomplete = () => {
+          if (!sameCheckpoint(current.result, head)) { reject(conflict()); return; }
+          resolve(requests.map(request => request.result));
+        };
+      });
+      for (const row of rows) {
+        try { yield row; }
+        finally { if (row?.box?.ciphertext instanceof ArrayBuffer) releaseScratch(row.box.ciphertext); }
+      }
+    }
+  }
+
   /** Authenticate every page and the complete manifest before persistence or export. */
   static async verifyBackup(owner: string, snapshot: Snapshot, key: CryptoKey, history: HistoryBackup, signal?: AbortSignal) {
     backupSize(snapshot, history);
+    return HistoryStore.verifyPages(owner, snapshot, key, history.head, history.pages.length, history.pages, signal);
+  }
+
+  private static async verifyPages(owner: string, snapshot: Snapshot, key: CryptoKey, head: Head,
+    count: number, pages: Page[] | AsyncIterable<Page>, signal?: AbortSignal) {
     if (!snapshot.epoch || !uuid.test(snapshot.epoch) || !/^[a-zA-Z0-9-]{1,100}$/.test(owner)) throw conflict();
     cancelled(signal);
     const archive = await unseal(owner, snapshot, key);
     const store = new HistoryStore(owner, snapshot, key, signal);
-    const {manifest, keyHex} = await store.decodeHead(history.head);
+    const {manifest, keyHex} = await store.decodeHead(head);
     if (archive?.sourceSha256 !== undefined && archive.sourceSha256 !== manifest.sourceSha256) {
       throw new Error("The preview and history source fingerprints do not match.");
     }
-    if (history.pages.length !== manifest.pages) throw new Error("The history backup is incomplete.");
+    if (count !== manifest.pages) throw new Error("The history backup is incomplete.");
     const dataKey = await pageKey(keyHex);
     let total = 0;
     let verified: HistoryTotals | undefined;
-    for (const [index, page] of history.pages.entries()) {
-      if (page.owner !== owner || page.epoch !== snapshot.epoch || page.runId !== history.head.runId || page.index !== index) {
+    let bytes = snapshot.ciphertext.byteLength + head.box.ciphertext.byteLength;
+    let index = 0;
+    for await (const page of pages) {
+      if (!page || page.owner !== owner || page.epoch !== snapshot.epoch || page.runId !== head.runId || page.index !== index) {
         throw new Error("History recovery pages are mismatched.");
       }
-      const decoded = decodedPage(await store.decrypt(history.head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, dataKey));
+      const decoded = decodedPage(await store.decrypt(head.runId, "page/" + index, page.box, MAX_HISTORY_STORED_PAGE_BYTES, dataKey));
+      index++;
+      bytes += page.box.ciphertext.byteLength;
+      if (bytes > MAX_HISTORY_BACKUP_BYTES) throw conflict();
       if (decoded.receipt?.parserRevision !== manifest.readerRevision) {
         throw new Error("The history reader receipt does not match its manifest.");
       }
       if (decoded.receipt) verified = addReceipt(verified, decoded.receipt, page.box.ciphertext.byteLength);
       total += decoded.records.length;
     }
-    if (total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
+    if (index !== count || total !== manifest.records) throw new Error("The history backup record count does not match its manifest.");
     cancelled(signal);
     if (manifest.totals && (!verified || manifest.totals.pageBytes !== verified.pageBytes ||
         manifest.totals.candidates !== verified.candidates || manifest.totals.skipped !== verified.skipped ||
@@ -331,6 +409,8 @@ export class HistoryStore {
               tx.objectStore(HISTORY_HEADS).add(copy.history.head, owner);
               for (const page of copy.history.pages) {
                 tx.objectStore(HISTORY_PAGES).add(page, [owner, copy.history.head.runId, page.index]);
+                // IndexedDB has synchronously cloned the verified private copy.
+                releaseScratch(page.box.ciphertext);
               }
             } catch (cause) { failure = cause; abort(); }
           };
