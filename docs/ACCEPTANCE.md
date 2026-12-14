@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.51.0 — Restore storage and restart recovery
+
+Follow the [large archive checks](HISTORY_BACKUPS.md#large-archive-checks). Verify eight staged pages before interruption and zero remaining pages after startup. Stop during the final head write, restart and require an empty vault for this owner. Complete the restore, remove only the fictional catalog entries and launch another process. Require exactly one family profile, the expected saved checkpoint and all unique posts after resuming. Check the reported IndexedDB sizes alongside the backup size. Unit tests cover blocked concurrent writes, missing rows, failed cleanup, catalog corruption, renames, name collisions and deletion.
+
 ## v0.50.0 — Interrupted transfers
 
 Run the [interruption checks](HISTORY_BACKUPS.md#interrupted-transfers). Require the native child exit code, no incomplete file and unchanged prior backup. On hosted Windows require a real full-volume write error and successful retry. Verify quota rollback, exit during strict restore publication, no partial vault after restart and one recovered catalog entry. Keep hardware power loss separate.

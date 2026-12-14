@@ -4,9 +4,10 @@ import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
 import {exportWorkspaceFile, recoverWorkspaceFile, selectBackupFile} from "./workspace-file";
 import {HistoryStore} from "./history-store";
-import {createProfile} from "./profiles";
+import {createProfile, persistProfileCatalog, safeActiveId, safeLoadProfiles, PROFILE_STORAGE_KEY} from "./profiles";
+import {recoverInterruptedRestores} from "./recovery-stage";
 import {deleteSnapshot, loadSnapshot, saveSnapshot, seal} from "./vault";
-import {HISTORY_PAGES, openVaultDatabase} from "./vault-db";
+import {HISTORY_HEADS,HISTORY_PAGES, openVaultDatabase,RESTORE_MARK} from "./vault-db";
 import {parseBackup} from "./backup";
 import type {ImportedArchive} from "./social-model";
 
@@ -128,7 +129,7 @@ describe("authenticated streamed recovery",()=>{
     let full=false;
     const quota = new DOMException("Fictional full device","QuotaExceededError");
     const add = vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
-      if(this.name===HISTORY_PAGES && Array.isArray(args[1]) && args[1][0]===0 && args[1][3]===3){
+      if(this.name===HISTORY_PAGES && Array.isArray(args[1]) && args[1][0]===owner && args[1][2]===3){
         full=true;
         throw quota;
       }
@@ -149,13 +150,13 @@ describe("authenticated streamed recovery",()=>{
     expect(await count()).toBe(6);
   });
 
-  it("rolls back a quota failure midway through the final move and permits retry",async()=>{
+  it("rolls back a quota failure during the final save and permits retry",async()=>{
     const {snapshot,key} = await seed();
     const backup = await selectBackupFile(path);
     await deleteSnapshot(owner,snapshot.revision);
     const original = IDBObjectStore.prototype.add;
     const spy = vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
-      if(this.name===HISTORY_PAGES && Array.isArray(args[1]) && args[1][0]===owner && args[1][2]===3)
+      if(this.name===HISTORY_HEADS && args[1]===owner)
         throw new DOMException("Fictional failure","QuotaExceededError");
       return original.apply(this,args);
     });
@@ -166,6 +167,84 @@ describe("authenticated streamed recovery",()=>{
     expect(await count()).toBe(0);
     await recoverWorkspaceFile(backup,key,commit=>commit());
     expect(await count()).toBe(6);
+  });
+
+  it("cleans only the reserved interrupted run and older scratch keys on startup",async()=>{
+    const db=await openVaultDatabase();
+    const runId=crypto.randomUUID();
+    const tx=db.transaction([HISTORY_HEADS,HISTORY_PAGES],"readwrite");
+    tx.objectStore(HISTORY_HEADS).add({owner,runId,session:crypto.randomUUID()},RESTORE_MARK);
+    const pages=tx.objectStore(HISTORY_PAGES);
+    pages.add({owner},[owner,runId,0]);
+    pages.add({},[0,"offline.stream.v6","prior-session",0]);
+    pages.add({owner:"other-fictional"},["other-fictional",runId,0]);
+    pages.add({owner},[owner,crypto.randomUUID(),0]);
+    await new Promise<void>((resolve,reject)=>{
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(tx.error);
+    });
+    db.close();
+    await recoverInterruptedRestores();
+    expect(await count()).toBe(2);
+    await recoverInterruptedRestores();
+    expect(await count()).toBe(2);
+  });
+
+  it("publishes in place, blocks competing writes and checks for missing pages",async()=>{
+    const {snapshot,key} = await seed();
+    const backup = await selectBackupFile(path);
+    await deleteSnapshot(owner,snapshot.revision);
+    const add=vi.spyOn(IDBObjectStore.prototype,"add");
+    await expect(recoverWorkspaceFile(backup,key,async commit=>{
+      expect(await count()).toBe(6);
+      expect(await loadSnapshot(owner)).toBeNull();
+      await expect(saveSnapshot(owner,snapshot,null)).rejects.toThrow();
+      await expect(deleteSnapshot(owner,null)).rejects.toThrow();
+      const db=await openVaultDatabase();
+      const tx=db.transaction(HISTORY_PAGES,"readwrite");
+      tx.objectStore(HISTORY_PAGES).clear();
+      await new Promise<void>((resolve,reject)=>{
+        tx.oncomplete=()=>resolve();
+        tx.onabort=()=>reject(tx.error);
+      });
+      db.close();
+      await commit();
+    })).rejects.toThrow(/changed/);
+    expect(await loadSnapshot(owner)).toBeNull();
+    add.mockClear();
+    await recoverWorkspaceFile(backup,key,commit=>commit());
+    expect(add.mock.contexts.filter(table=>table instanceof IDBObjectStore && table.name===HISTORY_PAGES)).toHaveLength(6);
+    expect(await count()).toBe(6);
+  });
+
+  it("repairs lost catalog writes, preserves selection and renames, and respects deletion",async()=>{
+    const values=new Map<string,string>();
+    vi.stubGlobal("window",{localStorage:{
+      getItem:(k:string)=>values.get(k)??null,
+      setItem:(k:string,v:string)=>values.set(k,v),
+      removeItem:(k:string)=>values.delete(k),
+    }});
+    const {snapshot,key} = await seed();
+    const backup = await selectBackupFile(path);
+    await deleteSnapshot(owner,snapshot.revision);
+    await recoverWorkspaceFile(backup,key,commit=>commit());
+    values.set(PROFILE_STORAGE_KEY,"{corrupt");
+    await expect(recoverInterruptedRestores()).rejects.toThrow(/damaged/);
+    expect(values.get(PROFILE_STORAGE_KEY)).toBe("{corrupt");
+    values.clear();
+    const prior=createProfile([],profile.displayName,()=>"other-fictional",2);
+    persistProfileCatalog([prior],prior.id);
+    await recoverInterruptedRestores();
+    const repaired=safeLoadProfiles();
+    expect(repaired).toEqual([prior,{...profile,displayName:profile.displayName+" (restored 2)"}]);
+    expect(safeActiveId(repaired)).toBe(prior.id);
+    persistProfileCatalog([prior,{...profile,displayName:"Renamed"}],owner);
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()[1]?.displayName).toBe("Renamed");
+    await deleteSnapshot(owner,snapshot.revision);
+    persistProfileCatalog([prior],prior.id);
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()).toEqual([prior]);
   });
 
   it("cancels a transfer before the commit and keeps the previous file",async()=>{

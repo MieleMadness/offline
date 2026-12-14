@@ -1,6 +1,6 @@
 import type { ImportedArchive } from "./social-model";
 import { MAX_CIPHER_BYTES, MAX_STREAM_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
-import { deleteOwnerHistory, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, writeVault } from "./vault-db";
+import { protectRestore, deleteOwnerHistory, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, writeVault } from "./vault-db";
 
 // Preserve the legacy AAD namespace; new envelopes also authenticate their epoch.
 const DATABASE = VAULT_DATABASE;
@@ -81,6 +81,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
       signal?.addEventListener("abort", abort, {once: true});
       if (signal?.aborted) { abort(); return; }
       const store = tx.objectStore(STORE);
+      protectRestore(tx, owner);
       const existing = store.get(owner);
       existing.onsuccess = () => {
         if (signal?.aborted) return;
@@ -138,6 +139,7 @@ export async function deleteSnapshot(owner: string, expectedRevision: string | n
     await new Promise<void>((resolve, reject) => {
       const transaction = writeVault(db);
       const store = transaction.objectStore(STORE);
+      protectRestore(transaction, owner);
       const current = store.get(owner);
       current.onsuccess = () => {
         if ((current.result?.revision ?? null) !== expectedRevision) {

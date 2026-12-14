@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.51.0 · Large restore storage and restart recovery (unreleased)
+
+- Stage encrypted history pages directly at their final keys under a reservation. Publish the verified snapshot and checkpoint together without copying the history again.
+- Reclaim abandoned pages on startup. Repair missing family catalog entries for committed version 6 restores when a matching snapshot and checkpoint remain.
+- Measure WebView2 database files during interrupted restores and test a fresh application process after simulated catalog loss.
+
 ## v0.50.0 · Interrupted transfers and disk exhaustion (unreleased)
 
 - Protect temporary backup writes with Windows handle cleanup across all formats. Report full storage when creating or publishing a file.

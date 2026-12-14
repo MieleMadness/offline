@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.50.0
+# Encrypted history backups — v0.51.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -30,13 +30,15 @@ The version 6 file starts with `OFFLINE6 ` followed by a JSON header and a newli
 
 The exporter rechecks the checkpoint between four-page windows and validates owner counts at both ends. A private temporary file is flushed and linked without replacing an existing destination only after validation finishes. Cancellation removes the temporary file. On Windows the writer marks the file for deletion on handle close until the data has been flushed.
 
-During restore, an exclusive Web Lock protects the staging area. Only encrypted page boxes and their bindings enter scratch rows with a reserved numeric key prefix outside profile lookups. The app authenticates the original snapshot, run, page positions, receipts and totals before changing the catalog. A single strict vault transaction moves the staged pages to the owner and installs the snapshot and head. This can temporarily require space for both staged and installed pages. Failed staging is cleaned up on exit or on the next streamed restore after a crash. Version 6 keeps one complete encrypted preview and its decoded contents in memory. History pages are processed incrementally.
+An exclusive Web Lock serializes streamed restores and startup cleanup. A strict transaction confirms an empty profile slot and records a reservation in the history head store under a reserved array key. Profile keys in that store are strings. Offline writes each authenticated encrypted page once, using its final owner, run and sequence key. Each transaction requests strict durability. No preview or history checkpoint can be opened yet. Normal snapshot saves, removals and competing restores check the reservation.
+
+After checking the entire file, the final strict transaction verifies the reservation, run and owner counts, installs the snapshot and checkpoint, saves a catalog recovery receipt and removes the reservation. An interrupted staging run leaves a marker. At startup or the next streamed restore, Offline removes only that run's pages after checking that no snapshot or checkpoint was published. It also reclaims old scratch rows from versions 0.48 through 0.50. A full disk can delay cleanup. Free space and reopen Offline before retrying. Version 6 keeps the preview and decoded contents in memory while processing history pages incrementally.
 
 ## Atomic recovery
 
-Recovery verifies the complete contents before publishing profile data. A write transaction spanning snapshots, history heads and history pages checks that the target owner has no saved snapshot, checkpoint or pages, then adds the entire bundle. A competing restore, quota/write failure or cancellation aborts the transaction, including any already queued snapshot/head/page additions. Recovery never overwrites an occupied or orphaned owner slot.
+Recovery verifies the complete contents before publishing profile data. For history versions 3–5, a write transaction spanning snapshots, history heads and history pages checks that the target owner has no saved snapshot, checkpoint or pages, then adds the entire bundle. A competing restore, quota/write failure or cancellation aborts the transaction, including any already queued snapshot/head/page additions. Recovery never overwrites an occupied or orphaned owner slot.
 
-The family catalog remains in localStorage. Its existing verified staging and best-effort compensation surround the IndexedDB operation; localStorage and IndexedDB are not one atomic store. Power-loss recovery across that catalog boundary and native interactive acceptance remain limitations. No original Facebook ZIP or independent backup file is modified.
+The family catalog remains in localStorage. Its writes and IndexedDB cannot commit atomically. For version 6 restores completed with 0.51.0 or later, the vault also retains the original visible family profile metadata and run ID in a receipt. This contains no secret or post content. On startup, Offline can add a missing profile if the snapshot and matching checkpoint still exist. Existing names and selections take priority. Deleting or replacing the saved history removes its receipt. Repair will not overwrite a malformed or full catalog. A crash before the vault commits can leave an empty profile name. Restore the same backup again to reuse that ID. No original Facebook ZIP or independent backup is changed.
 
 ## Single-file limits
 
@@ -58,7 +60,7 @@ If a restore stops, keep the backup, make room on the app drive and retry Restor
 
 - The Windows Rust suite exits a child process after 24 MiB of synthetic writes. The parent checks the previous backup, verifies no extra file survived and retries the same name.
 - The [hosted check](../scripts/verify-full-volume.ps1) creates a fixed 64 MiB NTFS virtual disk on a disposable GitHub Windows runner. It verifies the mounted volume before a bounded write, requires a storage-full error, checks cleanup and retries a small backup. Never fill a workstation drive to reproduce this.
-- The frontend suite injects quota errors after three staged pages, during cleanup and during the final move. The Windows suite separately limits the isolated WebView2 origin. A quota override cannot simulate hardware loss or all filesystem failures.
+- The frontend suite injects quota errors after three staged pages, during cleanup and during the final save. The Windows suite separately limits the isolated WebView2 origin. A quota override cannot simulate hardware loss or all filesystem failures.
 
 ## Windows recovery checks
 
@@ -83,15 +85,24 @@ Vault writes request strict IndexedDB durability and progress follows transactio
 
 ## Large archive checks
 
-Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses five disposable processes. Twenty-five 4 MiB JSON members contain 1,000 fictional posts each. A final member exceeds 4 MiB by one byte.
+Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses six disposable processes. Twenty-five 4 MiB JSON members contain 1,000 fictional posts each. A final member exceeds 4 MiB by one byte.
 
 1. Save a preview, pause at 12,000 posts and exit.
 2. Reopen the vault and resume to 14,000, 16,000, 17,000 and 24,000 posts in separate sessions. Write a version 6 file above 128 MiB.
 3. Start restoring in a fresh WebView2 profile. Exit the disposable test process after eight staged pages, with zero visible snapshots or heads.
-4. Reopen with a one-byte origin quota. Require a storage failure without installing the profile. Remove the quota, retry and exit while the strict transaction is still active after the eighth owner page write and catalog staging.
-5. Reopen that profile, verify no saved snapshot or head, restore the same file and verify one snapshot, one head and exactly 120 pages. Reconnect the ZIP and finish at 25,000 posts. Reopen the completed import. Check every source ordinal and post body, distinct IDs, one skipped member and unchanged input hashes.
+4. Reopen with a one-byte origin quota. Require a storage failure without installing the profile. Remove the quota, retry and exit while the strict transaction is still active after the snapshot and checkpoint requests succeed and the catalog is staged.
+5. Reopen that profile, verify no saved snapshot or head, restore the same file and verify one snapshot, one head and exactly 120 pages. Remove the isolated localStorage profile list and selection to model loss of those writes.
+6. Launch a new process. Verify automatic recovery of exactly one profile and its saved checkpoint before resuming. Reconnect the ZIP and finish at 25,000 posts. Reopen the completed import. Check every source ordinal and post body, distinct IDs, one skipped member and unchanged input hashes.
 
 The harness samples WebView2 JavaScript heap and backing storage approximately every 125 ms when the renderer responds. PowerShell samples the native host working set every 250 ms. These independent samples can miss short peaks, especially during synchronous encoding. Garbage collection can move allocations into a later phase. Report each metric separately. No timing or memory threshold determines pass or fail.
+
+### Restore storage measurements
+
+For the same fictional 145.2 MiB backup, the sampled WebView2 IndexedDB directory peaked at 211.7 MiB with 0.50.0 and 111.7 MiB with 0.51.0. Both runs retried after terminating the host during publication. The earlier run started the retry with 99.2 MiB of abandoned data. The new run had already reclaimed it on startup, leaving 2.9 MiB. The conservative free-space recommendation remains 290.4 MiB.
+
+In the 0.51.0 near-limit run, a 334.0 MiB file restored 59,000 posts in 20.4 seconds. The sampled database peaked at 250.9 MiB. After the harness removed the catalog and selection, the next application process recovered one profile and 295 history pages. The import finished with 60,000 distinct posts and one skipped member.
+
+The harness sums logical file lengths in the isolated IndexedDB directory about every 125 ms, including logs and blobs. Samples can miss short peaks. They exclude the source file, other WebView2 data, filesystem allocation overhead and other applications. One test machine cannot establish a safe minimum. These tests simulate interrupted writes and catalog loss. A real power cut and a full WebView2 system drive still require separate checks in a disposable VM.
 
 ### Local Windows sample for 0.48.0
 
