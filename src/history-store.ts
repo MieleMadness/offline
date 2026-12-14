@@ -1,5 +1,6 @@
 import { releaseScratch, seal, unseal, type Snapshot } from "./vault";
-import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
+import type {FamilyProfile} from "./profiles";
+import { protectRestore, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
 import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
@@ -400,14 +401,12 @@ export class HistoryStore {
   }
 
   /** Validate the entire stream before exposing the snapshot or any owner pages. */
-  static async restoreParts(owner: string, snapshot: Snapshot, key: CryptoKey, head: Head, count: number,
+  static async restoreParts(profile: FamilyProfile, snapshot: Snapshot, key: CryptoKey, head: Head, count: number,
     pages: AsyncIterable<Page>, publish: PublishRestore, signal?: AbortSignal) {
     if (!Number.isSafeInteger(count) || count < 1 || count > MAX_HISTORY_BACKUP_PAGES) throw conflict();
-    await withStagedPages(async (accept, move) => {
-      await HistoryStore.verifyPages(owner, snapshot, key, head, count, pages, signal, accept);
-      await publish(() => HistoryStore.install(owner, snapshot, head,
-        (table, fail) => move(table, count, owner, head.runId, fail), signal));
-    }, signal);
+    if (!uuid.test(head.runId) || !/^[a-zA-Z0-9-]{8,100}$/.test(profile.id)) throw conflict();
+    await withStagedPages(profile, snapshot, head, count, accept =>
+      HistoryStore.verifyPages(profile.id, snapshot, key, head, count, pages, signal, accept), publish, signal);
   }
 
   private static async install(owner: string, snapshot: Snapshot, head: Head,
@@ -418,6 +417,7 @@ export class HistoryStore {
       await new Promise<void>((resolve, reject) => {
         const tx = writeVault(db);
         let failure: unknown;
+        protectRestore(tx,owner);
         let pending = 4;
         const abort = () => { try { tx.abort(); } catch { /* Already completed. */ } };
         const clean = () => signal?.removeEventListener("abort", abort);

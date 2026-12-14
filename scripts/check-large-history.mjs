@@ -11,7 +11,7 @@ const harness = `
   import {invoke} from "@tauri-apps/api/core";
   import {deriveKey,loadSnapshot,saveSnapshot,seal} from "./src/vault";
   import {createProfile,commitCatalogBackedChange,safeLoadProfiles,safeActiveId} from "./src/profiles";
-  import {openVaultDatabase,VAULT_STORES,HISTORY_PAGES} from "./src/vault-db";
+  import {openVaultDatabase,VAULT_STORES,HISTORY_HEADS,HISTORY_PAGES} from "./src/vault-db";
   import {HistoryStore} from "./src/history-store";
   import {importHistory} from "./src/history-run";
   const owner="fictional-large-history";
@@ -88,7 +88,7 @@ const harness = `
       try {
         const tx=db.transaction(VAULT_STORES);
         return await Promise.all(VAULT_STORES.map(name=>new Promise((resolve,reject)=>{
-          const request=tx.objectStore(name).count();
+          const request=tx.objectStore(name).count(name===HISTORY_HEADS?IDBKeyRange.upperBound([],true):undefined);
           request.onsuccess=()=>resolve(request.result);
           request.onerror=()=>reject(request.error);
         })));
@@ -134,7 +134,7 @@ const harness = `
       return new Promise((resolve,reject)=>{
         IDBObjectStore.prototype.add=function(...args){
           const request=add.apply(this,args);
-          if(this.name===HISTORY_PAGES && args[1][0]===owner && args[1][2]===7){
+          if(this.name===HISTORY_HEADS && args[1]===owner){
             IDBObjectStore.prototype.add=add;
             request.addEventListener("success",()=>{
               const deadline=performance.now()+30000;
@@ -151,6 +151,11 @@ const harness = `
         recoverWorkspaceFile(portable,key,commit=>publish(portable.profile,commit))
           .then(()=>reject(Error("Unexpected commit")),reject);
       });
+    },
+    async loseCatalog(){
+      localStorage.removeItem("offline.familyProfiles.v1");
+      localStorage.removeItem("offline.activeFamilyProfile.v1");
+      return actions.catalog();
     },
     async catalog(){return safeLoadProfiles().map(p=>p.id)},
     async restore(path){
@@ -204,10 +209,32 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
     for await (const chunk of createReadStream(backup)) hash.update(chunk);
     return hash.digest("hex");
   };
+  // Application startup runs recovery before rendering the profile picker.
+  for(let n=0;n<200 && !await evaluate("!!document.getElementById('root')?.childElementCount");n++)
+    await new Promise(resolve=>setTimeout(resolve,100));
+  assert.ok(await evaluate("!!document.getElementById('root')?.childElementCount"));
   const bundle=await build({define:{DOCUMENTS:String(documents)},stdin:{contents:harness,resolveDir:root,loader:"ts"},bundle:true,write:false,
     format:"iife",globalName:"Large",platform:"browser"});
   await evaluate(bundle.outputFiles[0].text+"\n;true");
+  // Track logical file lengths in the isolated WebView2 IndexedDB directory.
+  // Include LevelDB logs and external blob files, even when obsolete data
+  // from an earlier interrupted restore has not yet been compacted.
+  const database=path.join(path.dirname(fixture),"isolated-large-restore","EBWebView","Default","IndexedDB");
+  async function footprint(){
+    let size=0;
+    try {
+      for(const entry of await fs.readdir(database,{recursive:true,withFileTypes:true})){
+        if(!entry.isFile()) continue;
+        try {size+=(await fs.stat(path.join(entry.parentPath,entry.name))).size}
+        catch(error){if(error.code!=="ENOENT") throw error}
+      }
+    } catch(error){if(error.code!=="ENOENT") throw error}
+    return size;
+  }
   async function measure(action,...args){
+    const track=action==="restore" || action==="commitCrash";
+    const initial=track?await footprint():0;
+    let peak=initial;
     await evaluate("Large.start(..."+JSON.stringify([action,...args])+")");
     let peakHeap=0, peakBacking=0, samples=0;
     for(;;){
@@ -215,9 +242,15 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
       peakHeap=Math.max(peakHeap,memory.usedSize);
       peakBacking=Math.max(peakBacking,memory.backingStorageSize??0);
       samples++;
+      if(track) peak=Math.max(peak,await footprint());
       const status=await evaluate("Large.poll()");
       if(status){
         if(status.error) throw Error(action+" "+status.error+" "+status.stack);
+        if(track){
+          const end=await footprint();
+          const fileBytes=(await fs.stat(backup)).size;
+          console.error(JSON.stringify({action,initial,peak:Math.max(peak,end),end,fileBytes,estimate:2*fileBytes}));
+        }
         console.error(JSON.stringify({mode,action,...status,samples,peakHeap,peakBacking}));
         return status.result;
       }
@@ -254,18 +287,27 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
     assert.deepEqual(await measure("catalog"),[]);
     const rows=await measure("counts");
     assert.deepEqual(rows.slice(0,2),[0,0]);
-    assert.ok(rows[2]<=8);
+    assert.equal(rows[2],0);
     assert.deepEqual(await measure("commitCrash",backup),["strict","fictional-large-history"]);
     assert.equal(await fingerprint(),original);
     process.exitCode=73;
-  } else {
+  } else if(mode==="large-restore"){
     const original=await fingerprint();
     const found=await measure("counts");
     assert.deepEqual(found.slice(0,2),[0,0]);
-    assert.ok(found[2]<=(documents-1)*5);
+    assert.equal(found[2],0);
     assert.equal(await measure("restore",backup),paused);
     assert.deepEqual(await measure("counts"),[1,1,(documents-1)*5]);
     assert.deepEqual(await measure("catalog"),["fictional-large-history"]);
+    // Model loss of just the localStorage writes after a durable vault commit.
+    assert.deepEqual(await measure("loseCatalog"),[]);
+    assert.equal(await fingerprint(),original);
+  } else {
+    assert.equal(mode,"large-reopen");
+    const original=await fingerprint();
+    assert.deepEqual(await measure("catalog"),["fictional-large-history"]);
+    assert.equal(await measure("reopen"),paused);
+    assert.deepEqual(await measure("counts"),[1,1,(documents-1)*5]);
     const done=await measure("run",file,total+1);
     assert.ok(done.completed);
     const reopened=await measure("run",file,total+1);

@@ -3,6 +3,13 @@ export const VAULT_DATABASE = "offline.profile-vaults.v1";
 export const SNAPSHOTS = "snapshots";
 export const HISTORY_HEADS = "history-heads";
 export const HISTORY_PAGES = "history-pages";
+// Profile keys are strings. Reserve array keys for restore metadata only.
+export const RESTORE_MARK = [0, "offline.pending.v1"];
+export const restoreReceipt = (owner:string) => [0, "offline.restored.v1",owner];
+export function protectRestore(tx:IDBTransaction, owner:string) {
+  const request=tx.objectStore(HISTORY_HEADS).get(RESTORE_MARK);
+  request.onsuccess=()=>{if(request.result?.owner===owner) tx.abort()};
+}
 export const VAULT_STORES = [SNAPSHOTS, HISTORY_HEADS, HISTORY_PAGES];
 
 /** A successful write may be the only checkpoint left after an abrupt restart.
@@ -40,6 +47,7 @@ export function openVaultDatabase(): Promise<IDBDatabase> {
 /** Queue cleanup in the same transaction as replacement/deletion of a snapshot. */
 export function deleteOwnerHistory(tx: IDBTransaction, owner: string): void {
   tx.objectStore(HISTORY_HEADS).delete(owner);
+  tx.objectStore(HISTORY_HEADS).delete(restoreReceipt(owner));
   const store = tx.objectStore(HISTORY_PAGES);
   const request = store.index("owner").openKeyCursor(IDBKeyRange.only(owner));
   request.onsuccess = () => {

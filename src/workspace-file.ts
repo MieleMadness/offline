@@ -1,10 +1,10 @@
+import {RestoreConflict, type PublishRestore} from "./recovery-stage";
 import {decode64, encode64, parseBackup, serializeBackup, validateRecoveredArchive, type PortableBackup} from "./backup";
 import {readContents, saveBackupFile, withBackupReader, writeParts} from "./backup-io";
 import {aad, decodeBox, encodeBox, openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace} from "./history-backup";
 import {HistoryStore, MAX_HISTORY_STORED_PAGE_BYTES, type HistoryBackup} from "./history-store";
 import {LEGACY_HISTORY_BYTES, MAX_CIPHER_BYTES, MAX_HISTORY_BACKUP_PAGES} from "./storage-limits";
 import type {FamilyProfile} from "./profiles";
-import type {PublishRestore} from "./recovery-stage";
 import {releaseScratch, unseal, type Snapshot} from "./vault";
 
 import {storageAdvice, type ReportTransfer} from "./transfer-progress";
@@ -149,7 +149,7 @@ async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: Pu
         // Exact EOF must be confirmed by both sides before catalog publication.
         await reader.finish();
       }
-      await HistoryStore.restoreParts(owner, snapshot, key, head, meta.pages, pages(), publish, signal);
+      await HistoryStore.restoreParts(backup.profile, snapshot, key, head, meta.pages, pages(), publish, signal);
     } finally { releaseScratch(snapshot.ciphertext); }
   }, signal, (bytes,total)=>report?.({stage:"Verifying backup parts", bytes,done:bytes,total}));
 }
@@ -174,7 +174,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
     if (error instanceof DOMException && error.name === "QuotaExceededError") {
       throw new DOMException("Storage is full. Free space on this device, then restore the encrypted backup again.", error.name);
     }
-    if (verified) throw error;
+    if (verified || error instanceof RestoreConflict) throw error;
     throw new Error("Incorrect PIN or passphrase, or the backup is damaged or incomplete.", {cause:error});
   }
 }
