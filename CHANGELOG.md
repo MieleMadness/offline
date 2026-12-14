@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Archive image reads
+
+- Validate photo dimensions directly on the JPEG or PNG bytes from the archive. The native worker skips one Base64 encoding and two decodings per photo. Desktop previews and desktop AI still receive the same MIME type and Base64 content.
+
 ## Unreleased · Switching photo archives
 
 - Reuse a loaded CPU model when switching registered archives in one worker. Cancel existing tickets, reject old members and release the model when the active source closes.

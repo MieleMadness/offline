@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Photo processing overhead
+
+Open Photo #128 remains in progress. The [native worker](NATIVE_PHOTO_ADAPTER.md) takes validated compressed bytes directly from the archive reader. Desktop activation, representative archive tests and installed resource measurements remain open.
+
 ## December 13, 2026 · Shared AI verification
 
 Open Photo #128 remains in progress. The [verified archive comparison](NATIVE_PHOTO_ADAPTER.md) passed for generated JPEGs with EXIF rotation and mirroring and a PNG with alpha. Keep the worker opt-in pending desktop ownership, representative archive workloads and installed resource measurements.

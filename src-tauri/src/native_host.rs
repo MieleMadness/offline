@@ -1,8 +1,7 @@
 //! Opt-in in-process boundary. No Tauri commands or saved vectors.
 pub use crate::faces::MediaSources;
 use crate::faces::{bound_source, open_verified_zip};
-use crate::media::read_ai_image;
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use crate::media::read_ai_image_bytes;
 
 /// For a blocking worker. The capability remains subject to close and workspace reset.
 impl MediaSources {
@@ -25,13 +24,10 @@ impl MediaSources {
         let source = self.source(token)?;
         let member = member.to_owned();
         let image = tauri::async_runtime::block_on(
-            source.read(move |file| read_ai_image(open_verified_zip(file)?, &member, Some(index))),
+            source.read(move |file| read_ai_image_bytes(open_verified_zip(file)?, &member, Some(index))),
         )?;
-        let bytes = STANDARD
-            .decode(image.data)
-            .map_err(|_| "Could not decode the selected image bytes.")?;
         source.check()?;
-        Ok(bytes)
+        Ok(image.bytes)
     }
 }
 

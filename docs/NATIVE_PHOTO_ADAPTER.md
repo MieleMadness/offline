@@ -1,5 +1,13 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Compressed photo input
+
+Archive previews and both AI paths use the same ZIP member reader. The AI reader checks the MIME type and dimensions on the original buffer. The desktop response encodes only after validation. Native inference takes ownership of the buffer after the source check. The member and index checks, 4 MiB input limit, 25 MP pixel limit and archive lifetime rules remain in place.
+
+The media tests compare original PNG bytes with both desktop responses and the native input. Run the ignored large_ai_image_read_profile in the desktop library with --nocapture to compare ten reads per path using a generated PNG padded to 4 MiB in a stored ZIP entry. The baseline reproduces the previous encoding and both decodes. This measures ZIP reads and header checks only. It excludes pixel decoding and inference.
+
+The Windows debug profile averaged 158.05 ms for the prior path and 10.45 ms for direct input over ten 4 MiB reads each. All nine ordinary media tests passed, including byte-for-byte desktop and native comparisons. The five regular adapter tests and locked adapter Clippy passed. The generated 24 MP large_worker_switches test passed in 100.48 s under the unchanged 300 s deadline. Initial load and photo took 35.33 s. Three warm image and query pairs took 17.73–19.47 s each, with foreground searches returning in 1.38–1.58 s. Returning to the first source and searching took 1.24 s. One model loaded, obsolete tickets were cancelled, and the previous member was unavailable after switching. These local synthetic results do not establish an installed performance budget.
+
 ## December 13, 2026 · Returning to a verified source
 
 The previous run hit the 300-second limit while switching back after three warm pairs. The mailbox now publishes the active owner and the waiting request under one lock. Each request validates its generation and current source. Decoded photos and query results remain request-local. Closing the active token still retires the session when idle. A switch during an incomplete model load can still cancel that load.

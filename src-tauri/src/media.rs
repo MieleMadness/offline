@@ -261,7 +261,24 @@ fn safe_zip_member(name: &str) -> bool {
         && !name.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.contains(':'))
 }
 
-fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ArchiveImage, String> {
+// Keep the original compressed bytes through validation. Only the desktop
+// bridge needs Base64. Native inference takes ownership of the same buffer.
+pub(crate) struct ImageBytes {
+    mime: &'static str,
+    pub(crate) bytes: Vec<u8>,
+}
+
+impl ImageBytes {
+    fn into_response(self) -> ArchiveImage {
+        ArchiveImage { mime: self.mime, data: STANDARD.encode(self.bytes) }
+    }
+}
+
+fn read_image<R: Read + Seek>(zip: ZipArchive<R>, path: &str, index: Option<usize>) -> Result<ArchiveImage, String> {
+    read_image_bytes(zip, path, index).map(ImageBytes::into_response)
+}
+
+fn read_image_bytes<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ImageBytes, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
     let index = if let Some(index) = preferred_index {
@@ -315,7 +332,7 @@ fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_inde
     let mime = supported_mime(path, &bytes).ok_or(
         "This file is not a supported JPEG, PNG, GIF or WebP image."
     )?;
-    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes) })
+    Ok(ImageBytes { mime, bytes })
 }
 
 #[tauri::command]
@@ -331,13 +348,17 @@ pub async fn read_archive_image(
 pub(crate) fn read_ai_image<R: Read + Seek>(
     zip: ZipArchive<R>, path: &str, index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
-    let image = read_image(zip, path, index)?;
+    read_ai_image_bytes(zip, path, index).map(ImageBytes::into_response)
+}
+
+pub(crate) fn read_ai_image_bytes<R: Read + Seek>(
+    zip: ZipArchive<R>, path: &str, index: Option<usize>,
+) -> Result<ImageBytes, String> {
+    let image = read_image_bytes(zip, path, index)?;
     if !matches!(image.mime, "image/jpeg" | "image/png") {
         return Err("AI similarity supports JPEG and PNG images only.".into());
     }
-    let bytes = STANDARD.decode(&image.data)
-        .map_err(|_| "Could not decode the selected image bytes.")?;
-    let dimensions = imagesize::blob_size(&bytes)
+    let dimensions = imagesize::blob_size(&image.bytes)
         .map_err(|_| "This image header is damaged or unsupported.")?;
     if dimensions.width == 0 || dimensions.height == 0
         || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
@@ -373,10 +394,56 @@ mod tests {
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 0];
 
+    fn synthetic_png() -> Vec<u8> {
+        STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==").unwrap()
+    }
+
+    #[test]
+    #[ignore = "local timing of archive reads and AI input validation only"]
+    fn large_ai_image_read_profile() {
+        // Padding exercises the 4 MiB input limit without creating a large bitmap.
+        let mut png = synthetic_png();
+        png.resize(MAX_IMAGE_BYTES as usize, 0);
+        let path = "photos/padded.png";
+        let zip = fixture(&[(path, &png)]);
+        for previous in [true, false] {
+            let mut elapsed = std::time::Duration::ZERO;
+            for _ in 0..10 {
+                let archive = zip.clone();
+                let start = std::time::Instant::now();
+                let bytes = if previous {
+                    let image = read_image(archive, path, Some(0)).unwrap();
+                    let decoded = STANDARD.decode(&image.data).unwrap();
+                    imagesize::blob_size(&decoded).unwrap();
+                    drop(decoded);
+                    STANDARD.decode(image.data).unwrap()
+                } else {
+                    read_ai_image_bytes(archive, path, Some(0)).unwrap().bytes
+                };
+                elapsed += start.elapsed();
+                assert_eq!(bytes, png);
+            }
+            println!("previous={previous} mean={:?}", elapsed / 10);
+        }
+    }
+
+    #[test]
+    fn native_ai_and_desktop_keep_identical_compressed_image_bytes() {
+        let png = synthetic_png();
+        let path = "photos/synthetic.png";
+        let open = || fixture(&[(path, &png)]);
+        let native = read_ai_image_bytes(open(), path, Some(0)).unwrap();
+        assert_eq!(native.bytes, png);
+        for image in [read_image(open(), path, None).unwrap(), read_ai_image(open(), path, Some(0)).unwrap()] {
+            assert_eq!(image.mime, native.mime);
+            assert_eq!(image.data, STANDARD.encode(&png));
+        }
+    }
+
     #[test]
     fn ai_image_gate_rejects_animated_wrong_index_and_oversized_pixels() {
         // Completely synthetic 2x2 PNG with no family content.
-        let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==").unwrap();
+        let png = synthetic_png();
         let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff";
         let small = fixture(&[("photos/synthetic.png", &png), ("photos/animated.gif", gif)]);
         assert_eq!(read_ai_image(small, "photos/synthetic.png", Some(0)).unwrap().mime, "image/png");
