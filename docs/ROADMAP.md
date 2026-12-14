@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 14, 2026 · Sustained worker verification
+
+The [129-search CPU test](NATIVE_PHOTO_ADAPTER.md) passed with the normal five-minute idle period. Check sustained inference on changing photos and installed resource use before enabling the optional worker by default.
+
 ## December 14, 2026 · Desktop worker verification
 
 The [eight-photo comparison](NATIVE_PHOTO_ADAPTER.md) passed against the shared Open Photo CPU reference, including the 25 MP limit and idle memory measurements. Keep installed performance and sustained resource acceptance open. The ordinary launcher and stored indexes are unchanged.

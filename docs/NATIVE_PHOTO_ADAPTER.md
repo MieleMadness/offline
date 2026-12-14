@@ -1,5 +1,24 @@
 # Offline native photo search adapter
 
+## December 14, 2026 · Sustained native photo search
+
+Use the same generated eight-photo archive inputs and verified model as the full batch comparison below. In the prepared Offline checkout run the test in its own process.
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib sustained_archive_search -- --ignored --nocapture --test-threads=1
+
+The first search took 150.78 s in a Windows debug build. The worker then cycled through eight queries 16 more times. Each request reread the registered ZIP members and checked the query and all eight image vectors against Open Photo. One model load and eight image encodes served all 129 requests. Maximum component difference was 5.56e-17 against 1e-5. Each group of eight requests retains a 300 s deadline. The separate idle check uses the normal worker timeout.
+
+| Repeat searches | Median | 95th percentile | Maximum | Working set at end |
+| --- | ---: | ---: | ---: | ---: |
+| 1–32 | 873 ms | 1,016 ms | 1,019 ms | 973,258,752 bytes |
+| 33–64 | 856 ms | 1,020 ms | 1,098 ms | 973,258,752 bytes |
+| 65–96 | 834 ms | 894 ms | 896 ms | 973,266,944 bytes |
+| 97–128 | 814 ms | 874 ms | 892 ms | 973,266,944 bytes |
+
+Private bytes measured 806,117,376 after each group. Peak working set stayed at 1,125,134,336 bytes after the first search. Timing includes 20 ms result polling and vector checks. The shorter regression test ran in a separate process during the idle period.
+
+The model lease was released after 300.28 s idle while the archive stayed connected. Working set fell to 47,542,272 bytes and private bytes to 28,643,328. The full run took 575.25 s. The shorter regression passed in 169.79 s with its two-second timer. These results cover repeated searches of the same eight photos. Sustained uncached inference and installed resource budgets remain open.
+
 ## December 14, 2026 · Full desktop batch comparison
 
 Run Open Photo's `full_batch_archive_reference` test first with `OPENPHOTO_GEMMA_BUNDLE` pointing to the verified CPU model and `OP_VARIETY_DIR` set to a new directory outside the model. Keep that output path, set `OFFLINE_TEST_GEMMA` to the same model directory and run the following from Offline in the prepared development shell.
