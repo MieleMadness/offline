@@ -134,6 +134,13 @@ export async function restoreRecoveredWorkspace(owner: string, recovered: Recove
   // Reauthenticate at the persistence boundary, including callers outside the UI.
   validateRecoveredArchive(await unseal(owner, recovered.snapshot, key));
   signal?.throwIfAborted();
-  if (recovered.history) await HistoryStore.restoreBackup(owner, recovered.snapshot, key, recovered.history, signal);
-  else await saveSnapshot(owner, recovered.snapshot, null);
+  try {
+    if (recovered.history) await HistoryStore.restoreBackup(owner, recovered.snapshot, key, recovered.history, signal);
+    else await saveSnapshot(owner, recovered.snapshot, null, signal);
+  } catch (cause) {
+    if (cause instanceof DOMException && cause.name === "QuotaExceededError") {
+      throw new DOMException("Storage is full. Free space on this device, then restore the encrypted backup again.", cause.name);
+    }
+    throw cause;
+  }
 }

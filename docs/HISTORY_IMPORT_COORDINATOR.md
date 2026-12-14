@@ -1,4 +1,4 @@
-# Encrypted history import coordinator · v0.42.0
+# Encrypted history import coordinator · v0.46.0
 
 ## Using Saved history
 
@@ -11,6 +11,14 @@
 Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
 
 The import stops before the encrypted preview, history metadata and pages exceed 48 MiB combined or 4,096 batches. If you reach this limit, preserve the saved work with **Backup**. Freeing disk space helps with a storage quota error but does not increase these recovery limits. Older preview-only profiles without a ZIP fingerprint need a fresh verified import. Back up the profile before replacing its preview. Existing legacy batches remain readable.
+
+## Recovering an interrupted import
+
+1. Unlock the original profile. In **Saved history**, check how many records were saved. If the first batch never committed, choose **Start history import**. Otherwise choose **Resume import** and select the same ZIP. A completed import needs no retry.
+2. If storage is full, free space on the device and retry. Keep the ZIP, saved profile and backup. The last committed batch remains the starting point even when the app closed before the count appeared.
+3. If Offline cannot verify the saved batches, lock and reopen the profile. If the error persists, preserve the current profile. Use **Restore encrypted backup** in an empty library with the original PIN or passphrase. A partial backup needs the original ZIP to continue. Without a usable backup, you can import the original ZIP into a separate profile.
+
+At the first step of each import session the app checks the encrypted snapshot, manifest, page positions, receipts and totals using the same bounded checks as [complete history backup](HISTORY_BACKUPS.md). This can make a cold resume slower on large imports. Each subsequent batch checks that the previous revision still matches. A competing write stops the session. No temporary backup file is created by this check.
 
 ## Reviewing possible duplicates
 
@@ -86,9 +94,9 @@ Vault schema 3 is a writer-compatibility gate. It preserves existing ciphertext 
 
 ## Not enabled or verified yet
 
-- Paired-export comparisons, reconciliation of repeated content across files and large-library performance on disk remain open.
+- Paired-export comparisons and read-only duplicate review are implemented. Persistent reconciliation and large-library performance testing remain open.
 - Native cooperative cancellation and verified-source reuse are implemented. Each window still reparses its bounded source document; large-archive performance/memory acceptance remains pending.
-- Nine isolated native WebView2 checks pass with actual IPC and encrypted coordinator commits from a fictional ZIP. The factory's injectable transport observes commands while forwarding every call to real native IPC. Interactive recovery, crash/power-loss recovery and independent security review remain pending. Earlier Edge checks used a mocked native provider and retain that narrower scope.
+- [Windows recovery checks](HISTORY_BACKUPS.md#windows-recovery-checks) cover application interruption and a new vault. Abrupt OS power loss, full physical media, native dialog automation and independent security review remain open.
 - Cursor exhaustion means the candidate walk ended, not universal decoding of every source field. Existing text-file, clipping/layout limits and explicit skipped-file diagnostics still apply.
 
 See [current verification](VERIFICATION_0.34.0.md), [coordinator foundation verification](VERIFICATION_0.33.0.md), [native protocol](NATIVE_HISTORY_READER.md), [recovery formats](HISTORY_BACKUPS.md) and [roadmap](ROADMAP.md).

@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Interrupted imports (v0.46.0, unreleased).** Reopen the same encrypted profile, choose **Saved history → Resume import** and select the original ZIP. Offline verifies every saved batch before continuing. If storage fills up, free space and retry. Keep the original ZIP and an independent encrypted backup. [Recovery steps](docs/HISTORY_IMPORT_COORDINATOR.md#recovering-an-interrupted-import).
+
 **Duplicate review (v0.45.0, unreleased).** Open **Saved history → Review possible duplicates** to compare repeated posts and messages across files in one import. Inspect the source and engagement for each occurrence. **Keep separate** dismisses a suggestion for this visit, with **Undo** available. All originals and dashboard totals are preserved. [Matching rules and limits](docs/DUPLICATE_REVIEW.md).
 
 **Post engagement (v0.44.0, unreleased).** When imported JSON posts include explicit counts, Dashboard shows views, likes, comments, shares and reactions. Each metric shows how many posts reported it and the highest single-post value. Select the highest count to open the exact post, or use **View timeline** to browse individual post counts. The profile’s account interactions appear separately. [Supported fields and limits](docs/IMPORT_FORMATS.md#post-engagement-and-account-activity).
@@ -36,7 +38,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.45.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.46.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. Saved history uses this service from v0.39.0. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 

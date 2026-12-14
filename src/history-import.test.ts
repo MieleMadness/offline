@@ -56,6 +56,92 @@ async function raw() {
 }
 
 describe("resumable saved history", () => {
+  it.each(["missing","corrupt","orphan"])("stops before opening the ZIP when older history is %s",async fault=>{
+    const {session,key,snapshot,store}=await setup();
+    await session.step(path);
+    const second=await session.step(path);
+    const db=await openVaultDatabase();
+    try {
+      await new Promise<void>((resolve,reject)=>{
+        const tx=db.transaction([HISTORY_PAGES,HISTORY_HEADS],"readwrite");
+        const pages=tx.objectStore(HISTORY_PAGES);
+        const position=[owner,second.checkpoint.runId,0];
+        if(fault==="missing") pages.delete(position);
+        else if(fault==="orphan") tx.objectStore(HISTORY_HEADS).delete(owner);
+        else {
+          const read=pages.get(position);
+          read.onsuccess=()=>{
+            const page=read.result;
+            // Deterministically invalidate the authentication tag.
+            const bytes=new Uint8Array(page.box.ciphertext);
+            bytes[bytes.length-1]=bytes[bytes.length-1]! ^ 1;
+            pages.put(page,position);
+          };
+        }
+        tx.oncomplete=()=>resolve(); tx.onabort=()=>reject(tx.error);
+      });
+    } finally { db.close(); }
+    const prior=await raw(), checkpoint=await store.checkpoint();
+    if(fault!=="orphan") expect((await store.batch(1)).records).toHaveLength(1);
+    const reader=vi.fn(batch);
+    const reopened=await HistoryImportSession.open(owner,snapshot,key,new AbortController().signal,reader);
+    const failure=await reopened.step(path).then(()=>null,error=>error);
+    expect(historyImportError(failure)).toContain("verify all saved batches");
+    expect(reader).not.toHaveBeenCalled();
+    expect(await store.checkpoint()).toEqual(checkpoint);
+    expect(await raw()).toEqual(prior);
+  });
+
+  it("validates the full saved prefix once per session, including after a lost progress notification",async()=>{
+    const {key:workspaceKey,snapshot,store}=await setup();
+    const capture=vi.spyOn(HistoryStore.prototype,"captureBackup");
+    const reader=vi.fn(batch);
+    const args={owner,snapshot,workspaceKey,path,reader,signal:new AbortController().signal,pause:()=>false};
+    try {
+      await expect(importHistory({...args,progress:()=>{throw Error("Fictional interruption");}})).rejects.toThrow("interruption");
+      const prior=(await store.checkpoint())!;
+      expect(prior.manifest.records).toBe(1);
+      const done=await importHistory({...args,progress:()=>{}});
+      expect(done).toMatchObject({records:3,pages:3,completed:true});
+      expect(reader.mock.calls[1]![0].cursor).toEqual(prior.manifest.nextCursor);
+      expect(reader).toHaveBeenCalledTimes(3);
+      expect(capture).toHaveBeenCalledTimes(2);
+    } finally { capture.mockRestore(); }
+  });
+
+  it.each(["page","manifest","precommit"])("rolls back a failed %s after prior commits and retries exactly once",async fault=>{
+    const {session,key:workspaceKey,snapshot,store}=await setup();
+    const first=await session.step(path);
+    const prior=await store.captureBackup();
+    const reader=Object.assign(vi.fn(batch),{close:vi.fn(async()=>{})});
+    const progress=vi.fn();
+    const options={owner,snapshot,workspaceKey,path,reader,progress,signal:new AbortController().signal,pause:()=>false};
+    const quota=()=>new DOMException("Fictional quota failure","QuotaExceededError");
+    const {put,add}=IDBObjectStore.prototype;
+    const addSpy=vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
+      if(this.name===HISTORY_PAGES && fault==="page") throw quota();
+      return add.apply(this,args);
+    });
+    const putSpy=vi.spyOn(IDBObjectStore.prototype,"put").mockImplementation(function(this:IDBObjectStore,...args){
+      if(this.name===HISTORY_HEADS && fault==="manifest") throw quota();
+      const result=put.apply(this,args);
+      if(this.name===HISTORY_HEADS && fault==="precommit") result.onsuccess=()=>this.transaction.abort();
+      return result;
+    });
+    try {
+      const result=importHistory(options);
+      if(fault==="precommit") await expect(result).rejects.toThrow();
+      else await expect(result).rejects.toMatchObject({name:"QuotaExceededError"});
+    } finally { addSpy.mockRestore(); putSpy.mockRestore(); }
+    expect(progress).not.toHaveBeenCalled();
+    expect(reader.close).toHaveBeenCalledOnce();
+    expect(await store.captureBackup()).toEqual(prior);
+    expect((await importHistory(options)).completed).toBe(true);
+    expect(reader.mock.calls.slice(0,2).map(([r])=>r.cursor)).toEqual([first.manifest.nextCursor,first.manifest.nextCursor]);
+    expect(progress.mock.calls.map(([m])=>m.records)).toEqual([2,3]);
+    expect(await raw()).toHaveLength(3);
+  });
+
   it.each([{}, {views:-1}, {shares:2.5}, {likes:"2"}, {comments:[]}, {likes:1, reach:1}, {views:2**53}])(
     "rejects malformed optional post counters before writing %j", async engagement=>{
       const {session,store}=await setup(async request=>{

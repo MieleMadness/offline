@@ -1,5 +1,5 @@
 import { seal, unseal, type Snapshot } from "./vault";
-import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES } from "./vault-db";
+import { HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
 import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
@@ -161,7 +161,7 @@ export class HistoryStore {
     try {
       cancelled(this.signal);
       return await new Promise<T>((resolve, reject) => {
-        const tx = db.transaction(VAULT_STORES, mode);
+        const tx = mode === "readwrite" ? writeVault(db) : db.transaction(VAULT_STORES, mode);
         let result: T;
         let failure: Error | undefined;
         const abort = () => { try { tx.abort(); } catch { /* Already completed. */ } };
@@ -311,7 +311,7 @@ export class HistoryStore {
     try {
       cancelled(signal);
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(VAULT_STORES, "readwrite");
+        const tx = writeVault(db);
         let failure: unknown;
         let pending = 4;
         const abort = () => { try { tx.abort(); } catch { /* Already completed. */ } };

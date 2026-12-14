@@ -5,6 +5,12 @@ export const HISTORY_HEADS = "history-heads";
 export const HISTORY_PAGES = "history-pages";
 export const VAULT_STORES = [SNAPSHOTS, HISTORY_HEADS, HISTORY_PAGES];
 
+/** A successful write may be the only checkpoint left after an abrupt restart.
+ * Ask WebView2 to flush it before reporting transaction completion. */
+export function writeVault(db: IDBDatabase) {
+  return db.transaction(VAULT_STORES, "readwrite", {durability: "strict"});
+}
+
 export function openVaultDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let blocked = false;

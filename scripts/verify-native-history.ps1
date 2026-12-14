@@ -3,9 +3,11 @@ param(
     [string]$NodeExe='node',
     [switch]$WorkspaceLifecycle,
     [switch]$InProcess,
+    [switch]$RecoveryOnly,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
+if ($RecoveryOnly -and !$InProcess) { throw 'Recovery checks require the isolated test host.' }
 $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $expectedVersion=(Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
@@ -48,6 +50,21 @@ try {
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
 if ($InProcess) {
+    # Three record batches with stable ordinals. Only the temporary QA profile
+    # receives the quota override. Never consume free space on the host drive.
+    $recoveryPath=Join-Path $qaRoot 'recovery.zip'
+    $recoveryZip=[IO.Compression.ZipFile]::Open($recoveryPath,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $rows=@(0..1002 | ForEach-Object { @{text="Fictional recovery row $_"; timestamp=1609459200+$_} })
+        $stream=$recoveryZip.CreateEntry('posts/your_posts_1.json').Open()
+        try {
+            $bytes=[Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $rows -Compress))
+            $stream.Write($bytes,0,$bytes.Length)
+        } finally { $stream.Dispose() }
+    } finally { $recoveryZip.Dispose() }
+    $recoveryHash=(Get-FileHash -LiteralPath $recoveryPath -Algorithm SHA256).Hash
+}
+if ($InProcess -and !$RecoveryOnly) {
     $historyFile=[IO.File]::Open((Join-Path $qaRoot 'history.zip'),[IO.FileMode]::CreateNew)
     try {
         $historyZip=[IO.Compression.ZipArchive]::new($historyFile,[IO.Compression.ZipArchiveMode]::Create,$true)
@@ -112,8 +129,13 @@ try {
     if ($InProcess) {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
-        foreach ($phase in 'workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') {
-            if ($phase -like 'history-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-import' }
+        $phases=@('recovery-interrupt','recovery-resume','recovery-restore')
+        if (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
+        foreach ($phase in $phases) {
+            if ($phase -eq 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview' }
+            elseif ($phase -eq 'recovery-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-restore' }
+            elseif ($phase -like 'recovery-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-recovery' }
+            elseif ($phase -like 'history-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-import' }
             elseif ($phase -like 'image-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-image' }
             elseif ($phase -ne 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-index' }
             $stderr=Join-Path $qaRoot "$phase.log"
@@ -123,14 +145,18 @@ try {
                 $timeoutMs = if ($phase -eq 'history-resume') { 360000 } else { 150000 }
                 if (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
                 $owned.WaitForExit()
-                if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
+                $expectedExit = if ($phase -eq 'recovery-interrupt') { 73 } else { 0 }
+                if ($owned.ExitCode -ne $expectedExit -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
                     throw "Workspace test failed with exit code $($owned.ExitCode)"
+                }
+                if ($phase -like 'recovery-*' -and (Get-FileHash -LiteralPath $recoveryPath -Algorithm SHA256).Hash -ne $recoveryHash) {
+                    throw 'Recovery changed the fictional ZIP.'
                 }
             } finally {
                 if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
                 Get-Content -LiteralPath $stderr -Tail 50
             }
-            if ($ScreenshotDirectory -and $phase -ne 'workspace') {
+            if ($ScreenshotDirectory -and $phase -ne 'workspace' -and $phase -notlike 'recovery-*') {
                 $folder=New-Item -ItemType Directory -Path $ScreenshotDirectory -Force
                 Copy-Item -LiteralPath (Join-Path $qaRoot "$phase.png") -Destination $folder.FullName
                 if ($phase -eq 'history-resume') {
