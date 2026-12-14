@@ -1,4 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {TransferStatus, useTransfer} from "./components/TransferStatus";
+import type {ReportTransfer} from "./transfer-progress";
 import type { SelectedBackup } from "./workspace-file";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
@@ -106,11 +108,13 @@ export default function SocialApp() {
 
   async function recoverBackup(
     backup: SelectedBackup, secret: string, confirmedPreview: ImportedArchive | null,
+    signal: AbortSignal, report: ReportTransfer,
   ): Promise<void> {
     const owner = backup.profile;
     const known = profiles.find(p => p.id === owner.id);
     if (!known && profiles.length >= 20) throw new Error("This library already has 20 profiles.");
     const key = await deriveKey(secret, backup.snapshot.salt);
+    signal.throwIfAborted();
     if (await loadSnapshot(owner.id)) {
       throw new Error("This profile already has an encrypted saved preview. Nothing was replaced.");
     }
@@ -121,7 +125,7 @@ export default function SocialApp() {
     // Stage the catalog only after every part has authenticated.
     const {recoverWorkspaceFile} = await import("./workspace-file");
     await recoverWorkspaceFile(backup, key, commit =>
-      commitCatalogBackedChange(profiles, activeProfileId, recoveredProfiles, owner.id, commit));
+      commitCatalogBackedChange(profiles, activeProfileId, recoveredProfiles, owner.id, commit), signal, report);
     if (!known) setProfiles(recoveredProfiles);
     setArchivesByProfile(current => {
       const next = { ...current };
@@ -207,6 +211,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const backupTransfer = useTransfer();
   const [notice, setNotice] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -243,6 +248,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   function lock() {
     workspaceLifetime.current = {};
     operations.cancel();
+    backupTransfer.clear();
     setProgress(null);
     media.clear();
     setBusy(false);
@@ -466,6 +472,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     if (!snapshot || !unlocked || !activeProfile || enrolling) return;
     const operation = begin();
     if (!operation) return;
+    let transfer: ReturnType<typeof backupTransfer.start> | undefined;
     try {
       const suggested = activeProfile.displayName.replace(/[^a-z0-9_-]+/gi, "-").slice(0, 40) || "family";
       const target = await save({
@@ -475,18 +482,25 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.check();
       if (typeof target !== "string") return;
+      setNotice("");
+      onDismissRestoreNotice();
+      transfer = backupTransfer.start("Preparing backup…");
       const {exportWorkspaceFile} = await import("./workspace-file");
       operation.check();
-      await exportWorkspaceFile(target, activeProfile, snapshot, unlocked.key, operation.signal);
+      await exportWorkspaceFile(target, activeProfile, snapshot, unlocked.key,
+        AbortSignal.any([operation.signal,transfer.signal]), transfer.report);
       if (!operation.signal.aborted) {
         setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
       }
     } catch (cause) {
-      if (!operation.signal.aborted) {
+      if (!operation.signal.aborted && transfer?.signal.aborted) {
+        setNotice("Backup canceled. No new backup was saved.");
+      } else if (!operation.signal.aborted) {
         setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message :
           "Could not create this backup. Your saved preview was not changed.");
       }
     } finally {
+      transfer?.finish();
       finish(operation);
     }
   }
@@ -625,6 +639,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           </button>}
         </div>
       </header>
+      {backupTransfer.status && <TransferStatus status={backupTransfer.status} action="backup" cancel={backupTransfer.cancel}/>}
       {progress && <div className="soc-import-progress">
         <span role="status">{importStages[progress.stage]}</span>
         <progress aria-label={importStages[progress.stage]} max={100}

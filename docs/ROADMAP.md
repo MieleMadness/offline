@@ -1,8 +1,8 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.48.0 (unreleased)
+## 04 · Resumable history imports · v0.49.0 (unreleased)
 
-Built on [verified 0.47.0](https://github.com/MieleMadness/offline/actions/runs/49188228831) from [large history recovery](https://github.com/MieleMadness/offline/pull/57). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.48.0](https://github.com/MieleMadness/offline/actions/runs/49198006122) from [streaming recovery](https://github.com/MieleMadness/offline/pull/58). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -24,7 +24,8 @@ Built on [verified 0.47.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Stream [authenticated parts](HISTORY_BACKUPS.md#streamed-recovery) inside one version 6 file. Raise the combined recovery budget to 256 MiB. Refuse missing, mixed, extra or reordered parts before publishing the profile.
 - [x] Restore a backup over 128 MiB and resume to 25,000 fictional records. Check the native process and WebView2 separately.
 - [x] Run the [near-limit rehearsal](HISTORY_BACKUPS.md#near-limit-rehearsal). Interrupt and retry a 334 MiB file, recover 59,000 posts and resume to 60,000 unique posts at 254.5 MiB combined.
-- [ ] Measure transient disk use on low-memory machines. Add progress and cancellation controls for long restores.
+- [x] Show [transfer progress and storage guidance](HISTORY_BACKUPS.md#progress-and-storage) for backups and restores. Cancel in-flight transfers, clean up and retry. Protect the final save from cancellation.
+- [ ] Measure transient disk use on constrained machines and compare actual peak usage with the restore estimate. Test physical disk exhaustion and power loss in a disposable VM.
 
 ### Windows verification for 0.44.0
 

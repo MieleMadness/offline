@@ -7,21 +7,23 @@ import type {FamilyProfile} from "./profiles";
 import type {PublishRestore} from "./recovery-stage";
 import {releaseScratch, unseal, type Snapshot} from "./vault";
 
+import {storageAdvice, type ReportTransfer} from "./transfer-progress";
+
 const PREFIX = "OFFLINE6 ";
 const SLICE = 1024 * 1024;
 const encoder = new TextEncoder();
 const invalid = () => new Error("The backup is damaged, incomplete or has changed. Choose the original file again.");
-export type SelectedBackup = PortableBackup & {file?: {path: string; header: string}};
+export type SelectedBackup = PortableBackup & {size?: number; file?: {path: string; header: string}};
 
-export function selectBackupFile(path: string): Promise<SelectedBackup> {
+export function selectBackupFile(path: string, signal?: AbortSignal, report?: ReportTransfer): Promise<SelectedBackup> {
   return withBackupReader(path, async reader => {
-    if (!reader.stream) return parseBackup(await readContents(reader));
+    if (!reader.stream) return {...parseBackup(await readContents(reader)), size: reader.size};
     const header = await reader.next();
     if (!header?.startsWith(PREFIX) || !header.endsWith("\n") || header.length > 65536) throw invalid();
     const portable = parseBackup(header.slice(PREFIX.length), true);
     // Only the picker supplies the path. Never follow a path in a backup.
-    return {...portable, file: {path, header}};
-  });
+    return {...portable, size: reader.size, file: {path, header}};
+  }, signal, (bytes,total)=>report?.({stage:"Reading backup",bytes,done:bytes,total}));
 }
 
 // Part zero is the descriptor. A fresh capsule revision binds all parts to
@@ -35,14 +37,21 @@ function parameters(owner: string, capsule: Snapshot, index: number, iv: Uint8Ar
 }
 
 export async function exportWorkspaceFile(path: string, profile: FamilyProfile, snapshot: Snapshot,
-  key: CryptoKey, signal?: AbortSignal) {
+  key: CryptoKey, signal?: AbortSignal, report?: ReportTransfer) {
+  report?.({stage:"Preparing encrypted backup…"});
   if (snapshot.epoch) {
     const store = await HistoryStore.open(profile.id, snapshot, key, signal);
     const current = await store.checkpoint();
     if (current && (!current.manifest.totals ||
         current.manifest.totals.pageBytes + snapshot.ciphertext.byteLength + 16400 > LEGACY_HISTORY_BYTES)) {
+      const savedBytes = current.manifest.totals?.pageBytes;
+      const estimate = savedBytes === undefined ? undefined :
+        Math.ceil((savedBytes + snapshot.ciphertext.byteLength) * 4/3) + current.manifest.pages * 64 + 65536;
+      const space = report && await storageAdvice(path, estimate);
+      const total = current.manifest.pages + Math.ceil(snapshot.ciphertext.byteLength/SLICE) + 1;
+      let index = 0;
+      report?.({stage:"Checking saved history…", space});
       return writeParts(path, async send => {
-        let index = 0;
         const capsule: Snapshot = {epoch: snapshot.epoch, revision: crypto.randomUUID(),
           credential: snapshot.credential ?? "passphrase", salt: snapshot.salt.slice(),
           iv: crypto.getRandomValues(new Uint8Array(12)), ciphertext: new ArrayBuffer(0)};
@@ -77,15 +86,21 @@ export async function exportWorkspaceFile(path: string, profile: FamilyProfile, 
           },
         });
         if (!verified) throw invalid();
-      }, signal);
+      }, signal, undefined, (bytes,final)=>report?.({
+        stage:final ? "Finishing backup…" : "Writing encrypted parts",bytes,space,final,
+        done:final ? undefined : index+1,total,
+      }));
     }
   }
   const content = await prepareWorkspaceBackup(profile, snapshot, key, signal);
-  await saveBackupFile(path, content, signal);
-  return new Blob([content]).size;
+  const space = report && await storageAdvice(path,new Blob([content]).size);
+  return saveBackupFile(path, content, signal, (bytes,final,total)=>report?.({
+    stage:final ? "Finishing backup…" : "Writing encrypted backup",bytes,space,final,
+    done:final ? undefined : bytes,total,
+  }));
 }
 
-async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, signal?: AbortSignal) {
+async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
   const {file, snapshot: capsule, profile: {id: owner}} = backup;
   if (!file || !capsule.epoch) throw invalid();
   const epoch = capsule.epoch;
@@ -136,19 +151,22 @@ async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: Pu
       }
       await HistoryStore.restoreParts(owner, snapshot, key, head, meta.pages, pages(), publish, signal);
     } finally { releaseScratch(snapshot.ciphertext); }
-  }, signal);
+  }, signal, (bytes,total)=>report?.({stage:"Verifying backup parts", bytes,done:bytes,total}));
 }
 
 export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKey,
-  publish: PublishRestore, signal?: AbortSignal) {
+  publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
+  signal?.throwIfAborted();
+  report?.({stage:"Verifying backup…"});
   let verified = false;
   const install: PublishRestore = async commit => {
     signal?.throwIfAborted();
+    report?.({stage:"Saving the verified profile…", final:true});
     verified = true;
     await publish(commit);
   };
   try {
-    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, signal);
+    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, signal, report);
     const recovered = await openWorkspaceBackup(backup, key, signal);
     await install(() => restoreRecoveredWorkspace(backup.profile.id, recovered, key, signal));
   } catch (error) {

@@ -184,25 +184,50 @@ try {
     // Component smoke only: native dialog/file reads are mocked to the generated fictional backup.
     window.__TAURI_INTERNALS__={invoke:async command=>{
       if(command==='plugin:dialog|open')return 'fictional.offlinevault';
+      if(command==='backup_free_bytes')return 1024*1024*1024;
       if(command==='start_backup_transfer')return ['fictional-transfer',new TextEncoder().encode(fullContent).length];
       if(command==='transfer_backup_chunk')return [new TextEncoder().encode(fullContent).length,fullContent];
       if(command==='end_backup_transfer')return;
       throw Error('Unexpected native command in fictional component test: '+command);
     }};
     const host=document.createElement('div');document.body.append(host);
-    q.createRoot(host).render(q.React.createElement(q.RestoreBackup,{getSessionPreview:()=>null,onCancel:()=>{},onRestore:async()=>{throw Error('Native restore was not requested by this test')}}));
+    q.createRoot(host).render(q.React.createElement(q.RestoreBackup,{getSessionPreview:()=>null,onCancel:()=>{},onRestore:async (_backup,_secret,_preview,signal,report)=>{report({stage:'Verifying backup parts',done:7,total:10,bytes:Math.floor(_backup.size*0.7)});await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))}}));
     let choose;
     for(let i=0;i<80&&!choose;i++){await new Promise(resolve=>setTimeout(resolve,20));choose=[...document.querySelectorAll('button')].find(button=>button.textContent==='Choose backup file')}
     if(!choose)throw Error('Restore component did not render');choose.click();
     for(let i=0;i<80&&!document.querySelector('#soc-recovery-secret');i++)await new Promise(resolve=>setTimeout(resolve,20));
     ok(!!document.querySelector('#soc-recovery-secret')&&document.body.textContent.includes('Encrypted preview and history'),'Restore component identifies a history backup using mocked native reads');
+    ok(host.textContent.includes('available for this app'),'Restore shows estimated space and available storage');
+    const input=host.querySelector('#soc-recovery-secret');
+    const startRestore=async()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'fictional');
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      await new Promise(resolve=>setTimeout(resolve,40));
+      host.querySelector('button[type=submit]').click();
+      for(let i=0;i<80&&!host.querySelector('.soc-transfer button');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    };
+    await startRestore();
+    ok(host.querySelector('progress')?.value===70 && host.textContent.includes('Cancel restore'),'Accessible progress and cancellation');
+    host.querySelector('.soc-transfer button').click();
+    for(let i=0;i<80&&!host.textContent.includes('Restore canceled');i++)await new Promise(resolve=>setTimeout(resolve,20));
+    ok(input.value==='' && !input.disabled && host.textContent.includes('Restore canceled'),'Cancellation clears the secret and permits retry');
+    await startRestore();
+    ok(host.querySelector('progress')?.value===70,'Retry starts a fresh transfer');
+    host.querySelector('.soc-transfer').scrollIntoView({block:'center'});
     return {checks,browser:navigator.userAgent,origin:location.origin,fictionalDataOnly:true};
   })()`});
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
-  assert.equal(result.result.value.checks.length, 23);
+  assert.equal(result.result.value.checks.length, 27);
   if (process.env.OFFLINE_BACKUP_SCREENSHOT) {
     const capture = await command('Page.captureScreenshot', {format: 'png'});
     await fs.writeFile(process.env.OFFLINE_BACKUP_SCREENSHOT, Buffer.from(capture.data, 'base64'));
+  }
+  await command('Emulation.setDeviceMetricsOverride', {width:375,height:750,deviceScaleFactor:1,mobile:false});
+  const fits=await command('Runtime.evaluate',{expression:"document.querySelector('.soc-transfer').scrollIntoView({block:'center'});document.querySelector('.soc-transfer button').getBoundingClientRect().right<=innerWidth && document.querySelector('.soc-transfer').scrollWidth<=document.querySelector('.soc-transfer').clientWidth",returnByValue:true});
+  assert.equal(fits.result.value,true);
+  if(process.env.OFFLINE_BACKUP_SCREENSHOT){
+    const narrow=await command('Page.captureScreenshot',{format:'png'});
+    await fs.writeFile(process.env.OFFLINE_BACKUP_SCREENSHOT+'.narrow.png',Buffer.from(narrow.data,'base64'));
   }
   console.log(JSON.stringify(result.result.value, null, 2));
 } finally {

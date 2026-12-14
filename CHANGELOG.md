@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.49.0 · Backup and restore controls (unreleased)
+
+- Show transfer stages, bytes, progress and cancel controls. Disable cancellation during final publication and clear the restore secret on submission.
+- Estimate backup size, check Windows destination space and compare the app drive with remaining WebView2 quota for restore guidance.
+- Exercise canceled transfers and retry with a 145 MiB synthetic file. Check desktop and narrow restore layouts in Edge.
+
 ## v0.48.0 · Streamed history recovery (unreleased)
 
 - Increase the combined recovery budget to 256 MiB. Save larger histories as independently authenticated parts in one version 6 file. Continue to open backup versions 1–5.

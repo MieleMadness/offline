@@ -17,6 +17,31 @@ const harness = `
   const owner="fictional-large-history";
   const secret="Fictional large history example";
   let snapshot, key, status;
+  async function checkTransfer(run, expected, checkSpace){
+    const controller=new AbortController();
+    let previous=0, final=false, complete=false, space=false;
+    const result=await run(controller.signal,event=>{
+      if(final || (event.bytes??previous)<previous) throw Error("Transfer progress moved backwards");
+      if(event.space?.includes("available on the selected drive")) space=true;
+      if(event.bytes) previous=event.bytes;
+      if(event.total && event.done===event.total) complete=true;
+      final=!!event.final;
+    });
+    if(!complete || !final || previous!==(expected??result) || (checkSpace&&!space)) throw Error("Missing progress or capacity");
+    return result;
+  }
+  async function cancelTransfer(run){
+    const controller=new AbortController();
+    try {
+      await run(controller.signal,event=>{
+        if(event.bytes>24*1024*1024) controller.abort();
+      });
+    } catch(error){
+      if(controller.signal.aborted && error.name==="AbortError") return;
+      throw error;
+    }
+    throw Error("Cancellation did not stop the transfer");
+  }
   const actions={
     async preview(file){
       if(await loadSnapshot(owner)) throw Error("Expected an empty workspace");
@@ -49,7 +74,9 @@ const harness = `
     },
     async backup(path){
       const profile=createProfile([],"Fictional Robin",()=>owner,1);
-      return exportWorkspaceFile(path,profile,snapshot,key);
+      const run=(signal,report)=>exportWorkspaceFile(path,profile,snapshot,key,signal,report);
+      await cancelTransfer(run);
+      return checkTransfer(run,null,true);
     },
     async counts(){
       const db=await openVaultDatabase();
@@ -89,7 +116,10 @@ const harness = `
       const portable=await selectBackupFile(path);
       if(portable.profile.id!==owner || portable.recoveryVersion!==6) throw Error("Expected streamed recovery");
       key=await deriveKey(secret,portable.snapshot.salt);
-      await recoverWorkspaceFile(portable,key,commit=>commit());
+      const run=(signal,report)=>recoverWorkspaceFile(portable,key,commit=>commit(),signal,report);
+      await cancelTransfer(run);
+      if((await actions.counts()).some(Boolean)) throw Error("Canceled restore left data behind");
+      await checkTransfer(run,portable.size,false);
       return (await actions.reopen());
     },
     async verify(){

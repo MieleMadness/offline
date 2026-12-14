@@ -1,6 +1,14 @@
-# Encrypted history backups — v0.48.0
+# Encrypted history backups — v0.49.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
+
+## Progress and storage
+
+When saving a large history, choose a destination in **Backup**. Offline shows the estimated file size and free space on that drive when available. The counter shows bytes written. The percentage tracks completed parts for version 6 and bytes for older formats. A small final part counts as one part. Choose **Cancel backup** to discard the unfinished file and pick a different drive.
+
+In **Restore**, choose a file to see its size and suggested free space before entering the original PIN or passphrase. Allow roughly twice the file size for recovery, including temporary encrypted pages. This planning estimate varies with the database, encryption format and device. Offline uses the lower of the Windows app drive reading and remaining WebView2 quota when both are available. Windows and WebView2 may report estimates, and other programs can use storage during a transfer. If space is unknown or looks low, the guidance still permits a retry.
+
+Restore shows bytes read during verification. **Cancel restore** clears the secret and removes temporary pages. Enter the secret again to restart from the beginning. Canceling a file read lets you select another file. Operations without a known total display a stage label. Cancellation can take until the current file or encryption operation finishes. After verification the final save cannot be canceled using the transfer controls. Wait for confirmation before disconnecting the drive.
 
 ## Formats and authentication
 
