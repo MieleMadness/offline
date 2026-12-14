@@ -1,5 +1,5 @@
 import type { ImportedArchive } from "./social-model";
-import { MAX_CIPHER_BYTES, MAX_HISTORY_BACKUP_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
+import { MAX_CIPHER_BYTES, MAX_STREAM_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
 import { deleteOwnerHistory, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, writeVault } from "./vault-db";
 
 // Preserve the legacy AAD namespace; new envelopes also authenticate their epoch.
@@ -110,7 +110,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
           const manifest = head.result.box?.ciphertext;
           if (!(manifest instanceof ArrayBuffer)) { tx.abort(); return; }
           bytes += manifest.byteLength;
-          if (bytes > MAX_HISTORY_BACKUP_BYTES) { tooLarge(); return; }
+          if (bytes > MAX_STREAM_BYTES) { tooLarge(); return; }
           let count = 0;
           const pages = tx.objectStore(HISTORY_PAGES).index("owner").openCursor(owner);
           pages.onsuccess = () => {
@@ -119,7 +119,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
             const payload = page.value.box?.ciphertext;
             if (!(payload instanceof ArrayBuffer)) { tx.abort(); return; }
             bytes += payload.byteLength;
-            if (++count > MAX_HISTORY_BACKUP_PAGES || bytes > MAX_HISTORY_BACKUP_BYTES) { tooLarge(); return; }
+            if (++count > MAX_HISTORY_BACKUP_PAGES || bytes > MAX_STREAM_BYTES) { tooLarge(); return; }
             page.continue();
           };
         };

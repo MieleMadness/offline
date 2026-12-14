@@ -5,9 +5,11 @@ param(
     [switch]$InProcess,
     [switch]$RecoveryOnly,
     [switch]$LargeOnly,
+    [switch]$NearLimit,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
+if ($NearLimit) { $LargeOnly=$true }
 if ($LargeOnly -and ($RecoveryOnly -or !$InProcess)) { throw 'Use -LargeOnly with -InProcess alone.' }
 if ($RecoveryOnly -and !$InProcess) { throw 'Recovery checks require the isolated test host.' }
 $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
@@ -72,13 +74,14 @@ if ($InProcess -and !$RecoveryOnly) {
     $largeZip=[IO.Compression.ZipFile]::Open($largePath,[IO.Compression.ZipArchiveMode]::Create)
     try {
         $body='x' * 3950
-        foreach ($doc in 1..19) {
+        $lastDocument=if ($NearLimit) { 61 } else { 26 }
+        foreach ($doc in 1..$lastDocument) {
             $name='posts/your_posts_{0:D2}.json' -f $doc
             $stream=$largeZip.CreateEntry($name,[IO.Compression.CompressionLevel]::NoCompression).Open()
             try {
                 $rows=@(0..999 | ForEach-Object { '{"text":"Fictional volume ' + $doc + '-' + $_ + ' ' + $body + '"}' })
                 $json='[' + ($rows -join ',') + ']'
-                $bytes=[Text.Encoding]::UTF8.GetBytes($json.PadRight(4MB + [int]($doc -eq 19)))
+                $bytes=[Text.Encoding]::UTF8.GetBytes($json.PadRight(4MB + [int]($doc -eq $lastDocument)))
                 $stream.Write($bytes,0,$bytes.Length)
             } finally { $stream.Dispose() }
         }
@@ -151,12 +154,12 @@ try {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
         $phases=@('recovery-interrupt','recovery-resume','recovery-restore')
-        if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-restore') }
-        if ($LargeOnly) { $phases=@('large-start','large-resume','large-restore') }
+        if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-interrupt','large-restore') }
+        if ($LargeOnly) { $phases=@('large-start','large-resume','large-interrupt','large-restore') }
         elseif (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
         foreach ($phase in $phases) {
             if ($phase -eq 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview' }
-            elseif ($phase -eq 'large-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
+            elseif ($phase -in @('large-interrupt','large-restore')) { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
             elseif ($phase -like 'large-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large' }
             elseif ($phase -eq 'recovery-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-restore' }
             elseif ($phase -like 'recovery-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-recovery' }
@@ -180,7 +183,7 @@ try {
                     Write-Output "$phase sampled native host working set peak in bytes $peak"
                 } elseif (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
                 $owned.WaitForExit()
-                $expectedExit = if ($phase -eq 'recovery-interrupt') { 73 } else { 0 }
+                $expectedExit = if ($phase -in @('recovery-interrupt','large-interrupt')) { 73 } else { 0 }
                 if ($owned.ExitCode -ne $expectedExit -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
                     throw "Workspace test failed with exit code $($owned.ExitCode)"
                 }

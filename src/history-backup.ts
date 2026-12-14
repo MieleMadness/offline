@@ -10,7 +10,7 @@ import {LEGACY_HISTORY_BYTES, MAX_CIPHER_BYTES} from "./storage-limits";
 const encoder = new TextEncoder();
 const MAX_RECOVERY_BYTES = 72 * 1024 * 1024;
 
-function aad(owner: string, capsule: Snapshot, version = 3) {
+export function aad(owner: string, capsule: Snapshot, version = 3) {
   return encoder.encode(JSON.stringify(["offline.history-backup.v" + version, owner, capsule.epoch,
     capsule.revision, capsule.credential, encode64(capsule.salt)]));
 }
@@ -18,10 +18,10 @@ function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The recovery bundle is malformed.");
   return value as Record<string, unknown>;
 }
-function encodeBox(box: HistoryBackup["head"]["box"]) {
+export function encodeBox(box: HistoryBackup["head"]["box"]) {
   return {iv: encode64(box.iv), ciphertext: encode64(new Uint8Array(box.ciphertext))};
 }
-function decodeBox(value: unknown, max: number) {
+export function decodeBox(value: unknown, max: number) {
   const box = object(value);
   const iv = decode64(box.iv, 12);
   if (iv.byteLength !== 12) throw new Error("The recovery IV is malformed.");
@@ -121,6 +121,7 @@ function readPayload(bytes: Uint8Array, backup: PortableBackup) {
 export async function openWorkspaceBackup(backup: PortableBackup, key: CryptoKey,
   signal?: AbortSignal): Promise<RecoveredWorkspace> {
   signal?.throwIfAborted();
+  if (backup.recoveryVersion === 6) throw new Error("Select the complete streamed backup file.");
   if (!backup.recovery) {
     const archive = await unseal(backup.profile.id, backup.snapshot, key);
     validateRecoveredArchive(archive);

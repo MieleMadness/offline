@@ -31,36 +31,80 @@ function parts(content: string) {
   return result;
 }
 
-async function transfer(path: string, content?: string, signal?: AbortSignal) {
+type Reader = {stream: boolean; next: () => Promise<string | null>; finish: () => Promise<void>};
+const MAX_STREAM_FILE = 352 * 1024 * 1024;
+
+export async function withBackupReader<T>(path: string, read: (reader: Reader) => Promise<T>, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  const outgoing = content === undefined ? null : parts(content);
-  const expected = outgoing?.at(-1)?.end ?? null;
-  const [token, size] = await invoke<[string, number]>("start_backup_transfer", {path, size: expected});
-  let committed = false;
+  const [token, size, stream = false] = await invoke<[string, number, boolean]>("start_backup_transfer", {path, size: null});
+  let offset = 0, closed = false;
   try {
-    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE || expected !== null && expected !== size) throw invalid();
-    const incoming: string[] = [];
-    for (let offset = 0, i = 0; offset < size; i++) {
+    if (!Number.isSafeInteger(size) || size < 1 || size > (stream ? MAX_STREAM_FILE : MAX_FILE)) throw invalid();
+    return await read({
+      stream,
+      async next() {
+        signal?.throwIfAborted();
+        if (closed) throw invalid();
+        if (offset === size) return null;
+        const [end, data] = await invoke<[number, string]>("transfer_backup_chunk", {token, offset, chunk: null});
+        if (!Number.isSafeInteger(end) || end <= offset || end > size || end - offset > MAX_CHUNK ||
+            end !== offset + byteLength(data)) throw invalid();
+        offset = end;
+        return data;
+      },
+      async finish() {
+        signal?.throwIfAborted();
+        if (closed || offset !== size) throw invalid();
+        await invoke("end_backup_transfer", {token, commit: true, ...(stream ? {length: offset} : {})});
+        closed = true;
+      },
+    });
+  } finally {
+    if (!closed) await invoke("end_backup_transfer", {token, commit: false}).catch(() => {});
+  }
+}
+
+export async function readContents(reader: Reader) {
+  if (reader.stream) throw invalid();
+  const incoming: string[] = [];
+  for (let chunk; (chunk = await reader.next()) !== null;) incoming.push(chunk);
+  await reader.finish();
+  return incoming.join("");
+}
+
+export function readBackupFile(path: string) { return withBackupReader(path, readContents); }
+
+export async function writeParts(path: string, produce: (send: (chunk: string) => Promise<void>) => Promise<void>,
+  signal?: AbortSignal, size?: number) {
+  signal?.throwIfAborted();
+  const stream = size === undefined;
+  const [token, limit, streaming = false] = await invoke<[string, number, boolean]>("start_backup_transfer",
+    stream ? {path, size: null, stream: true} : {path, size});
+  let offset = 0, committed = false;
+  try {
+    if (streaming !== stream || limit !== (size ?? MAX_STREAM_FILE)) throw invalid();
+    await produce(async chunk => {
       signal?.throwIfAborted();
-      const part = outgoing?.[i];
-      if (outgoing && !part) throw invalid();
-      const [end, data] = await invoke<[number, string]>("transfer_backup_chunk",
-        {token, offset, chunk: part?.chunk ?? null});
-      if (!Number.isSafeInteger(end) || end <= offset || end > size || end - offset > MAX_CHUNK ||
-          end !== (part?.end ?? offset + byteLength(data))) throw invalid();
-      if (!outgoing) incoming.push(data);
+      const bytes = byteLength(chunk);
+      if (bytes < 1 || bytes > MAX_CHUNK || offset + bytes > limit) throw invalid();
+      const [end] = await invoke<[number, string]>("transfer_backup_chunk", {token, offset, chunk});
+      if (end !== offset + bytes) throw invalid();
       offset = end;
-    }
+    });
     signal?.throwIfAborted();
-    await invoke("end_backup_transfer", {token, commit: true});
+    if (!offset || !stream && offset !== size) throw invalid();
+    await invoke("end_backup_transfer", {token, commit: true, ...(stream ? {length: offset} : {})});
     committed = true;
-    return incoming.join("");
+    return offset;
   } finally {
     if (!committed) await invoke("end_backup_transfer", {token, commit: false}).catch(() => {});
   }
 }
 
-export function readBackupFile(path: string) { return transfer(path); }
 export async function saveBackupFile(path: string, content: string, signal?: AbortSignal) {
-  await transfer(path, content, signal);
+  signal?.throwIfAborted();
+  const outgoing = parts(content);
+  await writeParts(path, async send => {
+    for (const {chunk} of outgoing) await send(chunk);
+  }, signal, outgoing.at(-1)!.end);
 }

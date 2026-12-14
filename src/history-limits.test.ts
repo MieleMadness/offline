@@ -12,7 +12,7 @@ import {HISTORY_READER_REVISION, type HistoryReceipt} from "./history-receipt";
 
 // Small budgets exercise both sides of the format switch without large allocations.
 vi.mock("./storage-limits", () => ({
-  MAX_HISTORY_BACKUP_PAGES: 2, MAX_HISTORY_BACKUP_BYTES: 4096, LEGACY_HISTORY_BYTES: 1800,
+  MAX_HISTORY_BACKUP_PAGES: 2, MAX_HISTORY_BACKUP_BYTES: 4096, MAX_STREAM_BYTES: 4096, LEGACY_HISTORY_BYTES: 1800,
   MAX_CIPHER_BYTES: 90 * 1024 * 1024,
 }));
 
