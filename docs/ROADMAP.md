@@ -1,8 +1,8 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.49.0 (unreleased)
+## 04 · Resumable history imports · v0.50.0 (unreleased)
 
-Built on [verified 0.48.0](https://github.com/MieleMadness/offline/actions/runs/49198006122) from [streaming recovery](https://github.com/MieleMadness/offline/pull/58). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.49.0](https://github.com/MieleMadness/offline/actions/runs/49203565319) from [transfer controls](https://github.com/MieleMadness/offline/pull/59). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -17,7 +17,7 @@ Built on [verified 0.48.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Implement [read-only duplicate review](DUPLICATE_REVIEW.md) for saved posts and messages. Keep every original occurrence, compare engagement and restore the exact source on return. Dismissals last only for the open review.
 - [x] [Verify interrupted imports](HISTORY_IMPORT_COORDINATOR.md#recovering-an-interrupted-import) with strict vault writes and whole-checkpoint validation. Exit the isolated Windows host during batch two and resume at record 501.
 - [x] [Test low storage and independent recovery](HISTORY_BACKUPS.md#windows-recovery-checks). Force WebView2 quota errors on import and restore, inject failed native writes and resume a partial backup in a fresh profile.
-- [ ] Test abrupt OS power loss and a genuinely full filesystem in a disposable VM, including the boundary between the profile catalog and the vault. Never exhaust the user's drive.
+- [x] Add [interruption tests](HISTORY_BACKUPS.md#interrupted-transfers) for a terminated backup writer, a bounded NTFS destination, exhausted restore quota and termination during strict vault publication. Retry with the same profile ID.
 - [x] Measure [large-archive import and recovery](HISTORY_BACKUPS.md#large-archive-checks) in WebView2. Check 4 MiB text members, repeated resumes, a version 5 backup above 48 MiB and restoration into a fresh profile. Verify all 18,000 unique posts.
 - [x] Raise the single-file recovery budget to 88 MiB of combined ciphertext. Check the complete saved prefix in four-page windows.
 - [x] Transfer encrypted files in chunks of up to 2 MiB across the native bridge. Measure native working set separately from renderer heap and backing storage.
@@ -25,7 +25,7 @@ Built on [verified 0.48.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Restore a backup over 128 MiB and resume to 25,000 fictional records. Check the native process and WebView2 separately.
 - [x] Run the [near-limit rehearsal](HISTORY_BACKUPS.md#near-limit-rehearsal). Interrupt and retry a 334 MiB file, recover 59,000 posts and resume to 60,000 unique posts at 254.5 MiB combined.
 - [x] Show [transfer progress and storage guidance](HISTORY_BACKUPS.md#progress-and-storage) for backups and restores. Cancel in-flight transfers, clean up and retry. Protect the final save from cancellation.
-- [ ] Measure transient disk use on constrained machines and compare actual peak usage with the restore estimate. Test physical disk exhaustion and power loss in a disposable VM.
+- [ ] Measure transient disk use on constrained machines and compare actual peak usage with the restore estimate. Test exhaustion of the restore database drive and abrupt OS power loss across catalog and vault writes in a disposable VM.
 
 ### Windows verification for 0.44.0
 

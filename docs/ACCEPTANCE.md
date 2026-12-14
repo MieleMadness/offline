@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.50.0 — Interrupted transfers
+
+Run the [interruption checks](HISTORY_BACKUPS.md#interrupted-transfers). Require the native child exit code, no incomplete file and unchanged prior backup. On hosted Windows require a real full-volume write error and successful retry. Verify quota rollback, exit during strict restore publication, no partial vault after restart and one recovered catalog entry. Keep hardware power loss separate.
+
 ## v0.49.0 — Transfer feedback
 
 Run the [large history checks](HISTORY_BACKUPS.md#large-archive-checks). Both export and restore cancel after 24 MiB and retry from the beginning. Confirm the same target works, the canceled restore leaves no rows, progress increases to the expected total, and finalization is reported. The Windows test reads free space without filling the drive. Run `node scripts/check-preview-backup-browser.mjs` for the mocked restore controls, secret reset, retry and narrow layout. Check the unavailable, low quota and low drive branches with the storage guidance unit tests.

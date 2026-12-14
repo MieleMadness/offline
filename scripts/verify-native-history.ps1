@@ -154,12 +154,12 @@ try {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
         $phases=@('recovery-interrupt','recovery-resume','recovery-restore')
-        if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-interrupt','large-restore') }
-        if ($LargeOnly) { $phases=@('large-start','large-resume','large-interrupt','large-restore') }
+        if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-interrupt','large-commit','large-restore') }
+        if ($LargeOnly) { $phases=@('large-start','large-resume','large-interrupt','large-commit','large-restore') }
         elseif (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
         foreach ($phase in $phases) {
             if ($phase -eq 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview' }
-            elseif ($phase -in @('large-interrupt','large-restore')) { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
+            elseif ($phase -in @('large-interrupt','large-commit','large-restore')) { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
             elseif ($phase -like 'large-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large' }
             elseif ($phase -eq 'recovery-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-restore' }
             elseif ($phase -like 'recovery-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-recovery' }
@@ -183,7 +183,7 @@ try {
                     Write-Output "$phase sampled native host working set peak in bytes $peak"
                 } elseif (!$owned.WaitForExit($timeoutMs)) { throw "Workspace test timed out during $phase" }
                 $owned.WaitForExit()
-                $expectedExit = if ($phase -in @('recovery-interrupt','large-interrupt')) { 73 } else { 0 }
+                $expectedExit = if ($phase -in @('recovery-interrupt','large-interrupt','large-commit')) { 73 } else { 0 }
                 if ($owned.ExitCode -ne $expectedExit -or !(Select-String -LiteralPath $stderr -SimpleMatch '"fictionalDataOnly": true' -Quiet)) {
                     throw "Workspace test failed with exit code $($owned.ExitCode)"
                 }

@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.49.0
+# Encrypted history backups — v0.50.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -28,7 +28,7 @@ For versions 3–5, capture checks the saved revision and history checkpoint and
 
 The version 6 file starts with `OFFLINE6 ` followed by a JSON header and a newline. Only the header is needed for the credential prompt. The authenticated descriptor names the original snapshot revision, length and IV, the encrypted history head, run ID and page count. Each following line contains a fresh 12-byte IV and ciphertext in base64. The snapshot uses slices of up to 1 MiB. Each subsequent part holds one original page IV and ciphertext. AES-GCM additional data binds the version, owner, epoch, new export revision, credential type, salt and a big-endian four-byte part number. The descriptor uses number zero. A different export of the same checkpoint has its own revision. The reader verifies the selected header again, every part and exact end of file. Visible profile metadata, file size and part boundaries are observable.
 
-The exporter rechecks the checkpoint between four-page windows and validates owner counts at both ends. A private temporary file is flushed and linked without replacing an existing destination only after validation finishes. Cancellation removes the temporary file. Abrupt process or OS termination can leave an encrypted temporary file beside the chosen destination.
+The exporter rechecks the checkpoint between four-page windows and validates owner counts at both ends. A private temporary file is flushed and linked without replacing an existing destination only after validation finishes. Cancellation removes the temporary file. On Windows the writer marks the file for deletion on handle close until the data has been flushed.
 
 During restore, an exclusive Web Lock protects the staging area. Only encrypted page boxes and their bindings enter scratch rows with a reserved numeric key prefix outside profile lookups. The app authenticates the original snapshot, run, page positions, receipts and totals before changing the catalog. A single strict vault transaction moves the staged pages to the owner and installs the snapshot and head. This can temporarily require space for both staged and installed pages. Failed staging is cleaned up on exit or on the next streamed restore after a crash. Version 6 keeps one complete encrypted preview and its decoded contents in memory. History pages are processed incrementally.
 
@@ -50,6 +50,16 @@ Backups contain neither original ZIPs nor media binaries. The original ZIP is st
 
 Vault schema 3 prevents older executables from rewriting receipt-bearing live history. It preserves existing ciphertext but blocks older binaries from reopening the upgraded vault. Preview versions 1/2 and legacy history version 3 remain readable; version-4 files require v0.33.0 or later. Keep an independent backup before testing an upgrade if downgrade access matters.
 
+## Interrupted transfers
+
+If a backup stops before publication, check for the destination file before retrying. Offline never replaces an existing backup. On Windows, ending the process during a write closes the handle and discards the temporary data. An interruption after the flush, while creating the final link, or an OS power loss may still leave an encrypted temporary file. Offline never sweeps the destination folder for files matching a pattern.
+
+If a restore stops, keep the backup, make room on the app drive and retry Restore from the beginning. The profile name may already be listed if the app stopped between saving the catalog and committing the vault. Retry the same file without deleting or recreating the profile. The existing ID is reused if the vault is empty. If the preview already exists, open it to check what was saved. Staging cleanup can itself fail on a full device. The next streamed restore tries again under the exclusive lock.
+
+- The Windows Rust suite exits a child process after 24 MiB of synthetic writes. The parent checks the previous backup, verifies no extra file survived and retries the same name.
+- The [hosted check](../scripts/verify-full-volume.ps1) creates a fixed 64 MiB NTFS virtual disk on a disposable GitHub Windows runner. It verifies the mounted volume before a bounded write, requires a storage-full error, checks cleanup and retries a small backup. Never fill a workstation drive to reproduce this.
+- The frontend suite injects quota errors after three staged pages, during cleanup and during the final move. The Windows suite separately limits the isolated WebView2 origin. A quota override cannot simulate hardware loss or all filesystem failures.
+
 ## Windows recovery checks
 
 The [recovery harness](../scripts/check-import-recovery.mjs) uses disposable WebView2 data folders and 1,003 fictional posts. On Windows with project dependencies installed, run these steps from the repository root using Cargo’s default target directory. If you set `CARGO_TARGET_DIR`, use its debug example path.
@@ -69,16 +79,17 @@ Omit `-RecoveryOnly` for the full suite. Run the Rust tests before building this
 3. Read the backup through native IPC into a separate, empty WebView2 profile. Re-derive the key with the fictional passphrase. Force a restore quota failure and confirm the snapshot, head and page stores remain empty. Retry without the override. The restore finishes before the importer receives the ZIP path. Resume and check all ordinals and IDs. Opening the completed import again must leave three pages.
 4. Compare the ZIP and backup fingerprints. Native tests separately inject disk-full errors after a partial temporary write and a quota error before publication. Both cases must leave the destination and temporary folder empty and permit a retry.
 
-Vault writes request strict IndexedDB durability and progress follows transaction completion. The suite models an application exit and storage limits. Physical power loss, hardware write caches, a genuinely full filesystem and failures between the catalog and vault writes remain outside these checks.
+Vault writes request strict IndexedDB durability and progress follows transaction completion. The suite models an application exit and storage limits. Physical power loss, hardware write caches, physical exhaustion of the WebView2 drive and independent loss of catalog writes remain outside these checks.
 
 ## Large archive checks
 
-Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses four disposable processes. Twenty-five 4 MiB JSON members contain 1,000 fictional posts each. A final member exceeds 4 MiB by one byte.
+Use `-InProcess -LargeOnly` in place of `-InProcess -RecoveryOnly` above or run the full Windows suite. The [benchmark](../scripts/check-large-history.mjs) uses five disposable processes. Twenty-five 4 MiB JSON members contain 1,000 fictional posts each. A final member exceeds 4 MiB by one byte.
 
 1. Save a preview, pause at 12,000 posts and exit.
 2. Reopen the vault and resume to 14,000, 16,000, 17,000 and 24,000 posts in separate sessions. Write a version 6 file above 128 MiB.
 3. Start restoring in a fresh WebView2 profile. Exit the disposable test process after eight staged pages, with zero visible snapshots or heads.
-4. Reopen that profile, restore the same file and verify one snapshot, one head and exactly 120 pages. Reconnect the ZIP and finish at 25,000 posts. Reopen the completed import. Check every source ordinal and post body, distinct IDs, one skipped member and unchanged input hashes.
+4. Reopen with a one-byte origin quota. Require a storage failure without installing the profile. Remove the quota, retry and exit while the strict transaction is still active after the eighth owner page write and catalog staging.
+5. Reopen that profile, verify no saved snapshot or head, restore the same file and verify one snapshot, one head and exactly 120 pages. Reconnect the ZIP and finish at 25,000 posts. Reopen the completed import. Check every source ordinal and post body, distinct IDs, one skipped member and unchanged input hashes.
 
 The harness samples WebView2 JavaScript heap and backing storage approximately every 125 ms when the renderer responds. PowerShell samples the native host working set every 250 ms. These independent samples can miss short peaks, especially during synchronous encoding. Garbage collection can move allocations into a later phase. Report each metric separately. No timing or memory threshold determines pass or fail.
 

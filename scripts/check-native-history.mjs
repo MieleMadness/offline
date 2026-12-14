@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 
 const [port, fixture, mode='history', screenshotDirectory] = process.argv.slice(2);
 assert.ok(['history','workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume',
-  'large-start','large-resume','large-interrupt','large-restore','recovery-interrupt','recovery-resume','recovery-restore'].includes(mode));
+  'large-start','large-resume','large-interrupt','large-commit','large-restore','recovery-interrupt','recovery-resume','recovery-restore'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
 const fingerprint = async () => {
