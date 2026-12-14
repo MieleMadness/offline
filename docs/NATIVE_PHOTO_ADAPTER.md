@@ -1,5 +1,24 @@
 # Offline native photo search adapter
 
+## December 14, 2026 · Uncached searches across archives
+
+Use the same eight generated images and verified CPU model as the full batch comparison below. Run from the prepared Offline checkout.
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib uncached_archive_switches -- --ignored --nocapture --test-threads=1
+
+The test repacks the generated files into two registered ZIPs. Both use identical paths and indices. Each JPEG path resolves to different bytes in the two archives. One JPEG also appears at a different position and the transparent PNG stays at the same position. The worker must recompute all five vectors on every source change, reject the preceding ticket and load the model only once. Each search has a 300 s deadline and a different reference query.
+
+| Archive | Elapsed | Working set after search | Private bytes |
+| --- | ---: | ---: | ---: |
+| A including startup | 103.73 s | 972,926,976 | 806,404,096 |
+| B | 107.24 s | 973,750,272 | 807,059,456 |
+| A again | 84.29 s | 973,774,848 | 807,018,496 |
+| B again | 81.75 s | 974,086,144 | 807,260,160 |
+
+The Windows debug test passed in 378.96 s. All 20 fresh image vectors and four query vectors matched the Open Photo CPU reference within 5.56e-17 against 1e-5. The worker loaded the model once and rejected the previous ticket after each switch. Peak working set reached 1,126,309,888 bytes. Closing both archives released the model in 385 ms and reduced working set to 47,734,784 bytes. The closed source rejected further queries.
+
+Eleven ordinary adapter tests, formatting and warnings-denied Clippy passed. This run covers two synthetic ZIPs and eight unique photos. Five-photo searches still took over a minute. Optimized build performance, representative archives and installed budgets remain open.
+
 ## December 14, 2026 · Sustained native photo search
 
 Use the same generated eight-photo archive inputs and verified model as the full batch comparison below. In the prepared Offline checkout run the test in its own process.

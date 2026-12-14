@@ -31,7 +31,7 @@ impl Fixture {
         let bytes = zip.finish().unwrap().into_inner();
         Self::from_bytes(bytes)
     }
-    fn from_bytes(bytes: Vec<u8>) -> Self {
+    pub(super) fn from_bytes(bytes: Vec<u8>) -> Self {
         let path = std::env::temp_dir().join(format!(
             "offline-native-{}-{}.zip",
             std::process::id(),

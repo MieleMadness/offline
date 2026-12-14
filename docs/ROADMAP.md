@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 14, 2026 · Uncached archive switching
+
+The [four-pass CPU test](NATIVE_PHOTO_ADAPTER.md) verified fresh image calculations across repeated archive changes and release on closure. Measure optimized builds and installed resource use before enabling the worker by default.
+
 ## December 14, 2026 · Sustained worker verification
 
 The [129-search CPU test](NATIVE_PHOTO_ADAPTER.md) passed with the normal five-minute idle period. Check sustained inference on changing photos and installed resource use before enabling the optional worker by default.

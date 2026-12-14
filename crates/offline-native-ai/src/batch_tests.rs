@@ -42,18 +42,18 @@ fn sustained_archive_search() {
     run_batch(true);
 }
 
+const NAMES: [&str; LIMIT] = [
+    "portrait.jpg",
+    "wide.jpg",
+    "alpha.png",
+    "half-turn.jpg",
+    "flipped.jpg",
+    "transpose.jpg",
+    "transverse.jpg",
+    "limit.jpg",
+];
 fn run_batch(sustained: bool) {
-    let names = [
-        "portrait.jpg",
-        "wide.jpg",
-        "alpha.png",
-        "half-turn.jpg",
-        "flipped.jpg",
-        "transpose.jpg",
-        "transverse.jpg",
-        "limit.jpg",
-    ];
-    assert_eq!(names.len(), LIMIT);
+    let names = NAMES;
     let (archive, cases) = reference_archive("desktop-batch-v1", &names);
     let sources = Arc::new(MediaSources::default());
     let token = archive.connect(&sources);
@@ -146,4 +146,96 @@ fn run_batch(sustained: bool) {
     sources.check_native(&token).unwrap();
     sources.close_native(&token);
     assert!(worker.query("red").is_err());
+}
+
+// Both ZIPs use the same paths and indices. Four JPEGs differ and the PNG is
+// byte-identical, so the encode counter also checks generation-scoped reuse.
+#[test]
+#[ignore = "four uncached archive passes over the verified Open Photo CPU batch"]
+fn uncached_archive_switches() {
+    use crate::tests::Fixture;
+    use std::io::{Cursor, Write};
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    let (original, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let input = original.connect(&sources);
+    let layouts = [[0, 1, 3, 4, 2], [7, 6, 5, 0, 2]];
+    let members: Arc<[(String, usize)]> = ["0.jpg", "1.jpg", "2.jpg", "3.jpg", "4.png"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (format!("photos/{name}"), i))
+        .collect();
+    let archives = layouts.map(|layout| {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for ((path, _), index) in members.iter().zip(layout) {
+            let bytes = sources
+                .native_photo(&input, &format!("photos/{}", NAMES[index]), index)
+                .unwrap();
+            zip.start_file(path.as_str(), SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&bytes).unwrap();
+        }
+        Fixture::from_bytes(zip.finish().unwrap().into_inner())
+    });
+    sources.close_native(&input);
+    let tokens = archives.each_ref().map(|archive| archive.connect(&sources));
+    assert_ne!(tokens[0], tokens[1]);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let mut worker = PhotoWorker::start(sources.clone(), tokens[0].clone(), bundle).unwrap();
+    let loads = LOADS.load(Ordering::Relaxed);
+    let encodes = ENCODED.load(Ordering::Relaxed);
+    memory("before switches");
+    let mut delta = 0_f64;
+    let mut previous: Option<PhotoTicket> = None;
+    for (pass, query) in cases.iter().take(4).enumerate() {
+        let active = pass % 2;
+        let start = Instant::now();
+        if let Some(old) = previous.take() {
+            worker.switch_source(tokens[active].clone()).unwrap();
+            assert!(old
+                .try_result()
+                .is_err_and(|error| error.contains("cancelled")));
+        }
+        let ticket = worker
+            .desktop_search(query["text"].as_str().unwrap(), members.clone())
+            .unwrap();
+        let receive = || loop {
+            assert!(
+                start.elapsed() < Duration::from_secs(300),
+                "timeout at pass {pass}"
+            );
+            if let Some(result) = ticket.try_result().unwrap() {
+                break result;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        delta = delta.max(compare(&query["query"], &receive()));
+        for index in layouts[active] {
+            delta = delta.max(compare(&cases[index]["image"], &receive()));
+            println!("pass {pass} {} at {:?}", NAMES[index], start.elapsed());
+        }
+        previous = Some(ticket);
+        assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+        assert_eq!(
+            ENCODED.load(Ordering::Relaxed) - encodes,
+            members.len() * (pass + 1)
+        );
+        println!(
+            "pass {pass} elapsed {:?} max delta {delta:e}",
+            start.elapsed()
+        );
+        memory("after pass");
+    }
+    for token in tokens {
+        sources.close_native(&token);
+    }
+    let closed = Instant::now();
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(closed.elapsed() < Duration::from_secs(15));
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("released after {:?}", closed.elapsed());
+    memory("after close");
+    assert!(worker.query("blue").is_err());
 }
