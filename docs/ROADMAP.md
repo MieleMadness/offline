@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 14, 2026 · Desktop worker verification
+
+The [eight-photo comparison](NATIVE_PHOTO_ADAPTER.md) passed against the shared Open Photo CPU reference, including the 25 MP limit and idle memory measurements. Keep installed performance and sustained resource acceptance open. The ordinary launcher and stored indexes are unchanged.
+
 ## December 13, 2026 · Desktop model lifetime
 
 The optional worker now releases inactive model sessions and suspends its idle checks until new work arrives. The [generated model reload check](NATIVE_PHOTO_ADAPTER.md) passed. Installed acceptance and sustained resource validation remain open.

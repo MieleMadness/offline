@@ -1,5 +1,17 @@
 # Offline native photo search adapter
 
+## December 14, 2026 · Full desktop batch comparison
+
+Run Open Photo's `full_batch_archive_reference` test first with `OPENPHOTO_GEMMA_BUNDLE` pointing to the verified CPU model and `OP_VARIETY_DIR` set to a new directory outside the model. Keep that output path, set `OFFLINE_TEST_GEMMA` to the same model directory and run the following from Offline in the prepared development shell.
+
+    cargo test --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib full_batch_archive_parity -- --ignored --nocapture --test-threads=1
+
+This test reads a synthetic ZIP through the registered host. It verifies the reference format, model key, encoded file hashes, oriented dimensions and RGB hashes before starting the 300-second worker deadline. Each of eight queries returns one query vector and eight image vectors. The test checks every component against Open Photo within 1e-5 and requires exactly one model load and eight image encodes. A separate ordinary test verifies the pixel coordinates for all eight EXIF orientations against an asymmetric JPEG without loading the model.
+
+On this Windows debug run, all eight decoded images matched exactly. Every component of the eight query vectors and 64 image results matched within 5.56e-17 against a tolerance of 1e-5. One model load and eight image encodes served all eight searches. The first search took 173.42 s. The next seven took 1.06–1.16 s each. The test took 202.43 s overall, including preparation.
+
+Offline's process working set peaked at 1,127,665,664 bytes. With the idle period shortened to two seconds, the worker released its lease after 2.22 s while the archive stayed connected. Working set dropped from 975,790,080 to 49,065,984 bytes and private bytes from 807,403,520 to 25,559,040. This measures one synthetic worker run. The installed launcher, normal five-minute timer, longer sessions and representative archive budgets remain open.
+
 ## December 13, 2026 · Release idle inference sessions
 
 The worker starts a five-minute idle period after finishing a job. A pending request takes precedence over idle eviction. Source revocation still takes precedence over queued work. Once the verified session and its associated image vectors are dropped, the worker waits for a message without polling. The existing archive handle remains under host control. A later request loads the model again and rechecks the source. The first search after a long pause can therefore take longer.

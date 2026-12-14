@@ -103,7 +103,7 @@ fn cancellation_precedes_bundle_access_and_releases_admission() {
     }
 }
 
-fn compare(reference: &serde_json::Value, actual: &NativeVector) -> f64 {
+pub(super) fn compare(reference: &serde_json::Value, actual: &NativeVector) -> f64 {
     let values = reference.as_array().unwrap();
     assert_eq!(values.len(), 512);
     let mut delta = 0_f64;
@@ -192,16 +192,48 @@ fn synthetic_open_photo_parity() {
 
 #[test]
 fn jpeg_orientation_is_applied_before_rgb_conversion() {
-    let mut image = RgbImage::new(6, 3);
-    image.fill(123);
+    // Non-square and asymmetric so a flip cannot pass as a rotation.
+    let image = RgbImage::from_fn(6, 3, |x, y| {
+        image::Rgb([(x * 48) as u8, (y * 120) as u8, 100])
+    });
     let mut jpeg = Cursor::new(Vec::new());
     image.write_to(&mut jpeg, ImageFormat::Jpeg).unwrap();
-    let mut bytes = jpeg.into_inner();
-    assert_eq!(decode(&bytes).unwrap().dimensions(), (6, 3));
-    // EXIF orientation 6 (quarter turn), little-endian TIFF with one tag.
-    let exif=b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00";
-    bytes.splice(2..2, exif.iter().copied());
-    assert_eq!(decode(&bytes).unwrap().dimensions(), (3, 6));
+    let bytes = jpeg.into_inner();
+    // Compare to the decoded JPEG so compression is identical in every case.
+    let original = decode(&bytes).unwrap();
+    let (w, h) = original.dimensions();
+    assert_eq!((w, h), (6, 3));
+    let mut exif=*b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00";
+    for orientation in 1..=8 {
+        exif[28] = orientation;
+        let mut tagged = bytes.clone();
+        tagged.splice(2..2, exif);
+        let actual = decode(&tagged).unwrap();
+        assert_eq!(
+            actual.dimensions(),
+            if orientation >= 5 { (h, w) } else { (w, h) }
+        );
+        for (x, y, pixel) in original.enumerate_pixels() {
+            let rx = w - 1 - x;
+            let ry = h - 1 - y;
+            let (column, row) = match orientation {
+                1 => (x, y),
+                2 => (rx, y),
+                3 => (rx, ry),
+                4 => (x, ry),
+                5 => (y, x),
+                6 => (ry, x),
+                7 => (ry, rx),
+                8 => (y, rx),
+                _ => unreachable!(),
+            };
+            assert_eq!(
+                actual.get_pixel(column, row),
+                pixel,
+                "orientation {orientation} at {x},{y}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -363,22 +395,30 @@ fn large_worker_switches() {
     }
 }
 
-#[test]
-#[ignore = "requires the generated Open Photo oriented archive comparison and verified CPU bundle"]
-fn varied_archive_worker_parity() {
-    use std::{
-        sync::Arc,
-        time::{Duration, Instant},
-    };
+pub(super) fn check_pixels(
+    sources: &MediaSources,
+    token: &str,
+    member: &str,
+    index: usize,
+    case: &serde_json::Value,
+) {
+    let pixels = decode(&sources.native_photo(token, member, index).unwrap()).unwrap();
+    assert_eq!(case["width"], pixels.width());
+    assert_eq!(case["height"], pixels.height());
+    assert_eq!(
+        case["rgbSha256"],
+        format!("{:x}", Sha256::digest(pixels.as_raw()))
+    );
+}
+
+pub(super) fn reference_archive(kind: &str, names: &[&str]) -> (Fixture, Vec<serde_json::Value>) {
     let dir = PathBuf::from(std::env::var_os("OP_VARIETY_DIR").unwrap());
-    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
     let reference: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("reference.json")).unwrap()).unwrap();
-    assert_eq!(reference["kind"], "oriented-archive-v1");
+    assert_eq!(reference["kind"], kind);
     assert_eq!(reference["syntheticOnly"], true);
     assert_eq!(reference["key"], format!("{MODEL_KEY}:oriented-v2"));
     let cases = reference["cases"].as_array().unwrap();
-    let names = ["portrait.jpg", "wide.jpg", "alpha.png"];
     assert_eq!(cases.len(), names.len());
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, case) in names.iter().zip(cases) {
@@ -391,7 +431,22 @@ fn varied_archive_worker_parity() {
             .unwrap();
         zip.write_all(&bytes).unwrap();
     }
-    let archive = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+    (
+        Fixture::from_bytes(zip.finish().unwrap().into_inner()),
+        cases.clone(),
+    )
+}
+
+#[test]
+#[ignore = "requires the generated Open Photo oriented archive comparison and verified CPU bundle"]
+fn varied_archive_worker_parity() {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let names = ["portrait.jpg", "wide.jpg", "alpha.png"];
+    let (archive, cases) = reference_archive("oriented-archive-v1", &names);
     let sources = Arc::new(MediaSources::default());
     let token = archive.connect(&sources);
     let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
@@ -408,14 +463,7 @@ fn varied_archive_worker_parity() {
     };
     for (index, (name, case)) in names.iter().zip(cases).enumerate() {
         let member = format!("photos/{name}");
-        let pixels = decode(&sources.native_photo(&token, &member, index).unwrap()).unwrap();
-        assert_eq!(case["width"], pixels.width());
-        assert_eq!(case["height"], pixels.height());
-        assert_eq!(
-            case["rgbSha256"],
-            format!("{:x}", Sha256::digest(pixels.as_raw()))
-        );
-        drop(pixels);
+        check_pixels(&sources, &token, &member, index, &case);
         let start = Instant::now();
         let image = receive(worker.background_photo(&member, index).unwrap());
         let query = receive(worker.query(case["text"].as_str().unwrap()).unwrap());

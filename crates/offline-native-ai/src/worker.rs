@@ -454,6 +454,10 @@ impl PhotoTicket {
 }
 
 #[cfg(test)]
+#[path = "batch_tests.rs"]
+mod batch_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::Fixture;
