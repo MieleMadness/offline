@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.49.0 — Transfer feedback
+
+Run the [large history checks](HISTORY_BACKUPS.md#large-archive-checks). Both export and restore cancel after 24 MiB and retry from the beginning. Confirm the same target works, the canceled restore leaves no rows, progress increases to the expected total, and finalization is reported. The Windows test reads free space without filling the drive. Run `node scripts/check-preview-backup-browser.mjs` for the mocked restore controls, secret reset, retry and narrow layout. Check the unavailable, low quota and low drive branches with the storage guidance unit tests.
+
 ## v0.48.0 — Streaming backup and recovery
 
 Run the [large-archive checks](HISTORY_BACKUPS.md#large-archive-checks). At 24,000 records the backup must exceed 128 MiB. Exit the disposable restore host after staging eight pages. Confirm the profile is absent on restart and the same file restores without orphaned pages. Resume to 25,000 records and verify one oversize diagnostic. Confirm the original ZIP and backup hashes are unchanged.

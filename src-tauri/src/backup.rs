@@ -17,6 +17,45 @@ fn checked_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn available_bytes(directory: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(directory: *const u16, available: *mut u64,
+            total: *mut u64, free: *mut u64) -> i32;
+    }
+    let mut name: Vec<u16> = directory.as_os_str().encode_wide().collect();
+    if name.contains(&0) { return None; }
+    name.push(0);
+    let mut available = 0;
+    // SAFETY: the NUL-terminated directory and writable u64 live through
+    // this synchronous call. The two unused outputs are optional.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(name.as_ptr(), &mut available, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(available)
+}
+
+#[tauri::command]
+pub fn backup_free_bytes(app: tauri::AppHandle, path: Option<String>) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let directory = match path {
+            Some(file) => {
+                let target = Path::new(&file);
+                checked_path(target).ok()?;
+                target.parent()?.to_owned()
+            }
+            None => app.path().app_local_data_dir().ok()?,
+        };
+        available_bytes(&directory)
+    }
+    #[cfg(not(windows))]
+    { let _ = (app, path); None }
+}
+
 fn read_backup(path: &Path) -> Result<String, String> {
     checked_path(path)?;
     let input = File::open(path).map_err(|_| "The backup file could not be opened.".to_string())?;
@@ -294,6 +333,15 @@ pub fn end_backup_transfer(state: tauri::State<'_, BackupTransfers>, token: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn reports_space_for_an_existing_destination_without_creating_anything() {
+        let path = test_file("capacity");
+        assert!(available_bytes(path.parent().unwrap()).is_some());
+        assert!(!path.exists());
+        assert!(available_bytes(&path).is_none());
+    }
 
     fn test_file(suffix: &str) -> PathBuf {
         let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();

@@ -31,17 +31,18 @@ function parts(content: string) {
   return result;
 }
 
-type Reader = {stream: boolean; next: () => Promise<string | null>; finish: () => Promise<void>};
+type Reader = {stream: boolean; size: number; next: () => Promise<string | null>; finish: () => Promise<void>};
 const MAX_STREAM_FILE = 352 * 1024 * 1024;
 
-export async function withBackupReader<T>(path: string, read: (reader: Reader) => Promise<T>, signal?: AbortSignal) {
+export async function withBackupReader<T>(path: string, read: (reader: Reader) => Promise<T>, signal?: AbortSignal,
+  progress?: (offset:number, size:number) => void) {
   signal?.throwIfAborted();
   const [token, size, stream = false] = await invoke<[string, number, boolean]>("start_backup_transfer", {path, size: null});
   let offset = 0, closed = false;
   try {
     if (!Number.isSafeInteger(size) || size < 1 || size > (stream ? MAX_STREAM_FILE : MAX_FILE)) throw invalid();
     return await read({
-      stream,
+      stream, size,
       async next() {
         signal?.throwIfAborted();
         if (closed) throw invalid();
@@ -50,6 +51,8 @@ export async function withBackupReader<T>(path: string, read: (reader: Reader) =
         if (!Number.isSafeInteger(end) || end <= offset || end > size || end - offset > MAX_CHUNK ||
             end !== offset + byteLength(data)) throw invalid();
         offset = end;
+        progress?.(end, size);
+        signal?.throwIfAborted();
         return data;
       },
       async finish() {
@@ -75,7 +78,7 @@ export async function readContents(reader: Reader) {
 export function readBackupFile(path: string) { return withBackupReader(path, readContents); }
 
 export async function writeParts(path: string, produce: (send: (chunk: string) => Promise<void>) => Promise<void>,
-  signal?: AbortSignal, size?: number) {
+  signal?: AbortSignal, size?: number, progress?: (bytes:number, final:boolean) => void) {
   signal?.throwIfAborted();
   const stream = size === undefined;
   const [token, limit, streaming = false] = await invoke<[string, number, boolean]>("start_backup_transfer",
@@ -90,9 +93,11 @@ export async function writeParts(path: string, produce: (send: (chunk: string) =
       const [end] = await invoke<[number, string]>("transfer_backup_chunk", {token, offset, chunk});
       if (end !== offset + bytes) throw invalid();
       offset = end;
+      progress?.(end,false);
     });
     signal?.throwIfAborted();
     if (!offset || !stream && offset !== size) throw invalid();
+    progress?.(offset,true);
     await invoke("end_backup_transfer", {token, commit: true, ...(stream ? {length: offset} : {})});
     committed = true;
     return offset;
@@ -101,10 +106,13 @@ export async function writeParts(path: string, produce: (send: (chunk: string) =
   }
 }
 
-export async function saveBackupFile(path: string, content: string, signal?: AbortSignal) {
+export async function saveBackupFile(path: string, content: string, signal?: AbortSignal,
+  progress?: (bytes:number, final:boolean, size:number) => void) {
   signal?.throwIfAborted();
   const outgoing = parts(content);
+  const size = outgoing.at(-1)!.end;
   await writeParts(path, async send => {
     for (const {chunk} of outgoing) await send(chunk);
-  }, signal, outgoing.at(-1)!.end);
+  }, signal, size, (bytes,final) => progress?.(bytes,final,size));
+  return size;
 }

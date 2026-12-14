@@ -1,4 +1,7 @@
 import { useState, type FormEvent } from "react";
+import {TransferStatus,useTransfer} from "./TransferStatus";
+import {storageAdvice,type ReportTransfer} from "../transfer-progress";
+import {formatSize} from "../archive";
 import type { SelectedBackup } from "../workspace-file";
 import { open } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArchiveRestore, ArrowLeft, FileLock2, FolderOpen, Info, LockKeyhole } from "lucide-react";
@@ -6,7 +9,7 @@ import type { ImportedArchive } from "../social-model";
 
 export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }: {
   onCancel: () => void;
-  onRestore: (backup: SelectedBackup, secret: string, confirmedPreview: ImportedArchive | null) => Promise<void>;
+  onRestore: (backup: SelectedBackup, secret: string, confirmedPreview: ImportedArchive | null, signal: AbortSignal, report: ReportTransfer) => Promise<void>;
   getSessionPreview: (profileId: string) => ImportedArchive | null;
 }) {
   const [backup, setBackup] = useState<SelectedBackup | null>(null);
@@ -14,11 +17,16 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
   const [confirmedPreview, setConfirmedPreview] = useState<ImportedArchive | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const transfer = useTransfer();
+  const [space,setSpace] = useState("");
+  const [notice,setNotice] = useState("");
   const currentPreview = backup ? getSessionPreview(backup.profile.id) : null;
   const canReplace = !currentPreview || confirmedPreview === currentPreview;
 
   async function chooseFile() {
     if (busy) return;
+    let run: ReturnType<typeof transfer.start> | undefined;
+    setSpace(""); setNotice("");
     setBusy(true); setError(""); setBackup(null); setSecret(""); setConfirmedPreview(null);
     try {
       const path = await open({
@@ -26,25 +34,33 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
         filters: [{ name: "Offline encrypted backups", extensions: ["offlinevault"] }],
       });
       if (typeof path !== "string") return;
+      run = transfer.start("Reading backup…");
       const {selectBackupFile} = await import("../workspace-file");
-      setBackup(await selectBackupFile(path));
+      const selected = await selectBackupFile(path,run.signal,run.report);
+      run.report({stage:"Checking available storage…"});
+      const advice = await storageAdvice(null, selected.size && selected.size * 2);
+      run.signal.throwIfAborted();
+      setSpace(advice);
+      setBackup(selected);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message :
+      if (run?.signal.aborted) setNotice("Reading canceled. Choose a file to try again.");
+      else setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Could not read the encrypted backup.");
-    } finally { setBusy(false); }
+    } finally { run?.finish(); setBusy(false); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!backup || !secret || busy || !canReplace) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
+    setSecret("");
+    const run = transfer.start("Unlocking backup…");
     try {
-      await onRestore(backup, secret, confirmedPreview);
-      setSecret("");
+      await onRestore(backup,secret,confirmedPreview,run.signal,run.report);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The backup could not be restored.");
-      setSecret("");
-    } finally { setBusy(false); }
+      if (run.signal.aborted) setNotice("Restore canceled. Your library is unchanged. Enter your PIN or passphrase to try again.");
+      else setError(cause instanceof Error ? cause.message : "The backup could not be restored.");
+    } finally { run.finish(); setBusy(false); }
   }
 
   return <main className="soc-restore-page">
@@ -65,9 +81,13 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
         <button type="button" className="soc-primary" onClick={chooseFile} disabled={busy}>
           <FolderOpen size={17} aria-hidden="true"/>{busy && !backup ? "Reading backup…" : backup ? "Choose another backup" : "Choose backup file"}
         </button>
+        {transfer.status && !backup && <TransferStatus status={transfer.status} action="reading" cancel={transfer.cancel}/>}
+        {notice && <p role="status" className="soc-transfer-note">{notice}</p>}
         {backup && <form className="soc-restore-form" onSubmit={submit}>
           <div className="soc-restore-owner"><strong>{backup.profile.displayName}</strong>
             <span>{backup.recovery ? "Encrypted preview and history" : "Encrypted preview"} · {backup.snapshot.credential === "pin" ? "PIN" : "passphrase"} required</span></div>
+          <div className="soc-transfer-note">{backup.size && <strong>{formatSize(backup.size)} backup</strong>}
+            <span>{space} The estimate includes temporary encrypted data.</span></div>
           <label htmlFor="soc-recovery-secret">{backup.snapshot.credential === "pin" ? "Original PIN" : "Original passphrase"}</label>
           <input id="soc-recovery-secret" autoFocus type="password" required autoComplete="off"
             inputMode={backup.snapshot.credential === "pin" ? "numeric" : "text"}
@@ -87,6 +107,7 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
               Replace the current session preview
             </label>
           </>}
+          {transfer.status ? <TransferStatus status={transfer.status} action="restore" cancel={transfer.cancel}/> :
           <div className="soc-restore-actions">
             {currentPreview && <button type="button" className="soc-restore-back" disabled={busy} onClick={onCancel}>
               Keep current preview
@@ -95,7 +116,7 @@ export default function RestoreBackup({ onCancel, onRestore, getSessionPreview }
               <LockKeyhole size={17} aria-hidden="true"/>
               {busy ? "Verifying…" : currentPreview ? "Replace preview and restore" : "Verify and restore profile"}
             </button>
-          </div>
+          </div>}
           <p>Existing saved copies are never replaced. If this profile already exists without a saved copy, Offline can recover its saved archive.</p>
         </form>}
         {error && <div className="soc-restore-error" role="alert"><Info size={17} aria-hidden="true"/>{error}</div>}
