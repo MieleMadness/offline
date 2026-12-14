@@ -6,7 +6,7 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "photo_cache.rs"]
@@ -166,15 +166,31 @@ fn stream_search(
     Ok(())
 }
 
-fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Receiver<()>) {
+// Keep rapid follow-up searches warm without holding the model for the
+// remaining lifetime of an open archive. No timer runs without a model.
+const KEEP_WARM: Duration = Duration::from_secs(5 * 60);
+const REVOKE_POLL: Duration = Duration::from_millis(250);
+
+fn run(
+    sources: Arc<MediaSources>,
+    bundle: PathBuf,
+    slot: Slot,
+    wake: mpsc::Receiver<()>,
+    keep_warm: Duration,
+) {
     #[cfg(windows)]
     yield_to_interactive_work();
     let mut cache = photo_cache::PhotoCache::default();
     let mut engine: Option<PhotoSearch<'_>> = None;
+    let mut idle_since = Instant::now();
     loop {
-        match wake.recv_timeout(Duration::from_millis(250)) {
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+        if engine.is_some() {
+            match wake.recv_timeout(REVOKE_POLL) {
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        } else if wake.recv().is_err() {
+            break;
         }
         let (owner, job) = {
             let mut mailbox = slot.lock().expect("worker slot");
@@ -184,7 +200,11 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
         // through a checked token. Only the generation-bound image cache persists.
         // A concurrent switch invalidates this snapshot at the next check.
         cache.bind(&owner);
-        if sources.check_native(&owner.token).is_err() {
+        // A queued request takes precedence over optional idle eviction.
+        // Revocation always wins, including when a request is queued.
+        if sources.check_native(&owner.token).is_err()
+            || (job.is_none() && idle_since.elapsed() >= keep_warm)
+        {
             cache = photo_cache::PhotoCache::default();
             engine = None;
         } else if let Some(search) = &mut engine {
@@ -235,6 +255,8 @@ fn run(sources: Arc<MediaSources>, bundle: PathBuf, slot: Slot, wake: mpsc::Rece
                 .send(Ok(vector))
                 .map_err(|_| "Photo search closed".to_owned())
         })();
+        // Start the clock after the complete batch, including slow inference.
+        idle_since = Instant::now();
         if let Err(error) = result {
             let _ = job.reply.send(Err(error));
         }
@@ -261,6 +283,15 @@ impl PhotoWorker {
         token: String,
         bundle: PathBuf,
     ) -> Result<Self, String> {
+        Self::start_with_idle_timeout(sources, token, bundle, KEEP_WARM)
+    }
+
+    fn start_with_idle_timeout(
+        sources: Arc<MediaSources>,
+        token: String,
+        bundle: PathBuf,
+        keep_warm: Duration,
+    ) -> Result<Self, String> {
         sources.check_native(&token)?;
         let owner = Arc::new(Owner {
             sources,
@@ -273,7 +304,7 @@ impl PhotoWorker {
         let (wake, inbox) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("offline-photo".into())
-            .spawn(move || run(registry, bundle, worker_slot, inbox))
+            .spawn(move || run(registry, bundle, worker_slot, inbox, keep_warm))
             .map_err(|e| e.to_string())?;
         Ok(Self { owner, slot, wake })
     }
@@ -426,6 +457,67 @@ impl PhotoTicket {
 mod tests {
     use super::*;
     use crate::tests::Fixture;
+
+    #[test]
+    #[ignore = "generated archive and local CPU model, accelerated idle clock"]
+    fn idle_desktop_releases_and_reopens_the_same_archive() {
+        let sources = Arc::new(MediaSources::default());
+        let fixture = Fixture::create();
+        let token = fixture.connect(&sources);
+        let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+        let worker = PhotoWorker::start_with_idle_timeout(
+            sources.clone(),
+            token.clone(),
+            bundle,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let start = Instant::now();
+        let wait = || {
+            assert!(start.elapsed() < Duration::from_secs(240));
+            thread::sleep(Duration::from_millis(20));
+        };
+        let search = || {
+            let ticket = worker
+                .desktop_search("red", vec![("photos/0.png".into(), 0)].into())
+                .unwrap();
+            let receive = || loop {
+                if let Some(vector) = ticket.try_result().unwrap() {
+                    break vector;
+                }
+                wait();
+            };
+            let query = receive();
+            let image = receive();
+            (query, image)
+        };
+        let loads = LOADS.load(Ordering::Relaxed);
+        let encodes = ENCODED.load(Ordering::Relaxed);
+        let (query, image) = search();
+        assert!(crate::Lease::acquire().is_err());
+        assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+        assert_eq!(ENCODED.load(Ordering::Relaxed) - encodes, 1);
+        println!("first batch {:?}", start.elapsed());
+        let idle = Instant::now();
+        while crate::Lease::acquire().is_err() {
+            wait();
+        }
+        println!("released after {:?}", idle.elapsed());
+        sources.check_native(&token).unwrap();
+        let (reloaded_query, reloaded_image) = search();
+        assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 2);
+        assert_eq!(ENCODED.load(Ordering::Relaxed) - encodes, 2);
+        for (before, after) in [(query, reloaded_query), (image, reloaded_image)] {
+            for (a, b) in before.values().iter().zip(after.values()) {
+                assert!((a - b).abs() <= 1e-5);
+            }
+        }
+        sources.close_native(&token);
+        while crate::Lease::acquire().is_err() {
+            wait();
+        }
+        assert!(worker.query("blue").is_err());
+    }
 
     #[test]
     fn batch_finishes_without_polling_and_preserves_skips() {

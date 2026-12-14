@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 13, 2026 · Desktop model lifetime
+
+The optional worker now releases inactive model sessions and suspends its idle checks until new work arrives. The [generated model reload check](NATIVE_PHOTO_ADAPTER.md) passed. Installed acceptance and sustained resource validation remain open.
+
 ## December 13, 2026 · Desktop worker progress
 
 The optional launcher now uses [one worker request per comparison](NATIVE_PHOTO_ADAPTER.md). Installed acceptance and sustained resource checks remain open.

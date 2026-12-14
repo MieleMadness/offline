@@ -1,5 +1,13 @@
 # Offline native photo search adapter
 
+## December 13, 2026 · Release idle inference sessions
+
+The worker starts a five-minute idle period after finishing a job. A pending request takes precedence over idle eviction. Source revocation still takes precedence over queued work. Once the verified session and its associated image vectors are dropped, the worker waits for a message without polling. The existing archive handle remains under host control. A later request loads the model again and rechecks the source. The first search after a long pause can therefore take longer.
+
+Eleven focused tests, Clippy and the optional desktop launcher build passed. The separate `idle_desktop_releases_and_reopens_the_same_archive` CPU test used the same code path with a two-second timeout. The first batch took 33.73 s. The single-session lease became available after 2.17 s idle. A second batch reloaded the model and recomputed the embedding. The two 512-component image and query vectors matched their earlier results within 1e-5. Closing the source still prevented reuse. The full check took 75.07 s. This verifies the session lifetime. OS memory reclamation and a full five-minute installed idle check remain unmeasured.
+
+The separate generated desktop dispatcher test finished in 131.26 s under the existing 300 s limit alongside Open Photo CPU work and Windows 4K playback. Seven identical 24 MP PNGs ranked in 43.15 s, with an unreadable eighth entry skipped. Changing the query took 1.20 s. Three different smaller images took 55.71 s and 1.00 s on repeat. Returning to the initial source required new image inference. Cancellation and archive isolation passed.
+
 ## December 13, 2026 · One ticket per comparison
 
 A single request carries a verified archive generation, query and host-selected list of up to eight entries. The existing worker returns the query vector and up to eight ordered image results through the ticket. No pixel buffers cross the channel. The host drains ready results, scores them and returns only progress or final matches. A slow renderer no longer delays the next photo. Cancellation and source checks happen before reading and before delivery. An unreadable member keeps its position. A graph failure ends the batch. Archive switching and cancellation still discard obsolete results.

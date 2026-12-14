@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Desktop search memory
+
+- Release the optional desktop model and in-memory image cache after five idle minutes. Keep an open archive connected and reload on demand.
+
 ## Unreleased · Desktop photo comparison
 
 - Compare the selected photos sequentially on the worker without a round trip to the interface between images. Reduce progress checks during long operations and interrupt the wait on Stop or a change of archive.

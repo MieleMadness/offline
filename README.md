@@ -1,5 +1,7 @@
 # Offline
 
+The optional desktop photo search keeps its model warm between nearby searches. After five minutes of inactivity it frees the model and cached image vectors. The next search reloads the model automatically.
+
 Photo comparisons in the optional desktop launcher continue on a dedicated worker even when the window is busy. You can stop a search while waiting for progress.
 
 When you change your search in the [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md), Offline can reuse results for up to eight identical photo files in the current ZIP. It checks each file again and keeps the image vectors in memory only. Switching archives clears them.
