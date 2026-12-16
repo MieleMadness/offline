@@ -1,6 +1,6 @@
 # Offline
 
-In the optional native photo search, Stop can cancel a known search while a progress reply is pending. A new search may wait for the current model calculation to finish.
+In the optional desktop photo search, Stop interrupts the current model calculation so you can start a new search sooner. If the model is loading or a photo is being read or decoded, the worker checks for cancellation after that step.
 
 The optional desktop photo search keeps its model warm between nearby searches. After five minutes of inactivity it frees the model and cached image vectors. The next search reloads the model automatically.
 

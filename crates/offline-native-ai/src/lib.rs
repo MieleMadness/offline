@@ -3,7 +3,7 @@ mod desktop;
 pub use desktop::DesktopPhotos;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits, RgbImage};
 use miele_photo_ai_core::{MODEL_KEY, OUTPUT_DIMENSIONS};
-use miele_photo_ai_native::{Checkpoint, Session, SessionOptions};
+use miele_photo_ai_native::{Checkpoint, InferenceRun, Session, SessionOptions};
 use offline_lib::native_host::{validate_native_query, MediaSources};
 use std::{
     io::Cursor,
@@ -135,10 +135,18 @@ impl<'a> PhotoSearch<'a> {
     pub fn query(
         &mut self,
         text: &str,
+        check: impl FnMut(Checkpoint) -> Result<(), String>,
+    ) -> Result<NativeVector, String> {
+        self.query_with_run(text, None, check)
+    }
+    fn query_with_run(
+        &mut self,
+        text: &str,
+        run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
         validate_native_query(text)?;
-        let vector = self.session.query_checked(text, |point| {
+        let vector = self.session.query_with_run(text, run, |point| {
             check(point)?;
             self.sources.check_native(&self.token)
         })?;
@@ -151,7 +159,7 @@ impl<'a> PhotoSearch<'a> {
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
         let rgb = self.prepare_photo(member, index, &mut check)?;
-        self.encode_photo(rgb, check)
+        self.encode_photo(rgb, None, check)
     }
 
     fn prepare_photo(
@@ -170,14 +178,19 @@ impl<'a> PhotoSearch<'a> {
     fn encode_photo(
         &mut self,
         rgb: RgbImage,
+        run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
-        let vector =
-            self.session
-                .image_rgb_checked(rgb.width(), rgb.height(), rgb.as_raw(), |point| {
-                    check(point)?;
-                    self.sources.check_native(&self.token)
-                })?;
+        let vector = self.session.image_rgb_with_run(
+            rgb.width(),
+            rgb.height(),
+            rgb.as_raw(),
+            run,
+            |point| {
+                check(point)?;
+                self.sources.check_native(&self.token)
+            },
+        )?;
         NativeVector::new(vector)
     }
 }

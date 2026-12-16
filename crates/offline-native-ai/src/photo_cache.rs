@@ -78,6 +78,7 @@ mod tests {
                 sources: Arc::new(MediaSources::default()),
                 token: "same".into(),
                 stopped: AtomicBool::new(false),
+                active: Default::default(),
             })
         };
         let mut cache = PhotoCache::default();

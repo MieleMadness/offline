@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · Faster search restarts
+
+The optional desktop worker can [interrupt an active model calculation](NATIVE_PHOTO_ADAPTER.md) and reuse its session for the next search. The loaded and unloaded CPU trials, repeated restarts and eight-photo reference comparison passed. Installed responsiveness, representative archives and resource acceptance remain open.
+
 ## December 15, 2026 · Cancellation under load
 
 [Stop and retry tests](NATIVE_PHOTO_ADAPTER.md) passed under concurrent CPU work. Stop can interrupt a pending poll. A running model call can still delay a retry. Keep installed responsiveness and representative use open.

@@ -285,14 +285,20 @@ fn process_cpu() -> Duration {
     Duration::from_nanos((ticks(kernel) + ticks(user)) * 100)
 }
 
+pub(super) fn observe_interruption(error: &str) {
+    if error.to_ascii_lowercase().contains("terminat") {
+        cancellation_tests::record(cancellation_tests::Event::Interrupted);
+    }
+}
+
 // Only synthetic test jobs reach this clock. Report intervals without paths,
 // source tokens or query text. The worker starts each request with a fresh clock.
 pub(super) fn measure(clock: &std::cell::Cell<Instant>, point: miele_photo_ai_native::Checkpoint) {
     use miele_photo_ai_native::Checkpoint::*;
-    if matches!(point, Vision | VisionFinished) {
-        if let Some(tx) = cancellation_tests::EVENTS.get() {
-            let _ = tx.send((point, Instant::now()));
-        }
+    match point {
+        Vision => cancellation_tests::record(cancellation_tests::Event::Vision),
+        VisionFinished => cancellation_tests::record(cancellation_tests::Event::VisionFinished),
+        _ => {}
     }
     let phase = match point {
         Ready => "load",

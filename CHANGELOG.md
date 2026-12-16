@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Faster photo search restarts
+
+- Interrupt a running model calculation when you stop a search, change archives or close the active source in the optional desktop launcher. A delayed Stop for an older search leaves the new search running.
+
 ## Unreleased · Native search cancellation
 
 - Send Stop during a pending progress request and ignore late results or errors from that request.

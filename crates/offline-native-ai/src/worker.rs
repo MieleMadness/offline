@@ -31,13 +31,58 @@ struct Request {
     reply: mpsc::Sender<Output>,
 }
 
+// Only the worker keeps the run alive. A finished job cannot keep ORT resources
+// resident through a slow poll, and a late Stop cannot affect a newer ticket.
+struct ActiveRun {
+    ticket: Arc<AtomicBool>,
+    run: std::sync::Weak<super::InferenceRun>,
+}
+
 struct Owner {
     sources: Arc<MediaSources>,
     token: String,
     stopped: AtomicBool,
+    active: Mutex<Option<ActiveRun>>,
 }
 
 impl Owner {
+    fn begin_run(&self, ticket: &Arc<AtomicBool>) -> Result<Arc<super::InferenceRun>, String> {
+        let run = Arc::new(super::InferenceRun::new()?);
+        *self.active.lock().map_err(|_| "Photo worker stopped")? = Some(ActiveRun {
+            ticket: ticket.clone(),
+            run: Arc::downgrade(&run),
+        });
+        // Stop can precede registration. Recheck after publishing the handle.
+        self.check(ticket)?;
+        Ok(run)
+    }
+
+    fn interrupt(&self, ticket: Option<&Arc<AtomicBool>>) {
+        let Ok(mut active) = self.active.lock() else {
+            return;
+        };
+        if let Some(ticket) = ticket {
+            if !active
+                .as_ref()
+                .is_some_and(|job| Arc::ptr_eq(ticket, &job.ticket))
+            {
+                return;
+            }
+        }
+        let job = active.take();
+        drop(active);
+        if let Some(run) = job.and_then(|job| job.run.upgrade()) {
+            // Cancellation flags and source checks still discard late results
+            // if the runtime cannot interrupt an operator.
+            let _ = run.terminate();
+        }
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.interrupt(None);
+    }
+
     fn check(&self, cancelled: &AtomicBool) -> Result<(), String> {
         if self.stopped.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire) {
             return Err("Native photo search cancelled".into());
@@ -248,14 +293,17 @@ fn run(
                 Input::Query(text) => search.query(&text, check),
                 Input::Photo(member, index) => search.photo(&member, index, check),
                 Input::DesktopSearch(text, members) => {
-                    let query = search.query(&text, check)?;
+                    let run = owner.begin_run(&job.cancelled)?;
+                    let query = search.query_with_run(&text, Some(&run), check)?;
                     let active = || owner.check(&job.cancelled);
                     return stream_search(query, &members, &job.reply, active, |member, index| {
                         // Read through the registered handle even for a cache hit.
                         let bytes = sources
                             .native_photo(&owner.token, member, index)
                             .map_err(|_| UNREADABLE)?;
-                        cache.resolve(bytes, active, |rgb| search.encode_photo(rgb, check))
+                        cache.resolve(bytes, active, |rgb| {
+                            search.encode_photo(rgb, Some(&run), check)
+                        })
                     });
                 }
                 Input::BackgroundPhoto(member, index) => {
@@ -264,7 +312,7 @@ fn run(
                         search.query(text, |_| job.owner.check(cancelled))
                     });
                     job.owner.check(&job.cancelled)?;
-                    search.encode_photo(rgb, check)
+                    search.encode_photo(rgb, None, check)
                 }
             }?;
             job.reply
@@ -274,6 +322,8 @@ fn run(
         // Start the clock after the complete batch, including slow inference.
         idle_since = Instant::now();
         if let Err(error) = result {
+            #[cfg(test)]
+            batch_tests::observe_interruption(&error);
             let _ = job.reply.send(Err(error));
         }
     }
@@ -289,7 +339,7 @@ pub struct PhotoWorker {
 
 impl Drop for PhotoWorker {
     fn drop(&mut self) {
-        self.owner.stopped.store(true, Ordering::Release);
+        self.owner.stop();
     }
 }
 
@@ -329,6 +379,7 @@ impl PhotoWorker {
             sources,
             token,
             stopped: AtomicBool::new(false),
+            active: Mutex::new(None),
         });
         let slot = mailbox(&owner);
         let worker_slot = slot.clone();
@@ -350,12 +401,13 @@ impl PhotoWorker {
                 .slot
                 .lock()
                 .map_err(|_| "Native photo worker stopped")?;
-            self.owner.stopped.store(true, Ordering::Release);
+            self.owner.stop();
             mailbox.pending.take();
             self.owner = Arc::new(Owner {
                 sources: self.owner.sources.clone(),
                 token,
                 stopped: AtomicBool::new(false),
+                active: Mutex::new(None),
             });
             mailbox.owner = self.owner.clone();
         }
@@ -459,7 +511,7 @@ impl PhotoWorker {
     }
 }
 
-/// Poll until a result or error. Drop the ticket to cancel at the next checkpoint.
+/// Drop cancels the ticket and asks any active desktop graph to stop.
 pub struct PhotoTicket {
     owner: Arc<Owner>,
     cancelled: Arc<AtomicBool>,
@@ -469,6 +521,7 @@ pub struct PhotoTicket {
 impl Drop for PhotoTicket {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.owner.interrupt(Some(&self.cancelled));
     }
 }
 
@@ -622,6 +675,39 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_ticket_cannot_detach_the_current_interrupt_handle() {
+        let source = Fixture::create();
+        let sources = Arc::new(MediaSources::default());
+        let token = source.connect(&sources);
+        let current = Arc::new(AtomicBool::new(false));
+        let owner = Arc::new(Owner {
+            sources,
+            token,
+            stopped: AtomicBool::new(false),
+            active: Mutex::new(Some(ActiveRun {
+                ticket: current.clone(),
+                run: std::sync::Weak::new(),
+            })),
+        });
+        let (_, result) = mpsc::channel();
+        drop(PhotoTicket {
+            owner: owner.clone(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            result,
+        });
+        assert!(owner.active.lock().unwrap().is_some());
+        let (_, result) = mpsc::channel();
+        drop(PhotoTicket {
+            owner: owner.clone(),
+            cancelled: current.clone(),
+            result,
+        });
+        assert!(owner.active.lock().unwrap().is_none());
+        assert!(current.load(Ordering::Acquire));
+        owner.sources.close_native(&owner.token);
+    }
+
+    #[test]
     fn bounded_queue_cancellation_and_stale_delivery() {
         let f = Fixture::create();
         let sources = Arc::new(MediaSources::default());
@@ -630,6 +716,7 @@ mod tests {
             sources,
             token,
             stopped: AtomicBool::new(false),
+            active: Mutex::new(None),
         });
         let (wake, _inbox) = mpsc::sync_channel(1);
         let mut worker = PhotoWorker {

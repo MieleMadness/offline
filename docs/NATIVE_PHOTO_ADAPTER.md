@@ -1,5 +1,35 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · Interrupting active searches
+
+The optional desktop worker uses one interrupt handle per search with the shared native library 0.1.2. Stop, source changes and worker shutdown can interrupt a running query, vision or image-text calculation. Each replacement uses a fresh handle on the warm session. A late Stop must match the current ticket before it can take that handle. Cancellation flags and source checks still protect result delivery if interruption fails. Model loading, ZIP reads and decoding still use checkpoints.
+
+### Native CPU timings
+
+Restart measures from Stop to the start of image inference for the replacement. It includes cancelling a queued request, running the new query and preparing the photo. The switch column includes completion of a new search on a different ZIP. See the December 15 procedure below for the test inputs and commands. Each cell is a single local release-mode observation. The previous restart column is from December 15. Timing excludes WebView transport and rendering.
+
+| CPU threads | Competing hash workers | Previous restart | New restart | Stop to interruption | Switch to ranked result | Close to model release | Native poll p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 2 | 26.51 s | 1.516 s | 74 ms | 23.82 s | 658 ms | 47.5 µs |
+| 2 | 2 | 13.98 s | 0.777 s | 34 ms | 11.53 s | 550 ms | 42.6 µs |
+| 4 | 2 | 11.53 s | 0.705 s | 39 ms | 7.82 s | 442 ms | 41.3 µs |
+| 1 | 0 | 20.47 s | 1.091 s | 173 ms | 17.06 s | 507 ms | 37.1 µs |
+| 2 | 0 | 10.73 s | 0.651 s | 74 ms | 8.69 s | 428 ms | 36.6 µs |
+| 4 | 0 | 5.07 s | 0.520 s | 39 ms | 5.22 s | 430 ms | 38.2 µs |
+
+Across the default loaded trial and three additional fresh processes, restart times were 1.516, 2.276, 1.451 and 1.555 s (median 1.54 s). The previous single observation was 26.51 s. The cancelled calculation stopped in 25–85 ms. Most of the remaining delay came from the new query and preparing the photo. These timings describe one machine.
+
+### Regression tests
+
+The dispatcher test now requires actual model interruptions on Stop, switch and close. It checks the replacement ZIP's reference score and rejects stale tickets. A separate same-archive test drops an obsolete ticket during a new search, then interrupts the same 25 MP photo six times after delays of 40–500 ms. Replacement image inference began in 1.07–1.59 s. There was one model load, one completed image encode and a cache hit with matching vectors.
+
+The eight-photo comparison passed all eight queries with a maximum absolute vector difference of 5.56 × 10⁻¹⁷ or less. The first pass took 125.23 s and the next seven took 0.90–1.23 s each. The model was released after the shortened test idle period. These synthetic checks leave installed responsiveness, representative archives and resource limits open. The one-thread default, model and saved indexes are unchanged.
+
+With the same verified bundle and generated batch as the timing test, run each check separately.
+
+    cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib repeated_same_archive_restarts -- --ignored --nocapture --test-threads=1
+    cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib full_batch_archive_parity -- --ignored --nocapture --test-threads=1
+
 ## December 15, 2026 · Stop and retry during CPU inference
 
 The frontend can now send Stop while a poll is in flight. Once it knows the ticket ID, it races the poll against the abort signal and removes the listener on settlement. Cleanup cancels the original ticket once. A delayed poll can complete or fail without changing the next search. Before the initial start reply, the frontend still needs the ticket ID to cancel safely.
@@ -159,7 +189,7 @@ The loader checks model files on first use. In Local AI search choose Search ima
 
 The host selects up to eight JPEG or PNG entries using the registered archive and exact ZIP indices. Input limits remain 4 MiB and 25 megapixels per image. The webview submits a query and polls one job at 200 ms intervals with one outstanding request. Each poll advances at most one result. Images that cannot be read or decoded count as skipped. Inference errors end the comparison. Only the ranked member names, scores, progress and skipped count go to the UI.
 
-Stop drops the ticket. A graph already in flight can finish before observing cancellation. A closed source revokes the ticket and clears the job. An immediate switch can reuse the thread. Without a new source the idle loop releases the graphs. Reloading the main webview revokes all sources and drops the provider's active session. Windows lowers the dedicated worker thread from normal to below normal where available. Other priorities are preserved.
+Stop drops the ticket and requests termination of the active desktop graph. The worker still checks for cancellation between steps. A closed source revokes the ticket and clears the job. An immediate switch can reuse the thread. Without a new source the idle loop releases the graphs. Reloading the main webview revokes all sources and drops the provider's active session. Windows lowers the dedicated worker thread from normal to below normal where available. Other priorities are preserved.
 
 ### Verification
 
@@ -239,7 +269,7 @@ This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleM
 
 ## Reproduce with synthetic inputs
 
-The shared sources are unpublished. The two package trees are pinned at Open Photo commit `97670100cf46894288837c40f76fa18a031d7f8b`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
+The shared sources are unpublished. The two package trees are pinned at Open Photo commit `9df10b02d3514f9e85f8181481790043bf3b6dd4`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo/0.1.2` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
 
 Use a local checkout or full Git mirror containing the pinned commit, Rust 1.92 or newer, the cached Windows dependencies and the previously approved Open Photo Gemma test bundle. The test bundle is the directory containing the pinned tokenizer and ONNX assets. For a new reference, run in Open Photo's build environment with a fresh report path outside the model directory.
 

@@ -1,16 +1,31 @@
 //! Generated ZIP only. Run in a dedicated process to isolate the model lease.
 use super::*;
 use crate::{tests::Fixture, DesktopPhotos, NativeVector};
-use miele_photo_ai_native::Checkpoint;
 use offline_lib::desktop_photos::{dispatch, PhotoProvider, Reply, Request};
 use sha2::{Digest, Sha256};
-use std::{
-    io::{Cursor, Write},
-    sync::OnceLock,
-};
+use std::io::{Cursor, Write};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-pub(super) static EVENTS: OnceLock<mpsc::Sender<(Checkpoint, Instant)>> = OnceLock::new();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Event {
+    Vision,
+    VisionFinished,
+    Interrupted,
+}
+
+static EVENTS: Mutex<Option<mpsc::Sender<(Event, Instant)>>> = Mutex::new(None);
+
+fn observe_graphs() -> mpsc::Receiver<(Event, Instant)> {
+    let (tx, rx) = mpsc::channel();
+    *EVENTS.lock().unwrap() = Some(tx);
+    rx
+}
+
+pub(super) fn record(event: Event) {
+    if let Some(tx) = EVENTS.lock().unwrap().as_ref() {
+        let _ = tx.send((event, Instant::now()));
+    }
+}
 
 #[test]
 #[ignore = "verified CPU bundle and generated eight-photo reference, real in-flight cancellation"]
@@ -39,8 +54,7 @@ fn cancellation_under_load() {
     });
     sources.close_native(&input);
     let [a, b] = archives.each_ref().map(|archive| archive.connect(&sources));
-    let (tx, rx) = mpsc::channel();
-    EVENTS.set(tx).unwrap();
+    let rx = observe_graphs();
     let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
     let worker = PhotoWorker::start_with_options(
         sources.clone(),
@@ -119,7 +133,7 @@ fn cancellation_under_load() {
         println!("threads {threads} hashers {load}");
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut polls = Vec::new();
-        let mut observe = |token: &str, id: &str, expected: Checkpoint| loop {
+        let mut observe = |token: &str, id: &str, expected: Event| loop {
             assert!(Instant::now() < deadline);
             let at = Instant::now();
             assert!(matches!(
@@ -133,7 +147,7 @@ fn cancellation_under_load() {
             }
         };
         let first = start(&a, 7);
-        observe(&a, &first, Checkpoint::Vision);
+        observe(&a, &first, Event::Vision);
         thread::sleep(Duration::from_millis(250));
         let stop_at = Instant::now();
         cancel(&first);
@@ -141,8 +155,8 @@ fn cancellation_under_load() {
         cancel(&queued);
         let retry = start(&a, 2);
         cancel(&first);
-        let end = observe(&a, &retry, Checkpoint::VisionFinished);
-        let retry_vision = observe(&a, &retry, Checkpoint::Vision);
+        let end = observe(&a, &retry, Event::Interrupted);
+        let retry_vision = observe(&a, &retry, Event::Vision);
         println!(
             "stop to graph end {:?}, retry vision {:?}",
             end.duration_since(stop_at),
@@ -153,13 +167,13 @@ fn cancellation_under_load() {
         let switched = Instant::now();
         let current = start(&b, 0);
         assert!(poll(&a, &retry).is_err());
-        assert!(observe(&b, &current, Checkpoint::VisionFinished) > switched);
-        let resumed = observe(&b, &current, Checkpoint::Vision);
+        assert!(observe(&b, &current, Event::Interrupted) > switched);
+        let resumed = observe(&b, &current, Event::Vision);
         println!(
             "switch to new vision {:?}",
             resumed.duration_since(switched)
         );
-        observe(&b, &current, Checkpoint::VisionFinished);
+        observe(&b, &current, Event::VisionFinished);
         loop {
             assert!(Instant::now() < deadline);
             match poll(&b, &current).unwrap() {
@@ -186,7 +200,7 @@ fn cancellation_under_load() {
             }
         }
         let closing = start(&a, 7);
-        observe(&a, &closing, Checkpoint::Vision);
+        observe(&a, &closing, Event::Vision);
         thread::sleep(Duration::from_millis(250));
         let closed = Instant::now();
         sources.close_native(&a);
@@ -194,7 +208,7 @@ fn cancellation_under_load() {
         assert!(poll(&a, &closing).is_err());
         println!("close returned {:?}", closed.elapsed());
         let (point, time) = rx.recv_timeout(Duration::from_secs(90)).unwrap();
-        assert_eq!(point, Checkpoint::VisionFinished);
+        assert_eq!(point, Event::Interrupted);
         assert!(time > closed);
         while crate::ACTIVE.load(Ordering::Acquire) {
             assert!(Instant::now() < deadline);
@@ -213,4 +227,79 @@ fn cancellation_under_load() {
         sources.close_native(&b);
         memory("after revocation");
     });
+}
+
+#[test]
+#[ignore = "verified CPU bundle and generated eight-photo reference, repeated same-source retries"]
+fn repeated_same_archive_restarts() {
+    let (archive, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let token = archive.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let events = observe_graphs();
+    let loads = LOADS.load(Ordering::Relaxed);
+    let encoded = ENCODED.load(Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let event = |expected| {
+        let (observed, at) = events
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        assert_eq!(observed, expected);
+        at
+    };
+    let receive = |ticket: &PhotoTicket| loop {
+        assert!(Instant::now() < deadline);
+        if let Some(value) = ticket.try_result().unwrap() {
+            break value;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let start = |index: usize| {
+        worker
+            .desktop_search(
+                cases[index]["text"].as_str().unwrap(),
+                vec![(format!("photos/{}", NAMES[7]), 7)].into(),
+            )
+            .unwrap()
+    };
+
+    // Leave a finished ticket alive until the replacement is already running.
+    let old = worker.query(cases[0]["text"].as_str().unwrap()).unwrap();
+    compare(&cases[0]["query"], &receive(&old));
+    let mut ticket = start(0);
+    event(Event::Vision);
+    drop(old);
+    for (i, delay) in [40, 125, 250, 500, 250, 125].into_iter().enumerate() {
+        thread::sleep(Duration::from_millis(delay));
+        let stopped = Instant::now();
+        drop(ticket);
+        ticket = start(i + 1);
+        let interrupted = event(Event::Interrupted);
+        let next = event(Event::Vision);
+        assert!(interrupted >= stopped);
+        assert_eq!(ENCODED.load(Ordering::Relaxed), encoded);
+        println!(
+            "retry {} interruption {:?} next vision {:?}",
+            i + 1,
+            interrupted - stopped,
+            next - stopped
+        );
+    }
+    event(Event::VisionFinished);
+    compare(&cases[6]["query"], &receive(&ticket));
+    compare(&cases[7]["image"], &receive(&ticket));
+    let cached = start(7);
+    drop(ticket);
+    compare(&cases[7]["query"], &receive(&cached));
+    compare(&cases[7]["image"], &receive(&cached));
+    assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+    assert_eq!(ENCODED.load(Ordering::Relaxed) - encoded, 1);
+    assert!(events.try_recv().is_err());
+    sources.close_native(&token);
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
+    memory("after restarts");
 }
