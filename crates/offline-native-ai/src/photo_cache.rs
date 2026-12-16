@@ -11,7 +11,29 @@ use std::{
 #[derive(Default)]
 pub(super) struct PhotoCache {
     owner: Weak<Owner>,
-    entries: VecDeque<([u8; 32], NativeVector)>,
+    entries: VecDeque<CachedPhoto>,
+}
+
+struct CachedPhoto {
+    file: [u8; 32],
+    pixels: [u8; 32],
+    vector: NativeVector,
+}
+
+// Hash the exact oriented input to the shared encoder. Width and height matter
+// even for identical byte sequences. Check for Stop during large (75 MB) reads.
+fn pixel_key(
+    rgb: &image::RgbImage,
+    check: &impl Fn() -> Result<(), String>,
+) -> Result<[u8; 32], String> {
+    let mut hash = Sha256::new();
+    hash.update(rgb.width().to_le_bytes());
+    hash.update(rgb.height().to_le_bytes());
+    for chunk in rgb.as_raw().chunks(4 * 1024 * 1024) {
+        hash.update(chunk);
+        check()?;
+    }
+    Ok(hash.finalize().into())
 }
 
 #[cfg(test)]
@@ -33,22 +55,34 @@ impl PhotoCache {
         encode: impl FnOnce(image::RgbImage) -> Output,
     ) -> Output {
         check()?;
-        let key: [u8; 32] = Sha256::digest(bytes.as_ref()).into();
+        let file: [u8; 32] = Sha256::digest(bytes.as_ref()).into();
         check()?;
-        if let Some((_, cached)) = self.entries.iter().find(|(digest, _)| *digest == key) {
-            return Ok(NativeVector(cached.0));
+        if let Some(cached) = self.entries.iter().find(|entry| entry.file == file) {
+            return Ok(NativeVector(cached.vector.0));
         }
         let rgb = crate::decode(bytes.as_ref()).map_err(|_| UNREADABLE)?;
         drop(bytes);
         check()?;
-        let result = encode(rgb)?;
-        check()?;
-        #[cfg(test)]
-        ENCODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let pixels = pixel_key(&rgb, &check)?;
+        let result = if let Some(cached) = self.entries.iter().find(|entry| entry.pixels == pixels)
+        {
+            // Remember the second file too, so future searches skip its decode.
+            NativeVector(cached.vector.0)
+        } else {
+            let vector = encode(rgb)?;
+            check()?;
+            #[cfg(test)]
+            ENCODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vector
+        };
         if self.entries.len() == LIMIT {
             self.entries.pop_front();
         }
-        self.entries.push_back((key, NativeVector(result.0)));
+        self.entries.push_back(CachedPhoto {
+            file,
+            pixels,
+            vector: NativeVector(result.0),
+        });
         Ok(result)
     }
 }
@@ -113,6 +147,51 @@ mod tests {
     }
 
     #[test]
+    fn metadata_reuses_pixels_but_orientation_does_not() {
+        let rgb = image::RgbImage::from_fn(6, 3, |x, y| {
+            image::Rgb([(40 * x) as u8, (90 * y) as u8, 30])
+        });
+        let mut jpeg = Cursor::new(Vec::new());
+        rgb.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let original = jpeg.into_inner();
+        let mut commented = original.clone();
+        commented.splice(2..2, *b"\xff\xfe\x00\x03x");
+        let mut flipped = original.clone();
+        flipped.splice(2..2, *b"\xff\xe1\x00\x22Exif\x00\x00II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00");
+
+        let mut cache = PhotoCache::default();
+        let first = cache.resolve(&original, || Ok(()), encode).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 4 {
+                Err("stopped".into())
+            } else {
+                Ok(())
+            }
+        };
+        assert!(cache.resolve(&commented, cancel, |_| panic!()).is_err());
+        assert_eq!(cache.entries.len(), 1);
+        let copy = cache
+            .resolve(&commented, || Ok(()), |_| panic!("duplicate encoded"))
+            .unwrap();
+        assert_eq!(copy.values(), first.values());
+        assert_eq!(cache.entries.len(), 2);
+        let other = cache.resolve(&flipped, || Ok(()), encode).unwrap();
+        assert_ne!(other.values(), first.values());
+    }
+
+    #[test]
+    fn pixel_identity_includes_dimensions_and_every_channel() {
+        let key = |rgb: &image::RgbImage| pixel_key(rgb, &|| Ok(())).unwrap();
+        let mut rgb = image::RgbImage::new(3, 2);
+        let original = key(&rgb);
+        assert_ne!(original, key(&image::RgbImage::new(2, 3)));
+        rgb.get_pixel_mut(2, 1)[2] = 1;
+        assert_ne!(original, key(&rgb));
+    }
+
+    #[test]
     fn refuses_cancelled_results_and_bounds_cached_embeddings() {
         let mut cache = PhotoCache::default();
         let cancelled = std::cell::Cell::new(false);
@@ -135,6 +214,6 @@ mod tests {
             cache.resolve(image(i as u8), || Ok(()), encode).unwrap();
         }
         assert_eq!(cache.entries.len(), LIMIT);
-        assert_eq!(cache.entries.front().unwrap().1.values()[0], 1.);
+        assert_eq!(cache.entries.front().unwrap().vector.values()[0], 1.);
     }
 }

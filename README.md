@@ -8,7 +8,7 @@ The optional desktop photo search keeps its model warm between nearby searches. 
 
 Photo comparisons in the optional desktop launcher continue on a dedicated worker even when the window is busy. You can stop a search while waiting for progress.
 
-When you change your search in the [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md), Offline can reuse results for up to eight identical photo files in the current ZIP. It checks each file again and keeps the image vectors in memory only. Switching archives clears them.
+The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) reads large ZIP directories in blocks. It can skip repeated image analysis even on the first search when files have the same dimensions and pixels after orientation. Each file keeps its own place in the results. Offline checks each file again and keeps up to eight image vectors in memory only. Switching archives clears them.
 
 The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) connects **Local AI search → Search images in ZIP** to the native CPU worker. It checks up to eight JPEG or PNG photos from the active archive. You can see progress, stop and retry without installing Ollama. The standard launcher keeps its existing providers.
 

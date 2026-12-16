@@ -1,5 +1,41 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · Avoiding redundant first-search work
+
+A synthetic Open Photo CPU profile attributed about 92% of timed vision kernel work to quantized matrix multiplication and attention. Matching all of the model input lets Offline skip that work for copies while keeping every file in its original result position.
+
+1. The worker still reads every member through the registered ZIP. An identical file hash skips both decoding and inference.
+2. A different file must pass the same image checks and orientation handling. The worker hashes width and height as little-endian u32 values followed by every oriented RGB8 byte. It checks for cancellation after each block of up to 4 MiB.
+3. A matching SHA-256 digest reuses the successful vector and records the new file hash. Other photos run the model normally. The cache still holds at most eight file entries within the current source generation. It retains no decoded pixels, queries or files. Closing, switching or idle release still invalidates the cache.
+
+The desktop candidate scan and native member reads buffer the verified file only while holding its existing read lock. Seeking to the logical position or forward within unread bytes keeps the buffer intact. Other seeks use the underlying buffered reader. No path is reopened and no directory copy survives the read. Host selection, member/index checks, media limits and revocation stay in force.
+
+### Local comparison
+
+| Synthetic Windows release test | Before | After | CPU before | CPU after |
+| --- | ---: | ---: | ---: | ---: |
+| First search, four JPEGs and four comment-only copies | 81.91 s | 44.60 s | 146.08 s | 79.69 s |
+| Eight registered reads from 25,000 ZIP entries, median of three | 2.457 s | 0.125 s | 2.406 s | 0.125 s |
+
+The mixed test uses four generated JPEGs, including a 25 MP image, and four copies with comment-only edits. All eight files have different hashes. The worker needed four image inferences instead of eight. It kept all eight result positions and one model load. The second query reused all eight entries. A repeat with both changes took 43.60 s and 75.47 CPU-seconds for the first search. Every 512-component vector matched the Open Photo reference within 1e-5.
+
+The ZIP test times eight distinct PNG reads and header checks over a generated 25,000-entry archive. It excludes archive registration, candidate selection, inference and rendering. Each read must return the exact original bytes. A wrong member/index pair and a closed token must fail. The three trials ranged from 2.383–2.524 s before buffering and 0.123–0.130 s after.
+
+With two competing hash workers the native dispatcher acknowledged Stop in 18 µs. Image inference stopped in 71 ms and replacement image inference began after 0.746 s. The correct ranked result arrived 9.28 s after switching sources. Closure released the model in 0.401 s. These are local observations on a single Windows PC using synthetic data. Wall time varies with other activity. Installed responsiveness and representative resource budgets remain open.
+
+Eight distinct synthetic photos still required eight inferences. With both changes, the first search took 80.53 s and 143.61 CPU-seconds. The next seven queries took 0.406 s median. Peak working set was 641 MiB and fell to 42 MiB after the shortened idle period. All reference vectors matched within 1e-5. The previous two-thread runs took 64–91 s on this host. The extra pixel hash costs a pass over each new image. No speedup is established for distinct images in small archives.
+
+### Reproduction
+
+In the prepared checkout, use the generated batch and verified CPU model described below. Run each ignored test in its own process.
+
+    foreach ($name in 'metadata_copy_first_search','large_directory_photo_reads','full_batch_archive_parity','cancellation_under_load') {
+        cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib $name -- --ignored --nocapture --test-threads=1
+        if ($LASTEXITCODE) { throw "Failed $name" }
+    }
+
+For the recorded cancellation run, set `OFFLINE_TEST_INTRA_THREADS` and `OFFLINE_TEST_HASHERS` to 2 for that process only. Leave both and `OFFLINE_TEST_USE_ARENA` unset for the automatic batch measurements.
+
 ## December 16, 2026 · CPU and memory use during photo searches
 
 The optional desktop worker uses two inference threads when Rust reports at least eight available logical processors. On smaller machines or if capacity is unknown it uses one. This conservative threshold leaves most capacity available to other work. It is a scheduling choice, not a CPU quota. The host still admits one model session. Direct `PhotoSearch::load` calls and Open Photo keep their existing settings.

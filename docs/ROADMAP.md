@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · First search CPU use
+
+[Photo reuse and ZIP read tests](NATIVE_PHOTO_ADAPTER.md) passed. On a synthetic archive with four originals and four metadata-only copies, the worker returned all eight results with four image inferences. Buffered directory reads also reduced CPU time on a 25,000-entry archive. Distinct photos still require separate calculations. Installed acceptance and representative resource limits remain open.
+
 ## December 16, 2026 · Lower memory use and faster searches
 
 The optional photo worker [uses one or two inference threads](NATIVE_PHOTO_ADAPTER.md) based on available processors. It releases full-size photos earlier and retains less memory between searches. Synthetic parity, cancellation, source switches and idle release passed. Representative workloads and installed acceptance remain open.

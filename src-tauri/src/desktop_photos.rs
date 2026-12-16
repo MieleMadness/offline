@@ -2,6 +2,8 @@
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
+pub(crate) mod reader;
+
 pub const LIMIT: usize = 8;
 
 #[derive(Deserialize)]
@@ -93,7 +95,7 @@ pub async fn dispatch(
                 .read(|file| {
                     let mut members = vec![];
                     crate::media::scan_photo_members(
-                        crate::faces::open_verified_zip(file)?,
+                        reader::open(file)?,
                         |name, _, kind, index| {
                             if matches!(kind, "jpg" | "png") {
                                 members.push((name.to_owned(), index));

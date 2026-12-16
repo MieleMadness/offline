@@ -174,6 +174,124 @@ fn run_batch(sustained: bool) {
     assert!(worker.query("red").is_err());
 }
 
+#[test]
+#[ignore = "verified CPU bundle and synthetic photos with distinct JPEG metadata"]
+fn metadata_copy_first_search() {
+    use crate::tests::Fixture;
+    use std::io::{Cursor, Write};
+    use zip::{write::SimpleFileOptions, ZipWriter};
+
+    let (original, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let input = original.connect(&sources);
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut members = Vec::new();
+    let layout = [0, 1, 3, 7, 7, 3, 1, 0];
+    for (i, index) in layout.into_iter().enumerate() {
+        let bytes = sources
+            .native_photo(&input, &format!("photos/{}", NAMES[index]), index)
+            .unwrap();
+        let path = format!("photos/{i}.jpg");
+        zip.start_file(&path, SimpleFileOptions::default()).unwrap();
+        assert_eq!(&bytes[..2], &[0xff, 0xd8]);
+        zip.write_all(&bytes[..2]).unwrap();
+        if i >= 4 {
+            // JPEG COM changes the encoded hash, while preserving EXIF and pixels.
+            zip.write_all(&[0xff, 0xfe, 0, 3, b'x']).unwrap();
+        }
+        zip.write_all(&bytes[2..]).unwrap();
+        members.push((path, i));
+    }
+    sources.close_native(&input);
+    let archive = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+    let token = archive.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let members: Arc<[(String, usize)]> = members.into();
+    let encodes = ENCODED.load(Ordering::Relaxed);
+    let loads = LOADS.load(Ordering::Relaxed);
+    for (pass, query) in cases.iter().take(2).enumerate() {
+        #[cfg(windows)]
+        let cpu = process_cpu();
+        let start = Instant::now();
+        let ticket = worker
+            .desktop_search(query["text"].as_str().unwrap(), members.clone())
+            .unwrap();
+        let receive = || loop {
+            assert!(start.elapsed() < Duration::from_secs(300));
+            if let Some(v) = ticket.try_result().unwrap() {
+                break v;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let mut delta = compare(&query["query"], &receive());
+        for index in layout {
+            delta = delta.max(compare(&cases[index]["image"], &receive()));
+        }
+        let count = ENCODED.load(Ordering::Relaxed) - encodes;
+        println!(
+            "pass {pass} elapsed {:?} encodes {count} maximum delta {delta:e}",
+            start.elapsed()
+        );
+        #[cfg(windows)]
+        println!("pass {pass} CPU {:?}", process_cpu() - cpu);
+        memory("after metadata search");
+        assert_eq!(count, 4);
+        assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+    }
+    sources.close_native(&token);
+    let closed = Instant::now();
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(closed.elapsed() < Duration::from_secs(15));
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+#[ignore = "generated large directory, eight distinct PNG files and no inference"]
+fn large_directory_photo_reads() {
+    use crate::tests::Fixture;
+    use std::io::{Cursor, Write};
+    use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let mut items = vec![];
+    for i in 0..25_000 {
+        if i % 3125 == 0 {
+            let name = format!("photos/{i}.png");
+            let mut png = Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(16, 16, image::Rgb([items.len() as u8; 3]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            zip.start_file(&name, options).unwrap();
+            zip.write_all(png.get_ref()).unwrap();
+            items.push((name, i, png.into_inner()));
+        } else {
+            zip.start_file(format!("text/{i}.txt"), options).unwrap();
+        }
+    }
+    let archive = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+    let sources = MediaSources::default();
+    let token = archive.connect(&sources);
+    for trial in 0..3 {
+        #[cfg(windows)]
+        let cpu = process_cpu();
+        let start = Instant::now();
+        for (name, i, expected) in &items {
+            assert_eq!(&sources.native_photo(&token, name, *i).unwrap(), expected);
+        }
+        println!("trial {trial} eight registered reads {:?}", start.elapsed());
+        #[cfg(windows)]
+        println!("process CPU {:?}", process_cpu() - cpu);
+    }
+    assert!(sources
+        .native_photo(&token, &items[0].0, items[1].1)
+        .is_err());
+    sources.close_native(&token);
+    assert!(sources.native_photo(&token, &items[0].0, 0).is_err());
+}
+
 // Both ZIPs use the same paths and indices. Four JPEGs differ and the PNG is
 // byte-identical, so the encode counter also checks generation-scoped reuse.
 #[test]

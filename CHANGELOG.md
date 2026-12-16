@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · First photo search
+
+- Skip repeated image analysis for files with identical oriented pixels and dimensions, even when their metadata differs. Keep every file in the results.
+- Read large ZIP directories in blocks during optional desktop photo searches.
+
 ## Unreleased · Desktop photo search performance
 
 - Reduce memory held between searches in the optional desktop launcher. Use two CPU threads for photo inference when at least eight logical processors are available, with a single-thread fallback.
