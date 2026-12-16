@@ -33,6 +33,25 @@ function waitForPoll(delay: number, signal?: AbortSignal) {
   });
 }
 
+// Once we have a ticket, Stop can cancel it even while a poll is in flight.
+// The start reply must still deliver its id so cleanup targets the right job.
+async function pollPhotoSearch(token: string, id: string, signal?: AbortSignal) {
+  if (signal?.aborted) return;
+  const poll = send({ kind: "poll", token, id });
+  if (!signal) return poll;
+  let abort!: () => void;
+  const interrupted = new Promise<undefined>(resolve => {
+    abort = () => resolve(undefined);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try {
+    return await Promise.race([poll, interrupted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 export async function searchNativePhotos(
   token: string, query: string, stopped: () => boolean,
   progress: (done: number, total: number) => void, signal?: AbortSignal,
@@ -58,7 +77,9 @@ export async function searchNativePhotos(
       // One outstanding poll, even when a busy desktop delays the reply.
       await waitForPoll(delay, signal);
       if (cancelled()) return empty;
-      reply = await send({ kind: "poll", token, id });
+      const next = await pollPhotoSearch(token, id, signal);
+      if (!next) return empty;
+      reply = next;
     }
     if (reply.kind !== "complete") throw new Error("Photo comparison stopped.");
     id = undefined;

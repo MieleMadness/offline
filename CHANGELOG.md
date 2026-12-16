@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Native search cancellation
+
+- Send Stop during a pending progress request and ignore late results or errors from that request.
+
 ## Unreleased · Desktop search memory
 
 - Release the optional desktop model and in-memory image cache after five idle minutes. Keep an open archive connected and reload on demand.

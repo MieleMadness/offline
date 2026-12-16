@@ -83,3 +83,29 @@ it("wakes an idle poll on Stop without another progress request", async () => {
   expect(ipc).toHaveBeenLastCalledWith("native_photo_search", { request: { kind: "cancel", token: "a", id: "job" } });
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it.each(["completion", "failure"])("sends Stop before a delayed poll %s and ignores its reply", async outcome => {
+  vi.useFakeTimers();
+  const stop = new AbortController();
+  let finish!: () => void;
+  ipc.mockResolvedValueOnce(pending)
+    .mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => outcome === "completion"
+        ? resolve({ kind: "complete", ...result })
+        : reject(new Error("stale poll"));
+    }))
+    .mockResolvedValueOnce({ kind: "cancelled" });
+  const progress = vi.fn();
+  const search = searchNativePhotos("a", "sky", () => false, progress, stop.signal);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ipc).toHaveBeenCalledTimes(2);
+  stop.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc).toHaveBeenLastCalledWith("native_photo_search", { request: { kind: "cancel", token: "a", id: "job" } });
+  expect(await search).toEqual({ matches: [], skipped: 0 });
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ipc).toHaveBeenCalledTimes(3);
+  expect(progress.mock.calls).toEqual([[0, 2]]);
+  expect(vi.getTimerCount()).toBe(0);
+});

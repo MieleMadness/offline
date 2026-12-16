@@ -1,5 +1,8 @@
 //! Compare every vector from a full desktop ticket, including warm searches.
 use super::*;
+
+#[path = "cancellation_tests.rs"]
+mod cancellation_tests;
 use crate::tests::{compare, reference_archive};
 use offline_lib::desktop_photos::LIMIT;
 
@@ -286,6 +289,11 @@ fn process_cpu() -> Duration {
 // source tokens or query text. The worker starts each request with a fresh clock.
 pub(super) fn measure(clock: &std::cell::Cell<Instant>, point: miele_photo_ai_native::Checkpoint) {
     use miele_photo_ai_native::Checkpoint::*;
+    if matches!(point, Vision | VisionFinished) {
+        if let Some(tx) = cancellation_tests::EVENTS.get() {
+            let _ = tx.send((point, Instant::now()));
+        }
+    }
     let phase = match point {
         Ready => "load",
         QueryFinished => "query",

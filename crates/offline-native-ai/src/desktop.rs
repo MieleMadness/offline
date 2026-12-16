@@ -88,6 +88,24 @@ impl Job {
 }
 
 impl DesktopPhotos {
+    #[cfg(test)]
+    pub(crate) fn with_worker(
+        sources: Arc<MediaSources>,
+        bundle: PathBuf,
+        token: String,
+        worker: PhotoWorker,
+    ) -> Self {
+        Self {
+            sources,
+            bundle,
+            state: Mutex::new(Some(Session {
+                worker,
+                token,
+                job: None,
+            })),
+        }
+    }
+
     pub fn new(sources: Arc<MediaSources>, bundle: PathBuf) -> Self {
         Self {
             sources,

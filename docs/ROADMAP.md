@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 15, 2026 · Cancellation under load
+
+[Stop and retry tests](NATIVE_PHOTO_ADAPTER.md) passed under concurrent CPU work. Stop can interrupt a pending poll. A running model call can still delay a retry. Keep installed responsiveness and representative use open.
+
 ## December 14, 2026 · Optimized CPU comparison
 
 The [one-, two- and four-thread comparison](NATIVE_PHOTO_ADAPTER.md) passed with matching results. Two threads reduced elapsed time by 46% with 4% more CPU time. Verify performance under competing loads and cancellation before changing the one-thread default.

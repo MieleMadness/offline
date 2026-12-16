@@ -1,5 +1,47 @@
 # Offline native photo search adapter
 
+## December 15, 2026 · Stop and retry during CPU inference
+
+The frontend can now send Stop while a poll is in flight. Once it knows the ticket ID, it races the poll against the abort signal and removes the listener on settlement. Cleanup cancels the original ticket once. A delayed poll can complete or fail without changing the next search. Before the initial start reply, the frontend still needs the ticket ID to cancel safely.
+
+### Reproduce the native timing test
+
+Use the generated full batch and verified model described below. Run the following from the prepared Offline checkout. Each run uses a fresh test process. The thread and load variables apply only to tests.
+
+    $previousThreads = $env:OFFLINE_TEST_INTRA_THREADS
+    $previousLoad = $env:OFFLINE_TEST_HASHERS
+    try {
+        foreach ($load in 2, 0) {
+            $env:OFFLINE_TEST_HASHERS = "$load"
+            $order = if ($load) { 2, 4, 1 } else { 1, 4, 2 }
+            foreach ($count in $order) {
+                $env:OFFLINE_TEST_INTRA_THREADS = "$count"
+                cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib cancellation_under_load -- --ignored --nocapture --test-threads=1
+                if ($LASTEXITCODE) { throw "Cancellation test failed" }
+            }
+        }
+    } finally {
+        $env:OFFLINE_TEST_INTRA_THREADS = $previousThreads
+        $env:OFFLINE_TEST_HASHERS = $previousLoad
+    }
+
+Two registered synthetic ZIPs contain different JPEGs under the same path and member index. The test uses the native command dispatcher with a worker configured for the selected thread count. It waits for the vision checkpoint, then issues Stop after 250 ms. It cancels a queued request, starts a replacement, repeats the obsolete cancellation and switches ZIPs during the replacement graph. The second ZIP must return its own reference score. A final search closes the original archive during inference. The test requires one model load, exactly one successful image encode and release after closure. Each competing thread continuously hashes a generated 1 MiB buffer.
+
+Stop measures native cancellation dispatch. Retry measures from Stop until the replacement reaches the vision graph, including the queued cancellation and replacement query. Switch measures from submitting a search on the second ZIP to receiving the ranked result. Poll times cover native calls during checkpoint waits with a 20 ms polling interval. They exclude WebView transport, the frontend's polling timer and rendering.
+
+| CPU threads | Hash workers | Stop | Retry to vision | Switch to result | Close to release | Poll p95 | Slowest poll |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 30.9 µs | 20.47 s | 36.05 s | 12.73 s | 40.4 µs | 0.66 ms |
+| 1 | 2 | 37.7 µs | 26.51 s | 49.91 s | 23.04 s | 30.1 µs | 5.21 ms |
+| 2 | 0 | 16.6 µs | 10.73 s | 28.26 s | 15.96 s | 34.4 µs | 1.15 ms |
+| 2 | 2 | 19.4 µs | 13.98 s | 31.20 s | 14.81 s | 28.8 µs | 6.86 ms |
+| 4 | 0 | 24.3 µs | 5.07 s | 12.23 s | 4.69 s | 34.7 µs | 0.36 ms |
+| 4 | 2 | 18.8 µs | 11.53 s | 20.03 s | 9.41 s | 41.5 µs | 4.01 ms |
+
+All six optimized trials passed. The native dispatcher rejected cancelled and superseded tickets. Only the replacement ZIP produced a completed image result. Each run used one model load. These single observations per configuration include machine scheduling noise. The pinned model finishes a running graph before noticing cancellation. The default stays at one thread pending a broader CPU and responsiveness review.
+
+Both delayed-poll tests failed before the frontend fix and passed afterward. All 26 focused frontend tests, 11 ordinary adapter tests, formatting, warnings-denied Clippy, TypeScript and the Vite production build passed. The frontend tests used simulated IPC. Installed WebView responsiveness, representative archives and resource limits remain open.
+
 ## December 14, 2026 · Optimized CPU comparison
 
 Use the same generated batch and pinned model as the uncached test below. In a prepared PowerShell session run the candidates sequentially in separate test processes. Only the ignored test reads this variable. Both application entry points still select one intra-op thread.
