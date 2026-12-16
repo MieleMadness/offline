@@ -20,7 +20,14 @@ function write(db: IDBDatabase, work: (tx: IDBTransaction, mark?: Marker) => voi
     const tx=writeVault(db);
     let failure:unknown;
     tx.oncomplete=()=>resolve();
-    tx.onabort=()=>reject(failure ?? tx.error ?? changed());
+    tx.onabort=()=>{
+      // A filesystem failure can surface as UnknownError or AbortError
+      // instead of QuotaExceededError. Keep it distinct from a bad password.
+      const error=failure ?? tx.error;
+      if(error instanceof DOMException && ["UnknownError","AbortError","InvalidStateError"].includes(error.name)){
+        reject(new RestoreConflict("Local storage could not save the restore. Check disk space and try again."));
+      } else reject(error ?? changed());
+    };
     const request=tx.objectStore(HISTORY_HEADS).get(RESTORE_MARK);
     request.onsuccess=()=>{
       try { work(tx,request.result); }

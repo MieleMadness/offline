@@ -1,8 +1,8 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.51.0 (unreleased)
+## 04 · Resumable history imports · v0.52.0 (unreleased)
 
-Built on [verified 0.50.0](https://github.com/MieleMadness/offline/actions/runs/49208367744) from [interruption checks](https://github.com/MieleMadness/offline/pull/60). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
+Built on [verified 0.51.0](https://github.com/MieleMadness/offline/actions/runs/49216419141) from [restore storage](https://github.com/MieleMadness/offline/pull/61). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 
 - [x] Connect the protected workspace to single-batch and continuous imports. Pause after the current batch or cancel pending work. Reverify the original and reopen at the authenticated checkpoint. Count records and document-level skips and unsupported files.
 - [x] Exercise a Windows restart after 500 records, resume to 10,251 fictional posts and verify every source ordinal. Keep separate warnings for malformed JSON and unsupported HTML. Check cancellation, navigation, lock, incorrect ZIPs and encrypted recovery budgets.
@@ -27,7 +27,10 @@ Built on [verified 0.50.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Show [transfer progress and storage guidance](HISTORY_BACKUPS.md#progress-and-storage) for backups and restores. Cancel in-flight transfers, clean up and retry. Protect the final save from cancellation.
 - [x] [Measure restore storage](HISTORY_BACKUPS.md#restore-storage-measurements) on Windows. Write each streamed page once, protect the reserved slot and reclaim interrupted restores on startup.
 - [x] Store a recovery receipt with the strict vault commit. Check startup recovery after simulated family catalog loss without overwriting existing entries.
-- [ ] Measure transient disk use on constrained machines and compare actual peak usage with the restore estimate. Test exhaustion of the restore database drive and abrupt OS power loss across catalog and vault writes in a disposable VM.
+- [x] Raise streamed capacity to 384 MiB, reuse snapshot reads and reconstruct older receipt counters in four-page windows.
+- [x] Add [constrained recovery checks](HISTORY_BACKUPS.md#constrained-memory-checks) for the renderer heap and a dedicated NTFS restore drive with a bounded space reservation.
+- [x] Recover a 495.9 MiB backup and verify 90,000 unique posts after simulated catalog loss with a 224 MiB renderer heap ceiling.
+- [ ] Verify physical memory pressure across all processes and abrupt OS power loss across catalog and vault writes in a disposable VM.
 
 ### Windows verification for 0.44.0
 

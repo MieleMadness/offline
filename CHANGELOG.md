@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.52.0 · Larger histories and constrained recovery (unreleased)
+
+- Raise the streamed workspace budget to 384 MiB and the encoded file ceiling to 528 MiB. Keep the preview, batch, bridge and legacy format limits.
+- Reuse the verified snapshot read and validate the streamed preview during authentication. Rebuild older checkpoint totals four pages at a time.
+- Exercise a constrained JavaScript heap and an isolated NTFS drive under restore pressure. Distinguish failed database writes from incorrect credentials.
+
 ## v0.51.0 · Large restore storage and restart recovery (unreleased)
 
 - Stage encrypted history pages directly at their final keys under a reservation. Publish the verified snapshot and checkpoint together without copying the history again.

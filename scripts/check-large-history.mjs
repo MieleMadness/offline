@@ -116,6 +116,35 @@ const harness = `
         recoverWorkspaceFile(portable,key,commit=>commit()).then(()=>reject(Error("Unexpected recovery")),reject);
       });
     },
+    async pressure(path){
+      const portable=await selectBackupFile(path);
+      key=await deriveKey(secret,portable.snapshot.salt);
+      const add=IDBObjectStore.prototype.add;
+      const decrypt=crypto.subtle.decrypt.bind(crypto.subtle);
+      let pages=0, held=false;
+      IDBObjectStore.prototype.add=function(...args){
+        if(this.name===HISTORY_PAGES) pages++;
+        return add.apply(this,args);
+      };
+      crypto.subtle.decrypt=async (...args)=>{
+        if(!held && pages===8){
+          held=true;
+          const counts=await actions.counts();
+          await new Promise(resolve=>{resume=resolve;status={waiting:counts}});
+        }
+        return decrypt(...args);
+      };
+      try {
+        await recoverWorkspaceFile(portable,key,()=>{throw Error("Reached publication on a full drive")});
+        throw Error("Unexpected recovery");
+      } catch(error){
+        if(!held || !/storage|disk space/i.test(error.message)) throw error;
+        return {pages,notice:error.message};
+      } finally {
+        IDBObjectStore.prototype.add=add;
+        crypto.subtle.decrypt=decrypt;
+      }
+    },
     async quota(path){
       const portable=await selectBackupFile(path);
       key=await deriveKey(secret,portable.snapshot.salt);
@@ -194,6 +223,8 @@ const harness = `
       error=>{status={error:String(error),stack:error?.stack?.slice(0,600)}});
     return true;
   }
+  let resume;
+  export function proceed(){status=null;resume();return true}
   export const poll=()=>status;
 `;
 
@@ -201,7 +232,7 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
   const file=path.join(path.dirname(fixture),"large.zip");
   // Each synthetic ZIP member occupies 4 MiB plus a small amount of ZIP metadata.
   const documents=Math.floor((await fs.stat(file)).size/(4*1024*1024))-1;
-  assert.ok(documents===25 || documents===60);
+  assert.ok(documents===25 || documents===90);
   const total=documents*1000, paused=total-1000;
   const backup=path.join(path.dirname(fixture),"large.offlinevault");
   const fingerprint=async()=>{
@@ -213,6 +244,11 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
   for(let n=0;n<200 && !await evaluate("!!document.getElementById('root')?.childElementCount");n++)
     await new Promise(resolve=>setTimeout(resolve,100));
   assert.ok(await evaluate("!!document.getElementById('root')?.childElementCount"));
+  const heapLimit=await evaluate("performance.memory?.jsHeapSizeLimit");
+  console.error(JSON.stringify({mode,heapLimit}));
+  // The 128 MiB old generation excludes young-generation space. Verify the total separately.
+  if(process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS?.includes("--max-old-space-size=128"))
+    assert.ok(heapLimit>0 && heapLimit<=224*1024*1024,"WebView2 did not apply the requested heap constraint");
   const bundle=await build({define:{DOCUMENTS:String(documents)},stdin:{contents:harness,resolveDir:root,loader:"ts"},bundle:true,write:false,
     format:"iife",globalName:"Large",platform:"browser"});
   await evaluate(bundle.outputFiles[0].text+"\n;true");
@@ -230,6 +266,53 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
       }
     } catch(error){if(error.code!=="ENOENT") throw error}
     return size;
+  }
+  // Only run against the verified fixed VHD that also contains the test
+  // profile. Refuse a host disk even if an environment variable is stale.
+  async function pressure(){
+    const volume=process.env.OFFLINE_TEST_VOLUME;
+    assert.equal(process.env.RUNNER_ENVIRONMENT,"github-hosted");
+    assert.equal(process.env.GITHUB_ACTIONS,"true");
+    assert.equal(path.parse(await fs.realpath(database)).root.toLowerCase(),volume.toLowerCase());
+    assert.notEqual(volume.slice(0,2).toLowerCase(),process.env.SystemDrive.toLowerCase());
+    const MiB=1024*1024;
+    async function free(){
+      const info=await fs.statfs(volume);
+      const size=info.blocks*info.bsize;
+      assert.ok(size>1400*MiB && size<=1536*MiB);
+      return info.bavail*info.bsize;
+    }
+    const original=await fingerprint();
+    await evaluate("Large.start('pressure',"+JSON.stringify(backup)+")");
+    async function waitForResult(){
+      for(let n=0;n<450;n++){
+        const result=await evaluate("Large.poll()");
+        if(result?.error) throw Error(result.error);
+        if(result) return result;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      throw Error("Timed out waiting for constrained restore");
+    }
+    assert.deepEqual((await waitForResult()).waiting,[0,0,8]);
+    const reserve=path.join(path.dirname(fixture),"reserved-space.bin");
+    const before=await free();
+    assert.ok(before>128*MiB && before<1536*MiB);
+    const handle=await fs.open(reserve,"wx");
+    let remaining, failure;
+    try {
+      await handle.truncate(before-16*MiB);
+      remaining=await free();
+      assert.ok(remaining>0 && remaining<24*MiB);
+      await evaluate("Large.proceed()");
+      failure=(await waitForResult()).result;
+      console.error(JSON.stringify({mode,before,remaining,after:await free(),failure}));
+    } finally {
+      await handle.close();
+      await fs.unlink(reserve);
+    }
+    assert.ok(failure.pages>=9);
+    assert.deepEqual(await measure("catalog"),[]);
+    assert.equal(await fingerprint(),original);
   }
   async function measure(action,...args){
     const track=action==="restore" || action==="commitCrash";
@@ -271,12 +354,14 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
     }
     const length=await measure("backup",backup);
     assert.equal(length,(await fs.stat(backup)).size);
-    assert.ok(length>(documents===60?330:128)*1024*1024 && length<352*1024*1024);
+    assert.ok(length>(documents===90?490:128)*1024*1024 && length<528*1024*1024);
   } else if(mode==="large-interrupt"){
     const original=await fingerprint();
     assert.deepEqual(await measure("interrupt",backup),[0,0,8]);
     assert.equal(await fingerprint(),original);
     process.exitCode=73;
+  } else if(mode==="large-pressure"){
+    await pressure();
   } else if(mode==="large-commit"){
     const original=await fingerprint();
     const origin=await evaluate("location.origin");

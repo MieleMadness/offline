@@ -34,7 +34,7 @@ beforeEach(() => {
     if (command === "start_backup_transfer") {
       index = 0;
       pending = stream ? [] : null;
-      return ["token",stream ? 352*1024*1024 : size(lines.join("")),true];
+      return ["token",stream ? 528*1024*1024 : size(lines.join("")),true];
     }
     if (command === "transfer_backup_chunk") {
       if (pending && chunk) {
@@ -150,18 +150,18 @@ describe("authenticated streamed recovery",()=>{
     expect(await count()).toBe(6);
   });
 
-  it("rolls back a quota failure during the final save and permits retry",async()=>{
+  it.each(["QuotaExceededError","UnknownError","AbortError"])("rolls back %s during the final save and permits retry",async reason=>{
     const {snapshot,key} = await seed();
     const backup = await selectBackupFile(path);
     await deleteSnapshot(owner,snapshot.revision);
     const original = IDBObjectStore.prototype.add;
     const spy = vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
       if(this.name===HISTORY_HEADS && args[1]===owner)
-        throw new DOMException("Fictional failure","QuotaExceededError");
+        throw new DOMException("Fictional failure",reason);
       return original.apply(this,args);
     });
     try {
-      await expect(recoverWorkspaceFile(backup,key,commit=>commit())).rejects.toThrow("Storage is full");
+      await expect(recoverWorkspaceFile(backup,key,commit=>commit())).rejects.toThrow(reason==="QuotaExceededError"?"Storage is full":"Check disk space");
     } finally {spy.mockRestore();}
     expect(await loadSnapshot(owner)).toBeNull();
     expect(await count()).toBe(0);

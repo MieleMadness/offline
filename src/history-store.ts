@@ -1,3 +1,4 @@
+import {validateRecoveredArchive} from "./backup";
 import { releaseScratch, seal, unseal, type Snapshot } from "./vault";
 import type {FamilyProfile} from "./profiles";
 import { protectRestore, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
@@ -165,8 +166,8 @@ export class HistoryStore {
   }
 
   private async transaction<T>(mode: IDBTransactionMode, action: (
-    tx: IDBTransaction, done: (result: T) => void, fail: (error: Error) => void,
-  ) => void): Promise<T> {
+    tx: IDBTransaction, done: (result: T) => void, fail: (error: Error) => void, saved: Snapshot,
+  ) => void, retainSnapshot = false): Promise<T> {
     cancelled(this.signal);
     const db = await openVaultDatabase();
     try {
@@ -186,11 +187,11 @@ export class HistoryStore {
           if (vault.result?.epoch !== this.snapshot.epoch || vault.result?.revision !== this.snapshot.revision) {
             fail(conflict()); return;
           }
-          // This request only checks revision metadata. Discard the private
-          // IndexedDB clone before reading any additional page or snapshot.
+          // Capture reuses this revision-checked clone. Other reads release
+          // its backing store before accessing history pages.
           try {
-            releaseScratch(vault.result.ciphertext);
-            action(tx, value => { result = value; }, fail);
+            if (!retainSnapshot) releaseScratch(vault.result.ciphertext);
+            action(tx, value => { result = value; }, fail, vault.result);
           }
           catch (error) { fail(error instanceof Error ? error : conflict()); }
         };
@@ -244,16 +245,13 @@ export class HistoryStore {
   /** Capture ciphertext at one checkpoint, with bounded memory and no plaintext key export. */
   async captureBackup(): Promise<{snapshot: Snapshot; history: HistoryBackup | null; manifest?: HistoryManifest}> {
     const {head} = await this.readHead();
-    const captured = await this.transaction<{snapshot: Snapshot; history: HistoryBackup | null}>("readonly", (tx, done, fail) => {
-      let saved: Snapshot;
+    const captured = await this.transaction<{snapshot: Snapshot; history: HistoryBackup | null}>("readonly", (tx, done, fail, saved) => {
       let count = 0;
-      let bytes = 0;
+      let bytes = saved.ciphertext.byteLength;
       const pages: Page[] = [];
       const current = tx.objectStore(HISTORY_HEADS).get(this.owner);
       current.onsuccess = () => {
         if (!sameCheckpoint(current.result, head ?? null)) { fail(conflict()); return; }
-        const snapshot = tx.objectStore(SNAPSHOTS).get(this.owner);
-        snapshot.onsuccess = () => { saved = snapshot.result; bytes += saved.ciphertext.byteLength; };
         const table = tx.objectStore(HISTORY_PAGES);
         const indexed = table.index("owner").count(this.owner);
         indexed.onsuccess = () => { count = indexed.result; };
@@ -277,7 +275,7 @@ export class HistoryStore {
           } catch (cause) { fail(cause instanceof Error ? cause : conflict()); }
         };
       };
-    });
+    }, true);
     const manifest = captured.history
       ? await HistoryStore.verifyBackup(this.owner, captured.snapshot, this.key, captured.history, this.signal) : undefined;
     cancelled(this.signal);
@@ -294,7 +292,7 @@ export class HistoryStore {
     const {head, manifest} = await this.readHead();
     const pages = manifest?.pages ?? 0;
     if (pages > MAX_HISTORY_BACKUP_PAGES) throw conflict();
-    const boundary = (capture: boolean) => this.transaction<Snapshot | undefined>("readonly", (tx, done, fail) => {
+    const boundary = (capture: boolean) => this.transaction<Snapshot | undefined>("readonly", (tx, done, fail, saved) => {
       const current = tx.objectStore(HISTORY_HEADS).get(this.owner);
       current.onsuccess = () => { if (!sameCheckpoint(current.result, head ?? null)) fail(conflict()); };
       const table = tx.objectStore(HISTORY_PAGES);
@@ -302,19 +300,15 @@ export class HistoryStore {
         table.count(IDBKeyRange.bound([this.owner], [this.owner, []], false, true))]) {
         request.onsuccess = () => { if (request.result !== pages) fail(new Error("History pages are missing or orphaned.")); };
       }
-      if (capture) {
-        const saved = tx.objectStore(SNAPSHOTS).get(this.owner);
-        saved.onsuccess = () => done(saved.result);
-      } else done(undefined);
-    });
+      done(capture ? saved : undefined);
+    }, capture);
     const snapshot = await boundary(!!head);
     if (!head) return null;
     if (!snapshot) throw conflict();
     const db = await openVaultDatabase();
     try {
-      await sink?.begin(snapshot, head, pages);
       const verified = await HistoryStore.verifyPages(this.owner, snapshot, this.key, head, pages,
-        this.windows(db, head, pages), this.signal, sink?.page);
+        this.windows(db, head, pages), this.signal, sink?.page, sink?.begin);
       await boundary(false);
       return {checkpoint: {runId: head.runId, revision: head.revision}, manifest: verified};
     } finally { db.close(); releaseScratch(snapshot.ciphertext); }
@@ -348,17 +342,27 @@ export class HistoryStore {
     return HistoryStore.verifyPages(owner, snapshot, key, history.head, history.pages.length, history.pages, signal);
   }
 
+  private static async previewSource(owner: string, snapshot: Snapshot, key: CryptoKey, validate: boolean) {
+    const archive = await unseal(owner, snapshot, key);
+    if (validate) validateRecoveredArchive(archive);
+    return archive?.sourceSha256;
+  }
+
   private static async verifyPages(owner: string, snapshot: Snapshot, key: CryptoKey, head: Head,
-    count: number, pages: Page[] | AsyncIterable<Page>, signal?: AbortSignal, accept?: (page: Page) => Promise<void>) {
+    count: number, pages: Page[] | AsyncIterable<Page>, signal?: AbortSignal, accept?: (page: Page) => Promise<void>,
+    begin?: (snapshot: Snapshot, head: Head, pages: number) => Promise<void>) {
     if (!snapshot.epoch || !uuid.test(snapshot.epoch) || !/^[a-zA-Z0-9-]{1,100}$/.test(owner)) throw conflict();
     cancelled(signal);
-    const archive = await unseal(owner, snapshot, key);
+    // Only retain the fingerprint while walking the history. Both stream
+    // directions validate the preview on this same authenticated decode.
+    const source = await HistoryStore.previewSource(owner, snapshot, key, !!accept);
     const store = new HistoryStore(owner, snapshot, key, signal);
     const {manifest, keyHex} = await store.decodeHead(head);
-    if (archive?.sourceSha256 !== undefined && archive.sourceSha256 !== manifest.sourceSha256) {
+    if (source !== undefined && source !== manifest.sourceSha256) {
       throw new Error("The preview and history source fingerprints do not match.");
     }
     if (count !== manifest.pages) throw new Error("The history backup is incomplete.");
+    await begin?.(snapshot, head, count);
     const dataKey = await pageKey(keyHex);
     let total = 0;
     let verified: HistoryTotals | undefined;
@@ -498,8 +502,8 @@ export class HistoryStore {
         let totals = manifest?.totals;
         if (head && !totals) {
           // Older reader checkpoints predate counters. Authenticate their pages once.
-          const prior = await this.captureBackup();
-          if (!prior.history || !sameCheckpoint(prior.history.head, head) || !prior.manifest?.totals) throw conflict();
+          const prior = await this.verifyCheckpoint();
+          if (!prior || !sameCheckpoint(head, prior.checkpoint) || !prior.manifest.totals) throw conflict();
           totals = prior.manifest.totals;
         }
         next.totals = addReceipt(totals, receipt, page.box.ciphertext.byteLength);

@@ -1,11 +1,11 @@
 import {RestoreConflict, type PublishRestore} from "./recovery-stage";
-import {decode64, encode64, parseBackup, serializeBackup, validateRecoveredArchive, type PortableBackup} from "./backup";
+import {decode64, encode64, parseBackup, serializeBackup, type PortableBackup} from "./backup";
 import {readContents, saveBackupFile, withBackupReader, writeParts} from "./backup-io";
 import {aad, decodeBox, encodeBox, openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace} from "./history-backup";
 import {HistoryStore, MAX_HISTORY_STORED_PAGE_BYTES, type HistoryBackup} from "./history-store";
 import {LEGACY_HISTORY_BYTES, MAX_CIPHER_BYTES, MAX_HISTORY_BACKUP_PAGES} from "./storage-limits";
 import type {FamilyProfile} from "./profiles";
-import {releaseScratch, unseal, type Snapshot} from "./vault";
+import {releaseScratch, type Snapshot} from "./vault";
 
 import {storageAdvice, type ReportTransfer} from "./transfer-progress";
 
@@ -68,7 +68,6 @@ export async function exportWorkspaceFile(path: string, profile: FamilyProfile, 
                 saved.ciphertext.byteLength > MAX_CIPHER_BYTES || saved.ciphertext.byteLength < 16 ||
                 encode64(saved.salt) !== encode64(capsule.salt) ||
                 (saved.credential ?? "passphrase") !== capsule.credential) throw invalid();
-            validateRecoveredArchive(await unseal(profile.id, saved, key));
             const descriptor = encoder.encode(JSON.stringify({pages, size: saved.ciphertext.byteLength,
               revision: saved.revision, iv: encode64(saved.iv), runId: head.runId,
               headRevision: head.revision, box: encodeBox(head.box)}));
@@ -136,7 +135,6 @@ async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: Pu
         new Uint8Array(snapshot.ciphertext, i, length).set(data);
         releaseScratch(data.buffer);
       }
-      validateRecoveredArchive(await unseal(owner, snapshot, key));
       async function* pages() {
         for (let i = 0; i < meta.pages; i++) {
           const data = await part(12 + MAX_HISTORY_STORED_PAGE_BYTES + 16);

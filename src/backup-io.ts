@@ -1,3 +1,4 @@
+import {MAX_STREAM_FILE} from "./storage-limits";
 import {invoke} from "@tauri-apps/api/core";
 
 const MAX_FILE = 128 * 1024 * 1024;
@@ -32,7 +33,7 @@ function parts(content: string) {
 }
 
 type Reader = {stream: boolean; size: number; next: () => Promise<string | null>; finish: () => Promise<void>};
-const MAX_STREAM_FILE = 352 * 1024 * 1024;
+
 
 export async function withBackupReader<T>(path: string, read: (reader: Reader) => Promise<T>, signal?: AbortSignal,
   progress?: (offset:number, size:number) => void) {

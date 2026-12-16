@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.51.0
+# Encrypted history backups — v0.52.0
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -12,7 +12,7 @@ Restore shows bytes read during verification. **Cancel restore** clears the secr
 
 ## Formats and authentication
 
-Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. New version 6 files require Offline 0.48.0 or later.
+Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. Version 6 files require Offline 0.48.0 or later. Use 0.52.0 or later for files above 352 MiB or combined ciphertext above 256 MiB.
 
 Version 3 retains legacy history; version 4 carries reader receipts. Each encrypts a recovery capsule with the workspace key and a fresh AES-GCM nonce. Additional authenticated data uses separate `offline.history-backup.v3` / `.v4` domains and binds owner, generation, capsule revision, credential label and salt. Downgrading a version-4 header to version 3 or 2 fails authentication. Profile metadata, including the name, remains visible; only the owner ID is an authentication boundary, as with earlier backups.
 
@@ -42,7 +42,7 @@ The family catalog remains in localStorage. Its writes and IndexedDB cannot comm
 
 ## Single-file limits
 
-- Version 6 allows up to 256 MiB combined ciphertext for the original snapshot, history manifest and pages. The preview is capped at 90 MiB. The encoded file is capped at 352 MiB.
+- Version 6 allows up to 384 MiB combined ciphertext for the original snapshot, history manifest and pages. The preview is capped at 90 MiB. The encoded file is capped at 528 MiB.
 - At most 4,096 history pages, each retaining the 500-record / 1 MiB record-array limit. Reader receipts add at most 16 KiB; stored page envelopes have a separate 1 MiB + 32 KiB bound.
 - Version 3 and 4 payloads retain the 72 MiB inner JSON limit. Version 5 allows 90 MiB for the encrypted capsule, including frame metadata and authentication. Version 5 retains its 88 MiB combined budget. The native limit for versions 1–5 remains 128 MiB.
 
@@ -102,7 +102,7 @@ For the same fictional 145.2 MiB backup, the sampled WebView2 IndexedDB director
 
 In the 0.51.0 near-limit run, a 334.0 MiB file restored 59,000 posts in 20.4 seconds. The sampled database peaked at 250.9 MiB. After the harness removed the catalog and selection, the next application process recovered one profile and 295 history pages. The import finished with 60,000 distinct posts and one skipped member.
 
-The harness sums logical file lengths in the isolated IndexedDB directory about every 125 ms, including logs and blobs. Samples can miss short peaks. They exclude the source file, other WebView2 data, filesystem allocation overhead and other applications. One test machine cannot establish a safe minimum. These tests simulate interrupted writes and catalog loss. A real power cut and a full WebView2 system drive still require separate checks in a disposable VM.
+The harness sums logical file lengths in the isolated IndexedDB directory about every 125 ms, including logs and blobs. Samples can miss short peaks. They exclude the source file, other WebView2 data, filesystem allocation overhead and other applications. One test machine cannot establish a safe minimum. These tests simulate interrupted writes and catalog loss. The constrained rehearsal below uses an isolated database drive. A real power cut and system-wide memory pressure still require a disposable VM.
 
 ### Local Windows sample for 0.48.0
 
@@ -117,11 +117,19 @@ The version 6 backup held 24,000 posts in 120 pages. Its encoded size was 145.2 
 
 The sampled native host working set peaked at 52 MiB in the resume and export process and 47 MiB in the retry and completion process. These figures cover separate processes and a larger fixture than the previous run. They do not measure total memory or guarantee a particular reduction on another device.
 
+### Constrained memory checks
+
+Use the Windows example above with `-InProcess -NearLimit -LimitedHeap`. Only the disposable host receives the 128 MiB old-generation setting. Each phase checks the reported JavaScript heap limit is at most 224 MiB. External backing stores, browser processes, native allocations and operating system caches are separate. The standard workload is available with `-LimitedHeap` alone.
+
+A local Windows run saved 89,000 posts in 445 batches. The 495.9 MiB file took 25.8 seconds to export. After interruptions during staging and publication, retry restored the checkpoint in 40.7 seconds. The sampled restore peaks were 49.9 MiB of JavaScript heap, 59.6 MiB of backing storage and 372.6 MiB of logical IndexedDB files. The app suggested 991.7 MiB free. A fresh process recovered the lost catalog entry and finished at 90,000 distinct posts in 451 batches including the oversized member diagnostic. The ZIP and backup hashes were unchanged.
+
+The hosted Windows pressure check creates a fixed 1,536 MiB NTFS virtual disk and places its disposable WebView2 profile and synthetic files there. After eight pages commit, a temporary file reserves all but about 16 MiB of the remaining space. Require a storage error before publication, release the reservation, reopen the same profile and repeat the recovery checks. This exercise never targets a workstation or the runner system drive.
+
 ### Near-limit rehearsal
 
-Run `./scripts/verify-native-history.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -InProcess -NearLimit` after building the test host. This optional local run replaces the standard workload with 60,000 fictional posts, plus the oversized member. Use the example path for your Cargo target directory. Allow several GiB of free temporary space for the ZIP, backup and disposable profiles.
+Run `./scripts/verify-native-history.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -InProcess -NearLimit` after building the test host. This optional local run replaces the standard workload with 90,000 fictional posts, plus the oversized member. Use the example path for your Cargo target directory. Allow several GiB of free temporary space for the ZIP, backup and disposable profiles.
 
-The local debug run saved 59,000 posts in a 334.0 MiB file in 13.1 seconds. The interrupted restore left eight scratch pages and no installed profile. Retry recovered 295 pages in 23.4 seconds. Reconnecting the ZIP took another 9.0 seconds to finish. All 60,000 IDs and document positions were distinct. The preview and final page ciphertext occupied 254.5 MiB plus the small manifest. The count and contents were unchanged on reopening.
+The earlier 0.48.0 local debug run saved 59,000 posts in a 334.0 MiB file in 13.1 seconds. The interrupted restore left eight scratch pages and no installed profile. Retry recovered 295 pages in 23.4 seconds. Reconnecting the ZIP took another 9.0 seconds to finish. All 60,000 IDs and document positions were distinct. The preview and final page ciphertext occupied 254.5 MiB plus the small manifest. The count and contents were unchanged on reopening.
 
 | Operation | Sampled JS heap high in MiB | Sampled backing storage high in MiB |
 | --- | ---: | ---: |
