@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · Lower memory use and faster searches
+
+The optional photo worker [uses one or two inference threads](NATIVE_PHOTO_ADAPTER.md) based on available processors. It releases full-size photos earlier and retains less memory between searches. Synthetic parity, cancellation, source switches and idle release passed. Representative workloads and installed acceptance remain open.
+
 ## December 16, 2026 · Faster search restarts
 
 The optional desktop worker can [interrupt an active model calculation](NATIVE_PHOTO_ADAPTER.md) and reuse its session for the next search. The loaded and unloaded CPU trials, repeated restarts and eight-photo reference comparison passed. Installed responsiveness, representative archives and resource acceptance remain open.

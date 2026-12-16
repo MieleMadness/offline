@@ -343,6 +343,20 @@ impl Drop for PhotoWorker {
     }
 }
 
+// Limit the optional worker to a quarter of the reported capacity on
+// larger machines. Keep one thread on smaller or unknown hosts.
+fn worker_threads(available: usize) -> usize {
+    if available >= 8 {
+        2
+    } else {
+        1
+    }
+}
+
+fn worker_options(threads: usize) -> Result<super::SessionOptions, String> {
+    super::SessionOptions::new(true, threads).map(super::SessionOptions::without_cpu_arena)
+}
+
 impl PhotoWorker {
     pub fn start(
         sources: Arc<MediaSources>,
@@ -363,7 +377,9 @@ impl PhotoWorker {
             token,
             bundle,
             keep_warm,
-            super::SessionOptions::new(true, 1)?,
+            worker_options(worker_threads(
+                thread::available_parallelism().map_or(1, usize::from),
+            ))?,
         )
     }
 
@@ -671,6 +687,16 @@ mod tests {
                 if cancel { "cancelled" } else { "graph failed" }
             );
             assert_eq!(results.try_iter().count(), 1);
+        }
+    }
+
+    #[test]
+    fn worker_stays_bounded_on_small_and_large_hosts() {
+        for n in [0, 1, 2, 4, 7] {
+            assert_eq!(worker_threads(n), 1);
+        }
+        for n in [8, 12, 16, 64] {
+            assert_eq!(worker_threads(n), 2);
         }
     }
 

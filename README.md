@@ -1,5 +1,7 @@
 # Offline
 
+The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) releases full-size photos after preparing them for search and returns temporary model memory between calculations. It uses two CPU threads for inference when at least eight logical processors are available and one otherwise.
+
 In the optional desktop photo search, Stop interrupts the current model calculation so you can start a new search sooner. If the model is loading or a photo is being read or decoded, the worker checks for cancellation after that step.
 
 The optional desktop photo search keeps its model warm between nearby searches. After five minutes of inactivity it frees the model and cached image vectors. The next search reloads the model automatically.
@@ -14,7 +16,7 @@ Large archive photos now stay in their original compressed format on the way to 
 
 The opt-in native photo worker now has a [cross-app test](docs/NATIVE_PHOTO_ADAPTER.md) for rotated and mirrored JPEGs and a transparent PNG in a verified archive.
 
-**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can replace cancelled requests and switch verified archives on one thread without reloading the model while discarding stale search results. Direct searches and requested photos can take the place of a queued background photo. A search waiting when a background photo finishes decoding can run before image analysis. The desktop app continues to use its existing search backend.
+**Local native photo experiment.** The [opt-in adapter](docs/NATIVE_PHOTO_ADAPTER.md) can replace cancelled requests and switch verified archives on one dedicated worker without reloading the model while discarding stale search results. Direct searches and requested photos can take the place of a queued background photo. A search waiting when a background photo finishes decoding can run before image analysis. The desktop app continues to use its existing search backend.
 
 **Offline** — *Your memories, on your terms.*
 

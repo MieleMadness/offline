@@ -184,7 +184,7 @@ impl<'a> PhotoSearch<'a> {
         let vector = self.session.image_rgb_with_run(
             rgb.width(),
             rgb.height(),
-            rgb.as_raw(),
+            rgb.into_raw(),
             run,
             |point| {
                 check(point)?;

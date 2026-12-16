@@ -74,12 +74,29 @@ fn run_batch(sustained: bool) {
     } else {
         Duration::from_secs(2)
     };
-    let worker =
-        PhotoWorker::start_with_idle_timeout(sources.clone(), token.clone(), bundle, keep_warm)
-            .unwrap();
+    // A test-only override lets identical batches compare CPU policy on one host.
+    let worker = match std::env::var("OFFLINE_TEST_INTRA_THREADS") {
+        Ok(value) => PhotoWorker::start_with_options(
+            sources.clone(),
+            token.clone(),
+            bundle,
+            keep_warm,
+            if std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1") {
+                crate::SessionOptions::new(true, value.parse().unwrap()).unwrap()
+            } else {
+                worker_options(value.parse().unwrap()).unwrap()
+            },
+        ),
+        Err(_) => {
+            PhotoWorker::start_with_idle_timeout(sources.clone(), token.clone(), bundle, keep_warm)
+        }
+    }
+    .unwrap();
     let loads = LOADS.load(Ordering::Relaxed);
     let encodes = ENCODED.load(Ordering::Relaxed);
     memory("before model");
+    #[cfg(windows)]
+    let cpu_start = process_cpu();
     let mut deadline = Instant::now() + Duration::from_secs(300);
     let mut timings = Vec::new();
     let passes = if sustained { 129 } else { LIMIT };
@@ -111,6 +128,10 @@ fn run_batch(sustained: bool) {
         assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
         let elapsed = begin.elapsed();
         assert!(Instant::now() < deadline);
+        #[cfg(windows)]
+        if pass == 0 {
+            println!("first pass CPU {:?}", process_cpu() - cpu_start);
+        }
         if !sustained || pass == 0 {
             println!("pass {pass} {elapsed:?} max delta {max_delta:e}");
         } else {
@@ -128,6 +149,8 @@ fn run_batch(sustained: bool) {
             }
         }
     }
+    #[cfg(windows)]
+    println!("total CPU {:?}", process_cpu() - cpu_start);
     memory("after warm searches");
     let idle = Instant::now();
     assert!(crate::ACTIVE.load(Ordering::Acquire));
@@ -189,7 +212,7 @@ fn uncached_archive_switches() {
     let threads = std::env::var("OFFLINE_TEST_INTRA_THREADS")
         .map(|value| value.parse::<usize>().expect("integer thread count"))
         .unwrap_or(1);
-    let options = crate::SessionOptions::new(true, threads).unwrap();
+    let options = worker_options(threads).unwrap();
     println!("intra-op threads {threads}");
     let mut worker = PhotoWorker::start_with_options(
         sources.clone(),

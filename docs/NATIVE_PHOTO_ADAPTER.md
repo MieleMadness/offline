@@ -1,5 +1,47 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · CPU and memory use during photo searches
+
+The optional desktop worker uses two inference threads when Rust reports at least eight available logical processors. On smaller machines or if capacity is unknown it uses one. This conservative threshold leaves most capacity available to other work. It is a scheduling choice, not a CPU quota. The host still admits one model session. Direct `PhotoSearch::load` calls and Open Photo keep their existing settings.
+
+The shared library accepts owned RGB input, so the worker transfers the original buffer without copying. After preprocessing, up to 75 MB of full-resolution RGB storage can be released before inference. The worker also opts out of the ONNX Runtime CPU memory arena for both graphs. It keeps the model and the same eight-entry image cache warm for five minutes. No query or decoded image is added to that cache. Checks of the ZIP, source generation, model and cancellation still apply.
+
+### Reproduce the comparison
+
+Use the verified bundle and generated eight-photo batch described below. The two variables apply only to tests. The arena control requires an explicit thread count. Run the comparisons sequentially in fresh test processes.
+
+    $previousThreads = $env:OFFLINE_TEST_INTRA_THREADS
+    $previousArena = $env:OFFLINE_TEST_USE_ARENA
+    try {
+        foreach ($configuration in '2/0','2/1','1/0') {
+            $env:OFFLINE_TEST_INTRA_THREADS, $env:OFFLINE_TEST_USE_ARENA = $configuration.Split('/')
+            cargo test --release --locked --manifest-path crates/offline-native-ai/Cargo.toml --lib full_batch_archive_parity -- --ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE) { throw "Batch failed at $configuration" }
+        }
+    } finally {
+        $env:OFFLINE_TEST_INTRA_THREADS = $previousThreads
+        $env:OFFLINE_TEST_USE_ARENA = $previousArena
+    }
+
+First search includes model load and eight new photo encodes. Warm search is the median of seven different queries over those photos. CPU is total process CPU time across the eight searches. Memory is for the Windows test process in MiB, measured after the warm searches and at peak. The test shortens the idle period to two seconds. These are individual observations on a 12-logical-processor machine. Scheduling and other activity can affect the comparisons.
+
+| Threads | CPU arena | First search | Warm median | Process CPU | Warm working set | Warm private | Peak working set |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off | 123.34 s | 0.691 s | 124.95 s | 448 | 112 | 643 |
+| 2 | Off | 90.88 s | 0.568 s | 164.45 s | 453 | 112 | 642 |
+| 2 | On | 77.05 s | 0.470 s | 145.42 s | 926 | 770 | 1071 |
+| Auto (2) | Off | 64.08 s | 0.386 s | 123.91 s | 449 | 113 | 643 |
+
+The prior one-thread build with the arena enabled held 924 MiB after the warm searches and peaked at 1,069 MiB. That run overlapped build activity, so its elapsed time is excluded from the speed comparison. The new two-thread control with the arena enabled shows nearly the same memory use. Removing the arena roughly halved warm working set and cut peak working set by 40%. Earlier pixel release alone did not remove the peak during decoding.
+
+The first two-thread run with the arena disabled was slower than the control. The automatic run was faster. These single-process observations support the memory saving but cannot isolate an allocator speed penalty. Using two threads can raise total CPU time even when elapsed time falls. Four threads remain reserved for testing.
+
+The automatic run cut the first search from 123.34 s to 64.08 s compared with one thread on this build. The earlier forced two-thread run took 90.88 s. All four new batches verified the oriented pixels and all eight query and photo vectors within 1e-5 (maximum difference below 5.56e-17). Each loaded once, encoded eight photos and released its model after the shortened idle period. The automatic run fell to 41 MiB after release.
+
+Under two competing hash workers, the one- and two-thread runs acknowledged Stop in 47 and 29 µs. Replacement image inference began after 1.10 s and 0.59 s respectively. Switching archives took 16.03 s and 8.85 s to return the correct ranked result. Both tests verified interruption on Stop, switch and close, rejected stale tickets and loaded the model once. Six same-archive restarts on a 25 MP photo reached replacement image inference in 0.56–0.74 s with automatic settings. Only one image completed encoding. These timings exclude the installed UI.
+
+To repeat the loaded tests, use the December 15 procedure below with one and two inference threads. Use the December 16 restart command with no overrides to exercise the automatic setting. Keep installed responsiveness, representative archives and resource budgets open.
+
 ## December 16, 2026 · Interrupting active searches
 
 The optional desktop worker uses one interrupt handle per search with the shared native library 0.1.2. Stop, source changes and worker shutdown can interrupt a running query, vision or image-text calculation. Each replacement uses a fresh handle on the warm session. A late Stop must match the current ticket before it can take that handle. Cancellation flags and source checks still protect result delivery if interruption fails. Model loading, ZIP reads and decoding still use checkpoints.
@@ -269,7 +311,7 @@ This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleM
 
 ## Reproduce with synthetic inputs
 
-The shared sources are unpublished. The two package trees are pinned at Open Photo commit `9df10b02d3514f9e85f8181481790043bf3b6dd4`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo/0.1.2` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
+The shared sources are unpublished. The two package trees are pinned at Open Photo commit `5906728b341f978e58e07e778c4b67660e60044a`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo/0.1.3` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
 
 Use a local checkout or full Git mirror containing the pinned commit, Rust 1.92 or newer, the cached Windows dependencies and the previously approved Open Photo Gemma test bundle. The test bundle is the directory containing the pinned tokenizer and ONNX assets. For a new reference, run in Open Photo's build environment with a fresh report path outside the model directory.
 

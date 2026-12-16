@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Desktop photo search performance
+
+- Reduce memory held between searches in the optional desktop launcher. Use two CPU threads for photo inference when at least eight logical processors are available, with a single-thread fallback.
+
 ## Unreleased · Faster photo search restarts
 
 - Interrupt a running model calculation when you stop a search, change archives or close the active source in the optional desktop launcher. A delayed Stop for an older search leaves the new search running.

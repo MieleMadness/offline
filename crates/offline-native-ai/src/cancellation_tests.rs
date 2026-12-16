@@ -61,7 +61,7 @@ fn cancellation_under_load() {
         a.clone(),
         bundle.clone(),
         KEEP_WARM,
-        crate::SessionOptions::new(true, threads).unwrap(),
+        worker_options(threads).unwrap(),
     )
     .unwrap();
     let photos = DesktopPhotos::with_worker(sources.clone(), bundle, a.clone(), worker);
