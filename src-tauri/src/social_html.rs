@@ -130,7 +130,7 @@ fn body_text(node: ElementRef<'_>, selector: &Selector) -> String {
 /// Interpret such timestamps as UTC for approximate sorting ONLY; source dates may differ
 /// from the display timezone. Avoid inventing timestamps when the format is ambiguous.
 fn time_from_html(raw: &str) -> Option<i64> {
-    let s = raw.trim().split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.is_empty() { return None; }
     if let Ok(value) = DateTime::parse_from_rfc3339(&s) {
         return Some(value.timestamp());
