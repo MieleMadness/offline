@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.52.2 · Restore verification (unreleased)
+
+- Keep database failures separate from credential errors, including synchronous failures when starting a transaction.
+
 ## v0.52.1 · Independent disk-pressure check (unreleased)
 
 - Run the hosted NTFS restore test independently of the optional renderer heap constraint. The 0.52.0 hosted WebView2 runtime reported its default heap size even with the flag set. The local constrained run remains separately verified.

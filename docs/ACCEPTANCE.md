@@ -1,6 +1,6 @@
 # Offline — Family archive acceptance checklist
 
-## v0.52.1 — Constrained recovery
+## v0.52.2 — Constrained recovery
 
 Run [the constrained rehearsal](HISTORY_BACKUPS.md#constrained-memory-checks). Confirm the renderer reports the requested bound, the streamed file exceeds 490 MiB, the restored profile reopens after catalog loss and 90,000 source positions and IDs match. The hosted pressure step must fail safely after eight staged pages, release reserved space and recover the same fictional backup. Check the native and frontend file boundaries and older checkpoint counter reconstruction.
 

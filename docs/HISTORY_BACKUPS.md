@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.52.1
+# Encrypted history backups — v0.52.2
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -12,7 +12,7 @@ Restore shows bytes read during verification. **Cancel restore** clears the secr
 
 ## Formats and authentication
 
-Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. Version 6 files require Offline 0.48.0 or later. Use 0.52.1 or later for files above 352 MiB or combined ciphertext above 256 MiB.
+Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. Version 6 files require Offline 0.48.0 or later. Use 0.52.2 or later for files above 352 MiB or combined ciphertext above 256 MiB.
 
 Version 3 retains legacy history; version 4 carries reader receipts. Each encrypts a recovery capsule with the workspace key and a fresh AES-GCM nonce. Additional authenticated data uses separate `offline.history-backup.v3` / `.v4` domains and binds owner, generation, capsule revision, credential label and salt. Downgrading a version-4 header to version 3 or 2 fails authentication. Profile metadata, including the name, remains visible; only the owner ID is an authentication boundary, as with earlier backups.
 

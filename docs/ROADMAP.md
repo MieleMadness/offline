@@ -1,6 +1,6 @@
 # Offline — Product Roadmap
 
-## 04 · Resumable history imports · v0.52.1 (unreleased)
+## 04 · Resumable history imports · v0.52.2 (unreleased)
 
 Built on [verified 0.51.0](https://github.com/MieleMadness/offline/actions/runs/49216419141) from [restore storage](https://github.com/MieleMadness/offline/pull/61). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
 

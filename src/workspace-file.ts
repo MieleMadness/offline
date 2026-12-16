@@ -99,11 +99,12 @@ export async function exportWorkspaceFile(path: string, profile: FamilyProfile, 
   }));
 }
 
-async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
+async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, authenticated: () => void, signal?: AbortSignal, report?: ReportTransfer) {
   const {file, snapshot: capsule, profile: {id: owner}} = backup;
   if (!file || !capsule.epoch) throw invalid();
   const epoch = capsule.epoch;
   const bytes = await crypto.subtle.decrypt(parameters(owner, capsule, 0, capsule.iv), key, capsule.ciphertext);
+  authenticated();
   const meta = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
   if (!Number.isSafeInteger(meta?.pages) || meta.pages < 1 || meta.pages > MAX_HISTORY_BACKUP_PAGES ||
       !Number.isSafeInteger(meta.size) || meta.size < 16 || meta.size > MAX_CIPHER_BYTES ||
@@ -156,6 +157,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
   publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
   signal?.throwIfAborted();
   report?.({stage:"Verifying backup…"});
+  let unlocked = false;
   let verified = false;
   const install: PublishRestore = async commit => {
     signal?.throwIfAborted();
@@ -164,7 +166,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
     await publish(commit);
   };
   try {
-    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, signal, report);
+    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, () => {unlocked=true}, signal, report);
     const recovered = await openWorkspaceBackup(backup, key, signal);
     await install(() => restoreRecoveredWorkspace(backup.profile.id, recovered, key, signal));
   } catch (error) {
@@ -173,6 +175,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
       throw new DOMException("Storage is full. Free space on this device, then restore the encrypted backup again.", error.name);
     }
     if (verified || error instanceof RestoreConflict) throw error;
+    if (unlocked) throw new Error("The backup unlocked, but verification stopped. Check disk space and retry with the complete backup file.", {cause:error});
     throw new Error("Incorrect PIN or passphrase, or the backup is damaged or incomplete.", {cause:error});
   }
 }

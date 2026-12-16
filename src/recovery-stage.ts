@@ -20,19 +20,18 @@ function write(db: IDBDatabase, work: (tx: IDBTransaction, mark?: Marker) => voi
     const tx=writeVault(db);
     let failure:unknown;
     tx.oncomplete=()=>resolve();
-    tx.onabort=()=>{
-      // A filesystem failure can surface as UnknownError or AbortError
-      // instead of QuotaExceededError. Keep it distinct from a bad password.
-      const error=failure ?? tx.error;
-      if(error instanceof DOMException && ["UnknownError","AbortError","InvalidStateError"].includes(error.name)){
-        reject(new RestoreConflict("Local storage could not save the restore. Check disk space and try again."));
-      } else reject(error ?? changed());
-    };
+    tx.onabort=()=>reject(failure ?? tx.error ?? changed());
     const request=tx.objectStore(HISTORY_HEADS).get(RESTORE_MARK);
     request.onsuccess=()=>{
       try { work(tx,request.result); }
       catch(error){failure=error;tx.abort();}
     };
+  }).catch((error: unknown)=>{
+    // WebView2 can close the database on an I/O failure. This also
+    // catches synchronous failures creating a transaction or request.
+    if(error instanceof RestoreConflict ||
+      (error instanceof DOMException && error.name==="QuotaExceededError")) throw error;
+    throw new RestoreConflict("Local storage could not save the restore. Check disk space and try again.",{cause:error});
   });
 }
 

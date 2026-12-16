@@ -139,7 +139,7 @@ const harness = `
         throw Error("Unexpected recovery");
       } catch(error){
         if(!held || !/storage|disk space/i.test(error.message)) throw error;
-        return {pages,notice:error.message};
+        return {pages,notice:error.message,cause:error.cause?.name};
       } finally {
         IDBObjectStore.prototype.add=add;
         crypto.subtle.decrypt=decrypt;
@@ -305,7 +305,10 @@ export async function checkLargeHistory({mode,evaluate,command,fixture,build,roo
       assert.ok(remaining>0 && remaining<24*MiB);
       await evaluate("Large.proceed()");
       failure=(await waitForResult()).result;
-      console.error(JSON.stringify({mode,before,remaining,after:await free(),failure}));
+      const after=await free();
+      console.error(JSON.stringify({mode,before,remaining,after,failure}));
+      assert.ok(after<2*MiB || failure.notice.includes("Storage is full") ||
+        failure.notice.includes("Local storage"),"Expected a database failure or measured NTFS exhaustion");
     } finally {
       await handle.close();
       await fs.unlink(reserve);

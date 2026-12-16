@@ -113,9 +113,24 @@ describe("authenticated streamed recovery",()=>{
     if(fault==="header") lines[0]=prior[0]!;
     if(fault==="damage") lines[6]=(lines[6]![0]==="A"?"B":"A")+lines[6]!.slice(1);
     const secret = fault==="wrong key" ? await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["decrypt"]) : key;
-    await expect(recoverWorkspaceFile(backup,secret,publish)).rejects.toThrow();
+    await expect(recoverWorkspaceFile(backup,secret,publish)).rejects.toThrow(
+      fault==="wrong key" ? /PIN/ : /backup unlocked/);
     expect(publish).not.toHaveBeenCalled();
     expect(await loadSnapshot(owner)).toBeNull();
+    expect(await count()).toBe(0);
+  });
+
+  it("reports an unavailable database during staging without blaming the PIN",async()=>{
+    const {snapshot,key}=await seed();
+    const backup=await selectBackupFile(path);
+    await deleteSnapshot(owner,snapshot.revision);
+    const original=IDBObjectStore.prototype.add;
+    const spy=vi.spyOn(IDBObjectStore.prototype,"add").mockImplementation(function(this:IDBObjectStore,...args){
+      if(this.name===HISTORY_PAGES) throw new Error("Fictional I/O error");
+      return original.apply(this,args);
+    });
+    await expect(recoverWorkspaceFile(backup,key,commit=>commit())).rejects.toThrow("Local storage");
+    spy.mockRestore();
     expect(await count()).toBe(0);
   });
 
