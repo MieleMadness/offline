@@ -1,4 +1,4 @@
-# Encrypted history backups — v0.52.0
+# Encrypted history backups — v0.52.1
 
 The Saved history importer saves reader receipts and encrypted batches. Backup and Restore preserve both partial and completed imports. Version 0.39.0 tracks encrypted page sizes and file diagnostics in the authenticated manifest and reconstructs the counters from existing receipts when appending to earlier checkpoints.
 
@@ -12,7 +12,7 @@ Restore shows bytes read during verification. **Cancel restore** clears the secr
 
 ## Formats and authentication
 
-Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. Version 6 files require Offline 0.48.0 or later. Use 0.52.0 or later for files above 352 MiB or combined ciphertext above 256 MiB.
+Preview-only workspaces retain versions 1 and 2. Offline still opens legacy version 3, reader version 4 and compact version 5 backups. The app uses version 6 for large histories and checkpoints without byte counters. Smaller reader histories within the 48 MiB budget, including 16,400 bytes reserved for the manifest, normally use version 4. Version 6 files require Offline 0.48.0 or later. Use 0.52.1 or later for files above 352 MiB or combined ciphertext above 256 MiB.
 
 Version 3 retains legacy history; version 4 carries reader receipts. Each encrypts a recovery capsule with the workspace key and a fresh AES-GCM nonce. Additional authenticated data uses separate `offline.history-backup.v3` / `.v4` domains and binds owner, generation, capsule revision, credential label and salt. Downgrading a version-4 header to version 3 or 2 fails authentication. Profile metadata, including the name, remains visible; only the owner ID is an authentication boundary, as with earlier backups.
 
@@ -122,6 +122,8 @@ The sampled native host working set peaked at 52 MiB in the resume and export pr
 Use the Windows example above with `-InProcess -NearLimit -LimitedHeap`. Only the disposable host receives the 128 MiB old-generation setting. Each phase checks the reported JavaScript heap limit is at most 224 MiB. External backing stores, browser processes, native allocations and operating system caches are separate. The standard workload is available with `-LimitedHeap` alone.
 
 A local Windows run saved 89,000 posts in 445 batches. The 495.9 MiB file took 25.8 seconds to export. After interruptions during staging and publication, retry restored the checkpoint in 40.7 seconds. The sampled restore peaks were 49.9 MiB of JavaScript heap, 59.6 MiB of backing storage and 372.6 MiB of logical IndexedDB files. The app suggested 991.7 MiB free. A fresh process recovered the lost catalog entry and finished at 90,000 distinct posts in 451 batches including the oversized member diagnostic. The ZIP and backup hashes were unchanged.
+
+Some WebView2 runtimes ignore the heap flag. The constrained run fails if the observed limit exceeds the ceiling. Run the independent disk check with normal renderer settings.
 
 The hosted Windows pressure check creates a fixed 1,536 MiB NTFS virtual disk and places its disposable WebView2 profile and synthetic files there. After eight pages commit, a temporary file reserves all but about 16 MiB of the remaining space. Require a storage error before publication, release the reservation, reopen the same profile and repeat the recovery checks. This exercise never targets a workstation or the runner system drive.
 

@@ -11,7 +11,7 @@ param(
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
-if ($RestorePressure -and (!$LimitedHeap -or $NearLimit -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+if ($RestorePressure -and (!$LargeOnly -or $NearLimit -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     $env:GITHUB_ACTIONS -ne 'true' -or !$env:OFFLINE_TEST_VOLUME -or
     [IO.Path]::GetPathRoot([IO.Path]::GetTempPath()) -ne $env:OFFLINE_TEST_VOLUME)) {
     throw 'Use the hosted isolated restore volume.'

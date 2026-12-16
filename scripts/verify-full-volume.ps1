@@ -37,7 +37,7 @@ assign
         $tempFolder = New-Item -ItemType Directory -Path (Join-Path $env:OFFLINE_TEST_VOLUME "Offline-$id")
         $env:TEMP = $tempFolder.FullName
         $env:TMP = $tempFolder.FullName
-        & (Join-Path $PSScriptRoot 'verify-native-history.ps1') -Executable $RestoreHost -InProcess -LimitedHeap -RestorePressure
+        & (Join-Path $PSScriptRoot 'verify-native-history.ps1') -Executable $RestoreHost -InProcess -LargeOnly -RestorePressure
         return
     }
     cargo test --locked --manifest-path src-tauri/Cargo.toml --lib backup::tests::full_test_volume_rejects_stream_then_accepts_retry -- --exact --ignored --nocapture

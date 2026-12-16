@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.52.1 · Independent disk-pressure check (unreleased)
+
+- Run the hosted NTFS restore test independently of the optional renderer heap constraint. The 0.52.0 hosted WebView2 runtime reported its default heap size even with the flag set. The local constrained run remains separately verified.
+
 ## v0.52.0 · Larger histories and constrained recovery (unreleased)
 
 - Raise the streamed workspace budget to 384 MiB and the encoded file ceiling to 528 MiB. Keep the preview, batch, bridge and legacy format limits.
