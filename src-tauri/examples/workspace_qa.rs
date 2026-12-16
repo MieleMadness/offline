@@ -23,11 +23,11 @@ fn main() {
     let phase = std::env::args().nth(1).unwrap_or_else(|| "workspace".into());
     assert!(matches!(phase.as_str(), "workspace" | "history-start" | "history-resume" | "image-start" | "image-resume" | "index-start" | "index-switch" | "index-resume"
         | "recovery-interrupt" | "recovery-resume" | "recovery-restore"
-        | "large-start" | "large-resume" | "large-interrupt" | "large-commit" | "large-restore" | "large-reopen"));
+        | "large-start" | "large-resume" | "large-interrupt" | "large-pressure" | "large-commit" | "large-restore" | "large-reopen"));
     let folder = match phase.as_str() {
         "workspace" => "isolated-webview",
         "large-start" | "large-resume" => "isolated-large",
-        "large-interrupt" | "large-commit" | "large-restore" | "large-reopen" => "isolated-large-restore",
+        "large-interrupt" | "large-pressure" | "large-commit" | "large-restore" | "large-reopen" => "isolated-large-restore",
         "history-start" | "history-resume" => "isolated-import",
         "recovery-interrupt" | "recovery-resume" => "isolated-recovery",
         "recovery-restore" => "isolated-restore",
@@ -35,7 +35,7 @@ fn main() {
         _ => "isolated-index",
     };
     let profile = root.join(folder);
-    if phase == "large-reopen" || phase == "large-commit" || phase == "large-restore" || phase == "large-resume" || phase == "image-resume" || phase == "history-resume" || phase == "recovery-resume" {
+    if phase == "large-pressure" || phase == "large-reopen" || phase == "large-commit" || phase == "large-restore" || phase == "large-resume" || phase == "image-resume" || phase == "history-resume" || phase == "recovery-resume" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join(folder));
     } else if phase == "index-resume" || phase == "index-switch" {
         assert_eq!(profile.canonicalize().unwrap(), resolved.join("isolated-index"));

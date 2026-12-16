@@ -6,10 +6,17 @@ param(
     [switch]$RecoveryOnly,
     [switch]$LargeOnly,
     [switch]$NearLimit,
+    [switch]$LimitedHeap,
+    [switch]$RestorePressure,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference='Stop'
-if ($NearLimit) { $LargeOnly=$true }
+if ($RestorePressure -and (!$LargeOnly -or $NearLimit -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
+    $env:GITHUB_ACTIONS -ne 'true' -or !$env:OFFLINE_TEST_VOLUME -or
+    [IO.Path]::GetPathRoot([IO.Path]::GetTempPath()) -ne $env:OFFLINE_TEST_VOLUME)) {
+    throw 'Use the hosted isolated restore volume.'
+}
+if ($NearLimit -or $LimitedHeap) { $LargeOnly=$true }
 if ($LargeOnly -and ($RecoveryOnly -or !$InProcess)) { throw 'Use -LargeOnly with -InProcess alone.' }
 if ($RecoveryOnly -and !$InProcess) { throw 'Recovery checks require the isolated test host.' }
 $nativeExe=(Resolve-Path -LiteralPath $Executable).Path
@@ -74,7 +81,7 @@ if ($InProcess -and !$RecoveryOnly) {
     $largeZip=[IO.Compression.ZipFile]::Open($largePath,[IO.Compression.ZipArchiveMode]::Create)
     try {
         $body='x' * 3950
-        $lastDocument=if ($NearLimit) { 61 } else { 26 }
+        $lastDocument=if ($NearLimit) { 91 } else { 26 }
         foreach ($doc in 1..$lastDocument) {
             $name='posts/your_posts_{0:D2}.json' -f $doc
             $stream=$largeZip.CreateEntry($name,[IO.Compression.CompressionLevel]::NoCompression).Open()
@@ -153,13 +160,19 @@ try {
     if ($InProcess) {
         $env:OFFLINE_SYNTHETIC_ROOT=$qaRoot
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
+        if ($LimitedHeap) {
+            $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS+=' --js-flags=--max-old-space-size=128 --enable-precise-memory-info'
+        }
         $phases=@('recovery-interrupt','recovery-resume','recovery-restore')
         if (!$RecoveryOnly) { $phases+=@('large-start','large-resume','large-interrupt','large-commit','large-restore','large-reopen') }
         if ($LargeOnly) { $phases=@('large-start','large-resume','large-interrupt','large-commit','large-restore','large-reopen') }
         elseif (!$RecoveryOnly) { $phases+=@('workspace','index-start','index-switch','index-resume','image-start','image-resume','history-start','history-resume') }
+        if ($RestorePressure) {
+            $phases=@('large-start','large-resume','large-interrupt','large-pressure','large-commit','large-restore','large-reopen')
+        }
         foreach ($phase in $phases) {
             if ($phase -eq 'workspace') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-webview' }
-            elseif ($phase -in @('large-interrupt','large-commit','large-restore','large-reopen')) { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
+            elseif ($phase -in @('large-interrupt','large-pressure','large-commit','large-restore','large-reopen')) { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large-restore' }
             elseif ($phase -like 'large-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-large' }
             elseif ($phase -eq 'recovery-restore') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-restore' }
             elseif ($phase -like 'recovery-*') { $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qaRoot 'isolated-recovery' }
@@ -170,7 +183,7 @@ try {
             $owned=Start-Process -FilePath $nativeExe -ArgumentList $phase -PassThru -WindowStyle Hidden -RedirectStandardError $stderr
             try {
                 # The final process exercises the full import and all saved views.
-                $timeoutMs = if ($phase -like 'large-*' -or $phase -eq 'history-resume') { 360000 } else { 150000 }
+                $timeoutMs = if ($phase -like 'large-*' -or $phase -eq 'history-resume') { 600000 } else { 150000 }
                 if ($phase -like 'large-*') {
                     $timer=[Diagnostics.Stopwatch]::StartNew()
                     $peak=0L

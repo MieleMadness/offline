@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
-import {readBackupFile, saveBackupFile} from "./backup-io";
+import {readBackupFile, saveBackupFile, withBackupReader} from "./backup-io";
 
 vi.mock("@tauri-apps/api/core", () => ({invoke: vi.fn()}));
 const bridge = vi.mocked(invoke);
@@ -44,6 +44,17 @@ describe("bounded native backup transfers", () => {
     }).mockResolvedValueOnce(undefined);
     await expect(saveBackupFile(path, "test", controller.signal)).rejects.toMatchObject({name: "AbortError"});
     expect(bridge).toHaveBeenLastCalledWith("end_backup_transfer", {token, commit: false});
+  });
+
+  it("accepts the enlarged stream boundary and closes oversized transfers before reading",async()=>{
+    const limit=528*1024*1024;
+    for(const size of [limit,limit+1]){
+      bridge.mockResolvedValueOnce([token,size,true]).mockResolvedValueOnce(undefined);
+      const open=withBackupReader(path,async reader=>reader.size);
+      if(size===limit) await expect(open).resolves.toBe(size);
+      else await expect(open).rejects.toThrow("incomplete");
+      expect(bridge).toHaveBeenLastCalledWith("end_backup_transfer",{token,commit:false});
+    }
   });
 
   it("refuses truncated reads and allows retry", async () => {

@@ -103,7 +103,7 @@ fn publish_backup(
 // commits the exact advertised byte count. Reload/cancellation discard it.
 const MAX_CHUNK: usize = 2 * 1024 * 1024;
 
-const STREAM_LIMIT: usize = 352 * 1024 * 1024;
+const STREAM_LIMIT: usize = 528 * 1024 * 1024;
 const PREFIX: &[u8] = b"OFFLINE6 ";
 
 struct PendingFile {
@@ -216,7 +216,7 @@ impl Transfer {
         } else {
             let file = File::open(path).map_err(|_| "The backup file could not be opened.")?;
             let len = file.metadata().map_err(|_| "Cannot inspect this backup.")?.len();
-            if len > STREAM_LIMIT as u64 { return Err("This backup exceeds the 352 MiB safety limit.".into()); }
+            if len > STREAM_LIMIT as u64 { return Err("This backup exceeds the 528 MiB safety limit.".into()); }
             let mut reader = BufReader::new(file);
             if reader.fill_buf().map_err(|_| "Cannot read this backup.")?.starts_with(PREFIX) {
                 stream = Some(Stream::Read(reader));
@@ -537,6 +537,24 @@ mod tests {
         fs::write(&file, [0xff_u8, 0xfe_u8, 0xfd_u8]).unwrap();
         assert!(read_backup(&file).unwrap_err().contains("UTF-8"));
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn streamed_capacity_is_checked_before_reading_or_extending() {
+        let path = test_file("stream-size");
+        let mut file = File::create(&path).unwrap();
+        file.write_all(PREFIX).unwrap();
+        file.set_len(STREAM_LIMIT as u64).unwrap();
+        assert_eq!(Transfer::new(&path, None).unwrap().size, STREAM_LIMIT);
+        file.set_len(STREAM_LIMIT as u64 + 1).unwrap();
+        drop(file);
+        assert!(matches!(Transfer::new(&path, None), Err(message) if message.contains("528 MiB")));
+        fs::remove_file(&path).unwrap();
+        let mut writer = Transfer::writer(&path).unwrap();
+        writer.offset = STREAM_LIMIT - 1;
+        assert!(writer.advance(writer.offset, Some("x\n".into())).is_err());
+        drop(writer);
+        assert!(!path.exists());
     }
 
     #[test]

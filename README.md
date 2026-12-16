@@ -2,13 +2,15 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Larger saved histories (v0.52.2, unreleased).** Streamed backups now support up to 384 MiB of encrypted workspace data and 4,096 batches. Keep this version or later for backups above the old 256 MiB budget. [Capacity and recovery checks](docs/HISTORY_BACKUPS.md#constrained-memory-checks).
+
 **Large restores (v0.51.0, unreleased).** Offline writes each encrypted history page once. At startup it reclaims interrupted writes and checks for missing family profile entries after a completed restore. Keep your independent backup until you have reopened the profile. [Storage measurements and recovery limits](docs/HISTORY_BACKUPS.md#restore-storage-measurements).
 
 **Interrupted backups (v0.50.0, unreleased).** On Windows, closing the app during a backup write discards the unfinished data. If a restore stops, free space and select the original backup again. [Recovery steps and limitations](docs/HISTORY_BACKUPS.md#interrupted-transfers).
 
 **Backup and restore progress (v0.49.0, unreleased).** Follow the transfer, check available storage and cancel before the final save. Restore estimates include room for temporary encrypted pages. [How progress and storage estimates work](docs/HISTORY_BACKUPS.md#progress-and-storage).
 
-**Streamed recovery (v0.48.0, unreleased).** Saved history and the encrypted preview can use up to 256 MiB combined across 4,096 batches. **Backup** keeps large histories in a single `.offlinevault` file with individually authenticated parts. Restore these files with Offline 0.48.0 or later. Allow extra local disk space for temporary encrypted pages and reconnect the original ZIP to continue a partial import. [Capacity and Windows measurements](docs/HISTORY_BACKUPS.md#large-archive-checks).
+**Streamed recovery (v0.48.0, unreleased).** **Backup** keeps large histories in a single `.offlinevault` file with individually authenticated parts. Files within the original size limits remain readable with Offline 0.48.0 or later. Allow extra local disk space for temporary encrypted pages and reconnect the original ZIP to continue a partial import. [Capacity and Windows measurements](docs/HISTORY_BACKUPS.md#large-archive-checks).
 
 **Interrupted imports (v0.46.0, unreleased).** Reopen the same encrypted profile, choose **Saved history → Resume import** and select the original ZIP. Offline verifies every saved batch before continuing. If storage fills up, free space and retry. Keep the original ZIP and an independent encrypted backup. [Recovery steps](docs/HISTORY_IMPORT_COORDINATOR.md#recovering-an-interrupted-import).
 
@@ -46,7 +48,7 @@ Native face-model setup now has [repeatable Windows acceptance](docs/LOCAL_FACES
 
 A privacy-first Windows desktop application for exploring downloadable social history, starting with Facebook. Offline turns exported posts into a chronological feed, organizes Messenger conversations by participant and date, and shows the account/activity records actually found in the files. No account login or cloud uploads.
 
-> **Development preview v0.51.0.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
+> **Development preview v0.52.2.** Includes encrypted saved previews, PIN/passphrase protection, local search, photo viewing and import safeguards. The v0.12.0 milestone passed frontend, Rust tests and the [Windows executable build](https://github.com/MieleMadness/offline/actions/runs/43086713466), and its fictional HTML/JSON native parser checks passed [targeted Windows Rust acceptance](https://github.com/MieleMadness/offline/actions/runs/43088188723). There is no public installer yet.
 
 **v0.33.0 encrypted import coordinator foundation:** A one-batch service authenticates the saved workspace/checkpoint, validates native context and source-position identities, then atomically commits records, an encrypted diagnostic receipt and the next cursor. It resumes without replaying committed batches and ignores late results after cancellation. Reader receipts use version-4 recovery; older preview/history formats remain readable. Saved history uses this service from v0.39.0. See [coordinator and remaining gates](docs/HISTORY_IMPORT_COORDINATOR.md) and [verification](docs/VERIFICATION_0.33.0.md).
 

@@ -26,6 +26,12 @@ function write(db: IDBDatabase, work: (tx: IDBTransaction, mark?: Marker) => voi
       try { work(tx,request.result); }
       catch(error){failure=error;tx.abort();}
     };
+  }).catch((error: unknown)=>{
+    // WebView2 can close the database on an I/O failure. This also
+    // catches synchronous failures creating a transaction or request.
+    if(error instanceof RestoreConflict ||
+      (error instanceof DOMException && error.name==="QuotaExceededError")) throw error;
+    throw new RestoreConflict("Local storage could not save the restore. Check disk space and try again.",{cause:error});
   });
 }
 

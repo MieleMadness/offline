@@ -1,3 +1,4 @@
+import {MAX_STREAM_BYTES} from "./storage-limits";
 import {HistoryImportSession, SavedHistoryVerificationError} from "./history-import";
 import {createNativeHistoryReader, type NativeHistoryReader} from "./history-source";
 import type {HistoryManifest} from "./history-store";
@@ -48,7 +49,7 @@ export function historyImportError(error: unknown) {
     return "This ZIP differs from the original. Choose the exact export used for this profile.";
   }
   if (message.includes("history backup limit")) {
-    return "Import stopped at the backup limit of 256 MiB or 4,096 batches. Back up this workspace before making changes.";
+    return "Import stopped at the backup limit of " + MAX_STREAM_BYTES / (1024 * 1024) + " MiB or 4,096 batches. Saved batches are intact. Back up this workspace before making changes.";
   }
   if (error instanceof DOMException && error.name === "QuotaExceededError") {
     return "Storage is full. Free space on this device, then resume from the last saved batch.";

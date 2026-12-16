@@ -1,11 +1,11 @@
 import {RestoreConflict, type PublishRestore} from "./recovery-stage";
-import {decode64, encode64, parseBackup, serializeBackup, validateRecoveredArchive, type PortableBackup} from "./backup";
+import {decode64, encode64, parseBackup, serializeBackup, type PortableBackup} from "./backup";
 import {readContents, saveBackupFile, withBackupReader, writeParts} from "./backup-io";
 import {aad, decodeBox, encodeBox, openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace} from "./history-backup";
 import {HistoryStore, MAX_HISTORY_STORED_PAGE_BYTES, type HistoryBackup} from "./history-store";
 import {LEGACY_HISTORY_BYTES, MAX_CIPHER_BYTES, MAX_HISTORY_BACKUP_PAGES} from "./storage-limits";
 import type {FamilyProfile} from "./profiles";
-import {releaseScratch, unseal, type Snapshot} from "./vault";
+import {releaseScratch, type Snapshot} from "./vault";
 
 import {storageAdvice, type ReportTransfer} from "./transfer-progress";
 
@@ -68,7 +68,6 @@ export async function exportWorkspaceFile(path: string, profile: FamilyProfile, 
                 saved.ciphertext.byteLength > MAX_CIPHER_BYTES || saved.ciphertext.byteLength < 16 ||
                 encode64(saved.salt) !== encode64(capsule.salt) ||
                 (saved.credential ?? "passphrase") !== capsule.credential) throw invalid();
-            validateRecoveredArchive(await unseal(profile.id, saved, key));
             const descriptor = encoder.encode(JSON.stringify({pages, size: saved.ciphertext.byteLength,
               revision: saved.revision, iv: encode64(saved.iv), runId: head.runId,
               headRevision: head.revision, box: encodeBox(head.box)}));
@@ -100,11 +99,12 @@ export async function exportWorkspaceFile(path: string, profile: FamilyProfile, 
   }));
 }
 
-async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
+async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: PublishRestore, authenticated: () => void, signal?: AbortSignal, report?: ReportTransfer) {
   const {file, snapshot: capsule, profile: {id: owner}} = backup;
   if (!file || !capsule.epoch) throw invalid();
   const epoch = capsule.epoch;
   const bytes = await crypto.subtle.decrypt(parameters(owner, capsule, 0, capsule.iv), key, capsule.ciphertext);
+  authenticated();
   const meta = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
   if (!Number.isSafeInteger(meta?.pages) || meta.pages < 1 || meta.pages > MAX_HISTORY_BACKUP_PAGES ||
       !Number.isSafeInteger(meta.size) || meta.size < 16 || meta.size > MAX_CIPHER_BYTES ||
@@ -136,7 +136,6 @@ async function restoreStream(backup: SelectedBackup, key: CryptoKey, publish: Pu
         new Uint8Array(snapshot.ciphertext, i, length).set(data);
         releaseScratch(data.buffer);
       }
-      validateRecoveredArchive(await unseal(owner, snapshot, key));
       async function* pages() {
         for (let i = 0; i < meta.pages; i++) {
           const data = await part(12 + MAX_HISTORY_STORED_PAGE_BYTES + 16);
@@ -158,6 +157,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
   publish: PublishRestore, signal?: AbortSignal, report?: ReportTransfer) {
   signal?.throwIfAborted();
   report?.({stage:"Verifying backup…"});
+  let unlocked = false;
   let verified = false;
   const install: PublishRestore = async commit => {
     signal?.throwIfAborted();
@@ -166,7 +166,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
     await publish(commit);
   };
   try {
-    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, signal, report);
+    if (backup.recoveryVersion === 6) return await restoreStream(backup, key, install, () => {unlocked=true}, signal, report);
     const recovered = await openWorkspaceBackup(backup, key, signal);
     await install(() => restoreRecoveredWorkspace(backup.profile.id, recovered, key, signal));
   } catch (error) {
@@ -175,6 +175,7 @@ export async function recoverWorkspaceFile(backup: SelectedBackup, key: CryptoKe
       throw new DOMException("Storage is full. Free space on this device, then restore the encrypted backup again.", error.name);
     }
     if (verified || error instanceof RestoreConflict) throw error;
+    if (unlocked) throw new Error("The backup unlocked, but verification stopped. Check disk space and retry with the complete backup file.", {cause:error});
     throw new Error("Incorrect PIN or passphrase, or the backup is damaged or incomplete.", {cause:error});
   }
 }

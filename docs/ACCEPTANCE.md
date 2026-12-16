@@ -1,5 +1,9 @@
 # Offline — Family archive acceptance checklist
 
+## v0.52.2 — Constrained recovery
+
+Run [the constrained rehearsal](HISTORY_BACKUPS.md#constrained-memory-checks). Confirm the renderer reports the requested bound, the streamed file exceeds 490 MiB, the restored profile reopens after catalog loss and 90,000 source positions and IDs match. The hosted pressure step must fail safely after eight staged pages, release reserved space and recover the same fictional backup. Check the native and frontend file boundaries and older checkpoint counter reconstruction.
+
 ## v0.51.0 — Restore storage and restart recovery
 
 Follow the [large archive checks](HISTORY_BACKUPS.md#large-archive-checks). Verify eight staged pages before interruption and zero remaining pages after startup. Stop during the final head write, restart and require an empty vault for this owner. Complete the restore, remove only the fictional catalog entries and launch another process. Require exactly one family profile, the expected saved checkpoint and all unique posts after resuming. Check the reported IndexedDB sizes alongside the backup size. Unit tests cover blocked concurrent writes, missing rows, failed cleanup, catalog corruption, renames, name collisions and deletion.

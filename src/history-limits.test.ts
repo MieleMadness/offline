@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import {IDBFactory} from "fake-indexeddb";
 import {describe, expect, it, vi} from "vitest";
+import {openVaultDatabase, HISTORY_HEADS} from "./vault-db";
 import {HistoryStore} from "./history-store";
 import {deleteSnapshot, loadSnapshot, saveSnapshot, seal} from "./vault";
 import {openWorkspaceBackup, prepareWorkspaceBackup, restoreRecoveredWorkspace} from "./history-backup";
@@ -67,6 +68,37 @@ describe("protecting the saved history recovery budget",()=>{
     const next=await restored.append(source,first.checkpoint,[],null,reader?receipt(1):undefined);
     expect(next.manifest.completed).toBe(true);
     expect(await restored.page(0)).toEqual([row]);
+  });
+
+  it("rebuilds counters from a legacy reader checkpoint using bounded verification",async()=>{
+    globalThis.indexedDB = new IDBFactory();
+    const key=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+    const snapshot=await seal(owner,archive,key,crypto.getRandomValues(new Uint8Array(16)));
+    await saveSnapshot(owner,snapshot,null);
+    const store=await HistoryStore.open(owner,snapshot,key);
+    const first=await store.append(source,null,[],"1",receipt(0));
+    const head=(await store.captureBackup()).history!.head;
+    const additionalData=new TextEncoder().encode(JSON.stringify(["offline.history.v1",owner,snapshot.epoch,head.runId,"manifest"]));
+    const plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:head.box.iv,additionalData},key,head.box.ciphertext);
+    const legacy=JSON.parse(new TextDecoder().decode(plain));
+    delete legacy.totals;
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData},key,
+      new TextEncoder().encode(JSON.stringify(legacy)));
+    const db=await openVaultDatabase();
+    const tx=db.transaction(HISTORY_HEADS,"readwrite");
+    tx.objectStore(HISTORY_HEADS).put({...head,box:{iv,ciphertext}},owner);
+    await new Promise<void>((resolve,reject)=>{
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(tx.error);
+    });
+    db.close();
+    expect((await store.checkpoint())?.manifest.totals).toBeUndefined();
+    const capture=vi.spyOn(store,"captureBackup");
+    const next=await store.append(source,first.checkpoint,[],null,receipt(1));
+    expect(capture).not.toHaveBeenCalled();
+    expect(next.manifest.totals!.pageBytes).toBeGreaterThan(first.manifest.totals!.pageBytes);
+    expect(await store.verifyCheckpoint()).toEqual(next);
   });
 
   it.each(["bytes","pages"])("refuses excess %s without losing the previous recovery point",async cap=>{
