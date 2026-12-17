@@ -169,7 +169,7 @@ Start with the [reproducible fictional Facebook ZIP generator](SYNTHETIC_FIXTURE
 
 1. Connect the same ZIP used for import. Verify small JPEG, PNG, GIF and WebP files show on demand.
 2. Choose a different ZIP inventory: the app must reject it. Lock/switch profiles: the source ZIP association must be cleared.
-3. Verify SVG, HTML masquerading as PNG, images over 4 MiB, remote URLs, HEIC and video do not get represented as supported image previews.
+3. Verify SVG, HTML masquerading as PNG, images over 4 MiB, remote URLs, mislabeled HEIC and video do not get represented as supported image previews.
 4. Unsupported post and Messenger attachments should still be counted and acknowledged, not silently invented.
 
 **Why:** previews must use bounded native reads and inert, local-only media.
@@ -322,3 +322,9 @@ The Windows milestone job now generates fictional HTML/JSON ZIPs locally and run
 The isolated Windows workspace test opens a numbered album with an albums_v2 data array. A broken 3GP file has valid outer boxes and no playable track. Require a visible alert and a detached video source, then close it and play the WebM in the same album. Check that the missing count stays at one and the archive hash is unchanged.
 
 For a local compatibility check use a synthetic, silent 480-pixel-wide H.264 MP4 with a standard leading ftyp box. Copy it five times and change only the four major-brand bytes at offset 8 to 3gp6 (.3gp), 3gp5 (.3gpp), qt followed by two spaces (.MOV), M4VH (.M4V) and XAVC (.MP4). Include all five in a numbered mixed album. Open each in the Windows player, require the correct video width and advancing playback time, and close before opening the next. This isolates container recognition. Actual device files, audio tracks, orientation metadata and non-H.264 codecs need separate tests.
+
+## Windows HEIC still previews
+
+On a machine with HEIF and HEVC encoding and decoding available, run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib synthetic_roundtrip -- --ignored`. The test generates a 3024 × 4032 portrait, archives it in memory and reads both a 384 × 512 thumbnail and the viewer JPEG. The default suite covers format and size rejection without a codec.
+
+In a synthetic album include both .HEIC and .heif stills. Open the portrait, return to the album and verify the source hash is unchanged. With a truncated HEIC, require a failure and check that a subsequent PNG still loads. Reject HEIC requests to the JPEG/PNG AI reader even when preview decoding succeeds.

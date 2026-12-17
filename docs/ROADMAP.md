@@ -7,7 +7,7 @@ Work from the [verified 0.57.0 build](https://github.com/MieleMadness/offline/ac
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
 | 05 | [Import compatibility](IMPORT_FORMATS.md) · [#6](https://github.com/MieleMadness/offline/issues/6), [#10](https://github.com/MieleMadness/offline/issues/10) | Compare HTML and JSON layouts, Unicode, dates and split threads in preview and saved history. Explain skipped records and preserve original sources. Keep separate ZIP reconciliation in 10. |
-| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Verify device-specific recordings, slower drives and additional export layouts. Evaluate safe HEIC decoding. |
+| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Verify device-specific recordings, slower drives and additional export layouts. Verify more iPhone photo variants. |
 | 07 | Memories | Rediscover dated posts with On This Day, a memory calendar, life timeline and yearly highlights. Link back to originals and skip uncertain dates. |
 | 08 | Favorites and collections | Save posts, photos and conversations privately. Verify isolation, reopen, backup, restore, removal and named collections without altering the ZIP. |
 | 09 | Advanced search | Combine dates, people, places, media and text. Save searches privately. |
@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.59.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.60.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -38,7 +38,9 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Check the mixed album interface, full-size viewer, video dialog and cleanup in the isolated Windows suite. Test H.264 with MOV and M4V file type markers locally.
 - [x] [Stream large local videos](ACCEPTANCE.md#large-video-streaming) above 64 MiB through 4 GiB from stored and DEFLATE entries. Verify forward and backward seeking, bounded range responses and access revocation. Cover mixed albums, posts and messages.
 - [x] Recognize numbered and nested album exports, HTML heading fallbacks, 3GP/3GPP video links and additional camera brands. Exercise player recovery after an undecodable clip.
-- [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions. Keep HEIC disabled until a local decoder passes resource and format checks.
+- [x] Add [HEIC/HEIF still previews](IMPORT_FORMATS.md#iphone-photo-previews) with Windows codecs, input and pixel limits, in-memory JPEG output and recovery from a damaged image. Verify synthetic 12 MP portraits and gallery thumbnails.
+- [ ] Test additional iPhone grid, rotation and HDR samples and missing-codec installations. Evaluate larger originals separately from the current 4 MiB and 25 MP limits.
+- [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 
 ### 07 · Memories · v0.54.0 (unreleased)
 
@@ -391,7 +393,7 @@ See [incremental history architecture](INCREMENTAL_HISTORY.md) for storage compa
 - [x] Initial Photographs gallery from indexed ZIP paths, bounded image loading without extraction (v0.7.0, duplicate ZIP fixture constraints documented in v0.7.2; Windows and real-export acceptance pending).
 - [x] Recognized local image references under supported HTML/JSON posts and Messenger messages, with safe fallbacks.
 - [x] v0.12.0: Native on-demand complete ZIP photo directory pagination and filtering beyond the first 5,000 imported inventory records (synthetic Rust test, Windows/native acceptance pending).
-- [ ] HEIC/video previews, albums, image codec security and 10k+ file stress measurements.
+- [ ] Additional device codecs, image decoder security and 10k+ file stress measurements.
 
 ### Understand Your Data follow-ups
 - [x] Recognized exported categories shown with cautious explanations, record counts and source-file provenance (v0.9.0; not all Meta schemas are supported).

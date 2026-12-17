@@ -1,5 +1,7 @@
 //! Bounded on-demand image reads directly from the selected Facebook ZIP.
 //! No extraction, temp files, source HTML execution or network requests.
+#[path = "heic.rs"]
+mod heic;
 #[path = "media_library.rs"]
 pub(crate) mod library;
 use crate::faces::{open_verified_zip, MediaSources};
@@ -42,6 +44,8 @@ fn preview_extension(name: &str) -> Option<&'static str> {
         "jpg" | "jpeg" => Some("jpg"),
         "png" => Some("png"),
         "gif" => Some("gif"),
+        "heic" => Some("heic"),
+        "heif" => Some("heif"),
         "webp" => Some("webp"),
         _ => None,
     }
@@ -283,6 +287,12 @@ fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_inde
 fn read_from_directory<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
+    read_preview(zip, path, preferred_index, false)
+}
+
+fn read_preview<R: Read + Seek>(
+    zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>, thumbnail: bool,
+) -> Result<ArchiveImage, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
     let index = if let Some(index) = preferred_index {
@@ -333,7 +343,15 @@ fn read_from_directory<R: Read + Seek>(
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("This image exceeds the 4 MiB preview safety limit.".into());
     }
-    let mime = supported_mime(path, &bytes).ok_or(
+    if bytes.len() as u64 != entry.size() {
+        return Err("Incomplete image data.".into());
+    }
+    let mime = if heic::is_heic(path) {
+        bytes = heic::preview(&bytes, thumbnail)?;
+        supported_mime("preview.jpg", &bytes)
+    } else {
+        supported_mime(path, &bytes)
+    }.ok_or(
         "This file is not a supported JPEG, PNG, GIF or WebP image."
     )?;
     // A small compressed image can still expand to an enormous pixel buffer.
@@ -350,13 +368,15 @@ fn read_from_directory<R: Read + Seek>(
 
 #[tauri::command]
 pub async fn read_archive_image(
-    sources: tauri::State<'_, MediaSources>, token: String, member: String, index: Option<usize>
+    sources: tauri::State<'_, MediaSources>, token: String, member: String, index: Option<usize>,
+    thumbnail: Option<bool>,
 ) -> Result<ArchiveImage, String> {
+    let thumbnail = thumbnail.unwrap_or(false);
     let source = sources.source(&token)?;
     if index.is_some() {
-        source.read_directory(move |zip| read_from_directory(zip, &member, index)).await
+        source.read_directory(move |zip| read_preview(zip, &member, index, thumbnail)).await
     } else {
-        source.read(move |file| read_image(open_verified_zip(file)?, &member, None)).await
+        source.read(move |file| read_preview(&mut open_verified_zip(file)?, &member, None, thumbnail)).await
     }
 }
 
@@ -366,6 +386,9 @@ pub async fn read_archive_image(
 pub(crate) fn read_ai_image<R: Read + Seek>(
     zip: ZipArchive<R>, path: &str, index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
+    if heic::is_heic(path) {
+        return Err("AI similarity supports JPEG and PNG images only.".into());
+    }
     let image = read_image(zip, path, index)?;
     if !matches!(image.mime, "image/jpeg" | "image/png") {
         return Err("AI similarity supports JPEG and PNG images only.".into());
@@ -386,7 +409,7 @@ mod tests {
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
-    fn fixture(files: &[(&str, &[u8])]) -> ZipArchive<Cursor<Vec<u8>>> {
+    pub(super) fn fixture(files: &[(&str, &[u8])]) -> ZipArchive<Cursor<Vec<u8>>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for &(name, contents) in files {
             writer.start_file(name, SimpleFileOptions::default()
@@ -446,6 +469,19 @@ mod tests {
             assert!(read_from_directory(&mut directory, "photos/one.png", Some(1)).is_err());
             assert!(read_from_directory(&mut directory, "photos/two.png", Some(1)).is_err());
             assert!(read_from_directory(&mut directory, "../one.png", Some(0)).is_err());
+        }
+    }
+
+    #[test]
+    fn heic_members_are_listed_but_not_passed_to_ai_or_decoded_by_extension_alone() {
+        let open = || fixture(&[("photos/a.HEIC", PNG), ("photos/b.heif", b"broken"),
+            ("photo_albums.json", br#"{"title":"Phone","photos":["photos/a.HEIC","photos/b.heif"]}"#)]);
+        let page = list_photo_members(open(), 0, 10, "").unwrap();
+        assert_eq!(page.total, 2);
+        for row in &page.entries {
+            assert!(read_image(open(), &row.path, Some(row.zip_index)).unwrap_err().contains("Unsupported HEIC"));
+            assert!(read_ai_image(open(), &row.path, None).unwrap_err().contains("JPEG and PNG"));
+            assert_eq!(crate::social::media_reference("post.json", &row.path, false).as_ref(), Some(&row.path));
         }
     }
 

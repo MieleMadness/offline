@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageDataUrl, isPreviewImage, photoEntries } from "./archive-images";
+import { imageDataUrl, isPreviewImage, photoEntries, previewFailure } from "./archive-images";
 import type { ArchiveReport } from "./archive";
 
 const report: ArchiveReport = {
@@ -16,6 +16,14 @@ describe("archive photo preview safety", () => {
   expect(isPreviewImage("photos/code.svg")).toBe(false);
   expect(isPreviewImage("photos/VIDEO.mp4")).toBe(false);
   expect(photoEntries(report).map(x=>x.path)).toEqual(["photos/one.jpg","photos/two.png"]);
+ });
+ it("lists HEIC stills but never exposes raw HEIF or decoder errors to the browser", () => {
+  expect(isPreviewImage("DCIM/IMG_002.HEIC")).toBe(true);
+  expect(isPreviewImage("DCIM/IMG_003.heif")).toBe(true);
+  expect(isPreviewImage("DCIM/IMG_003.heif.svg")).toBe(false);
+  expect(()=>imageDataUrl({mime:"image/heic",data:"AAAA"})).toThrow();
+  expect(previewFailure("HEIC preview requires Windows")).toContain("HEIF and HEVC");
+  expect(previewFailure("sensitive/path.heic")).toBe("Preview unavailable");
  });
  it("constructs data URLs only from allowed MIME and base64", () => {
   expect(imageDataUrl({mime:"image/png",data:"iVBORw0K"})).toBe("data:image/png;base64,iVBORw0K");
