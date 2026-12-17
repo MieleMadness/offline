@@ -381,7 +381,9 @@ fn automatic_threads() -> usize {
 }
 
 fn worker_options(threads: usize) -> Result<super::SessionOptions, String> {
-    super::SessionOptions::new(true, threads).map(super::SessionOptions::without_cpu_arena)
+    Ok(super::SessionOptions::new(true, threads)?
+        .without_cpu_arena()
+        .with_unpadded_vision())
 }
 
 impl PhotoWorker {

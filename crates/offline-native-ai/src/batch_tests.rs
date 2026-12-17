@@ -74,24 +74,29 @@ fn run_batch(sustained: bool) {
     } else {
         Duration::from_secs(2)
     };
-    // A test-only override lets identical batches compare CPU policy on one host.
-    let worker = match std::env::var("OFFLINE_TEST_INTRA_THREADS") {
-        Ok(value) => PhotoWorker::start_with_options(
+    // Compare CPU policies against the same pinned bundle in separate processes.
+    let threads = std::env::var("OFFLINE_TEST_INTRA_THREADS").ok();
+    let padded = std::env::var("OFFLINE_TEST_PADDED").as_deref() == Ok("1");
+    let arena = std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1");
+    let worker = if threads.is_some() || padded || arena {
+        let count = threads.map_or_else(automatic_threads, |s| s.parse().unwrap());
+        let mut options = crate::SessionOptions::new(true, count).unwrap();
+        if !arena {
+            options = options.without_cpu_arena();
+        }
+        if !padded {
+            options = options.with_unpadded_vision();
+        }
+        println!("test settings threads {count} padded {padded} arena {arena}");
+        PhotoWorker::start_with_options(
             sources.clone(),
             token.clone(),
             bundle,
             keep_warm,
-            Some(
-                if std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1") {
-                    crate::SessionOptions::new(true, value.parse().unwrap()).unwrap()
-                } else {
-                    worker_options(value.parse().unwrap()).unwrap()
-                },
-            ),
-        ),
-        Err(_) => {
-            PhotoWorker::start_with_idle_timeout(sources.clone(), token.clone(), bundle, keep_warm)
-        }
+            Some(options),
+        )
+    } else {
+        PhotoWorker::start_with_idle_timeout(sources.clone(), token.clone(), bundle, keep_warm)
     }
     .unwrap();
     let loads = LOADS.load(Ordering::Relaxed);
@@ -133,7 +138,12 @@ fn run_batch(sustained: bool) {
         assert!(Instant::now() < deadline);
         #[cfg(windows)]
         if pass == 0 {
-            println!("first pass CPU {:?}", process_cpu() - cpu_start);
+            let cpu = process_cpu() - cpu_start;
+            println!("first pass CPU {cpu:?}");
+            println!(
+                "mean busy cores {:.3}",
+                cpu.as_secs_f64() / elapsed.as_secs_f64()
+            );
         }
         if !sustained || pass == 0 {
             println!("pass {pass} {elapsed:?} max delta {max_delta:e}");

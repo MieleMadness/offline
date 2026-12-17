@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · CPU work per photo
+
+[The opt-in worker skips empty vision patches](NATIVE_PHOTO_ADAPTER.md) with shared library 0.1.4. Rankings and vector parity passed locally. Overall CPU work fell in both loaded comparisons. Active utilization varied. Keep installed testing and representative resource limits open.
+
 ## December 16, 2026 · Distinct photo inference
 
 [Local tests with eight distinct photos](NATIVE_PHOTO_ADAPTER.md) measured 36.6% less time for the first search on a plugged-in Windows PC with 12 logical processors. Process CPU time rose 15.3%. Verify installed responsiveness and resource limits on representative machines and archives before acceptance.

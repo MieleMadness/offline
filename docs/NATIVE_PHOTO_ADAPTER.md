@@ -1,5 +1,48 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · Skipping unused vision patches
+
+The optional desktop worker uses private native library 0.1.4 at Open Photo `44d600a2b407d85f188442887e10c83ea27d3aa9`. The worker opts into `with_unpadded_vision()` on the same verified CPU model. It preserves the original resize, every real 16×16 RGB patch, position order and soft token count. The library checks the count against the coordinate pairs before shortening the two inputs along the dynamic patch axis. Only trailing positions marked (-1, -1) are dropped. A black patch with valid coordinates remains. No change to the embedding key, thread limits, power checks, CPU memory arena setting, archive ownership or saved indexes. Open Photo keeps full input length by default.
+
+The eight synthetic images needed 18,693 real patches out of 20,160 available, avoiding 1,467 padding positions (7.3%). Savings depend on aspect ratio. There are no patches to skip when the image fills the entire budget. Full-length and shortened inference matched exactly across all 512 values for seven synthetic shapes in the shared-library test, including a square, a narrow panorama and a full-budget image.
+
+### First searches over eight distinct synthetic photos
+
+Four Windows release processes per setting, each with one model load and eight encodes. The order was full, shortened, shortened, full, then the reverse. The second group used the same compiled test executable directly. Automatic selection gave four inference threads on 12 logical processors throughout. CPU-s measures process CPU time, including loading, ZIP reads, decoding and inference. Mean active processors is total process CPU time divided by elapsed time. Each row shows both runs per setting for that group, or all four per setting for the combined result.
+
+| Group | Full elapsed | Shortened elapsed | Full CPU-s | Shortened CPU-s |
+| --- | ---: | ---: | ---: | ---: |
+| First | 44.99 s | 47.29 s | 152.14 | 155.82 |
+| Reverse | 41.07 s | 39.32 s | 137.94 | 130.37 |
+| Combined | 43.03 s | 43.30 s | 145.04 | 143.09 |
+
+Without added load the combined mean used 1.3% less CPU time and took 0.6% longer. Mean active processors fell from 3.371 to 3.304 and mean peak working set from 641 to 631 MiB. Warm queries averaged 286 ms at both settings. The two rounds moved in opposite directions. Host activity varied enough that the timings do not establish a general speed or CPU advantage. All image and query vectors stayed within the Open Photo tolerance of 1e-5.
+
+### Load and responsiveness
+
+With two separate CPU tasks continuously hashing 1 MiB buffers, the first search went from 47.48 s and 155.92 CPU-s to 43.02 s and 138.42 CPU-s. This single pair saved 11.2% of search CPU time. Average CPU use while active fell from 3.284 to 3.218 logical processors. The hash workers ran outside the measured process.
+
+The reverse pair ran during heavier contention. Overall Windows CPU load reached 93% in a sample. Shortened input took 67.55 s and 162.20 CPU-s, then full length took 81.32 s and 177.08 CPU-s. That saved 8.4% of total search CPU time. Average active CPU use rose from 2.178 to 2.401 logical processors for shortened input in this pair. Both pairs finished faster with less total CPU time, but active utilization did not consistently fall. These are observations on one machine. Avoid using them as a fixed budget.
+
+The native desktop dispatcher reported the first completed image after 7.52 s and all eight ranked results after 36.61 s. Every query returned the expected order and displayed scores. Six same-source restarts on a 25 MP image reached replacement inference in 455–568 ms. With two and four competing hash workers, active inference stopped after 23 and 32 ms, and replacements reached vision after 510 and 575 ms respectively. Both switch and revocation tests passed. A shortened idle test released and reloaded the model with matching results. These timings exclude installed UI transport and rendering.
+
+### Reproduction
+
+Use a fresh shell with the verified bundle and generated batch described below. Leave thread and arena overrides unset. The test-only `OFFLINE_TEST_PADDED=1` flag selects the previous full length for this comparison. With the default, the worker selects its normal settings at model load.
+
+    $manifest = 'crates/offline-native-ai/Cargo.toml'
+    try {
+        foreach ($padded in '1','0','0','1','0','1','1','0') {
+            $env:OFFLINE_TEST_PADDED = $padded
+            cargo test --release --locked --manifest-path $manifest --lib full_batch_archive_parity -- --ignored --test-threads=1 --nocapture
+            if ($LASTEXITCODE) { throw "Failed padding setting $padded" }
+        }
+    } finally {
+        $env:OFFLINE_TEST_PADDED = $null
+    }
+
+For the dispatcher, cancellation and idle tests use the commands in the distinct photo section below. For historical comparisons on this pin, explicitly set `OFFLINE_TEST_PADDED=1` for `full_batch_archive_parity`.
+
 ## December 16, 2026 · Distinct photo inference
 
 The optional Offline desktop worker chooses its CPU pool at each model load, including after idle release. Windows machines with at least 12 available logical processors use four threads when connected to mains power with energy saver off. Battery, saver, unknown power and other platforms keep the previous limit of two. Fewer than eight processors or an unknown count still selects one. Changing power sources leaves a loaded session alone until the next load. The worker keeps one model, disables the CPU memory arena and processes images sequentially. The shared 0.1.3 engine, image preprocessing, model files, saved indexes and eight-photo limit are unchanged.
@@ -405,7 +448,7 @@ This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleM
 
 ## Reproduce with synthetic inputs
 
-The shared sources are unpublished. The two package trees are pinned at Open Photo commit `5906728b341f978e58e07e778c4b67660e60044a`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo/0.1.3` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
+The shared sources are unpublished. The two package trees are pinned at Open Photo commit `44d600a2b407d85f188442887e10c83ea27d3aa9`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries and the model registry. Generated sources under `crates/.open-photo/0.1.4` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
 
 Use a local checkout or full Git mirror containing the pinned commit, Rust 1.92 or newer, the cached Windows dependencies and the previously approved Open Photo Gemma test bundle. The test bundle is the directory containing the pinned tokenizer and ONNX assets. For a new reference, run in Open Photo's build environment with a fresh report path outside the model directory.
 

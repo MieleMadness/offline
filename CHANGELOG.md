@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Less padding in photo search
+
+- Skip trailing padding in the optional desktop model while keeping all real image patches. The eight-photo test removed 7.3% of input positions. CPU savings depend on image shape and machine load.
+
 ## Unreleased · Faster processing of distinct photos
 
 - The optional Windows desktop photo search can use four CPU threads when at least 12 logical processors are available and the PC is plugged in with energy saver off. It checks again whenever the model reloads. This reduces search time at the cost of additional CPU work.
