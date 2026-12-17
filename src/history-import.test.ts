@@ -56,6 +56,17 @@ async function raw() {
 }
 
 describe("resumable saved history", () => {
+  it("continues a legacy cursor but refuses to change layouts midway", async () => {
+    const {session} = await setup(async request => {
+      const page = await batch(request);
+      if (page.nextCursor) page.nextCursor = JSON.stringify({...JSON.parse(page.nextCursor), version: request.cursor ? 3 : 2});
+      return page;
+    });
+    await session.step(path);
+    await expect(session.step(path)).rejects.toThrow();
+    expect(await raw()).toHaveLength(1);
+  });
+
   it.each(["missing","corrupt","orphan"])("stops before opening the ZIP when older history is %s",async fault=>{
     const {session,key,snapshot,store}=await setup();
     await session.step(path);

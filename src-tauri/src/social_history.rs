@@ -58,8 +58,8 @@ fn context(owner: &str, epoch: &str, source: &str, raw: Option<&str>) -> Result<
     let cursor = if let Some(raw) = raw {
         if raw.len() > 8192 { return Err("The history cursor is too large.".into()); }
         serde_json::from_str::<Cursor>(raw).map_err(|_| "The history cursor is malformed.")?
-    } else { Cursor {version: 2, parser_revision: REVISION.into(), owner: owner.into(), epoch: epoch.into(), source_sha256: source.into(), document: 0, offset: 0} };
-    if cursor.version != 2 || cursor.parser_revision != REVISION || cursor.owner != owner || cursor.epoch != epoch || cursor.source_sha256 != source ||
+    } else { Cursor {version: 3, parser_revision: REVISION.into(), owner: owner.into(), epoch: epoch.into(), source_sha256: source.into(), document: 0, offset: 0} };
+    if !matches!(cursor.version, 2 | 3) || cursor.parser_revision != REVISION || cursor.owner != owner || cursor.epoch != epoch || cursor.source_sha256 != source ||
         cursor.document > MAX_ENTRIES || cursor.offset > MAX_TEXT_FILE_BYTES as usize {
         return Err("The history cursor does not match this workspace, source or parser.".into());
     }
@@ -99,17 +99,18 @@ impl<'a> Pager<'a> {
 
 fn json_page(value: &Value, path: &str, pager: &mut Pager<'_>) -> Result<(), String> {
     let lower = path.to_ascii_lowercase();
-    if is_post_file(&lower) && !is_message_file(&lower) {
-        for (index, entry) in entries_under(value, &["posts_v2", "posts", "your_posts", "status_updates"]).into_iter().enumerate() {
+    let expanded = pager.cursor.version == 3;
+    let messages = message_document(&lower, expanded);
+    if post_document(&lower, expanded) && !messages {
+        for (index, entry) in post_entries(value, expanded).into_iter().enumerate() {
             if !pager.visit(index, json_post(entry, path, index).map(|post| ("post", serde_json::json!(post))))? { break; }
         }
-    } else if is_message_file(&lower) {
+    } else if messages {
         let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
-        let participants: Vec<String> = value.get("participants").and_then(Value::as_array).into_iter().flatten()
-            .filter_map(|p| string_at(p, &["name"])).take(30).map(|name| clipped(&name)).collect();
+        let participants = thread_participants(value, expanded);
         let title = clipped(&string_at(value, &["title"]).filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| if participants.is_empty() {folder.rsplit('/').next().unwrap_or("Conversation").into()} else {participants.join(", ")}));
-        for (index, entry) in entries_under(value, &["messages"]).into_iter().enumerate() {
+        for (index, entry) in message_entries(value, expanded).into_iter().enumerate() {
             let item = json_message(entry, path, index).map(|message| ("message", serde_json::json!({
                 "conversationId":folder,"title":title,"participants":participants,"sourcePath":path,"message":message})));
             if !pager.visit(index, item)? { break; }
@@ -183,7 +184,7 @@ fn read_window<R: Read + Seek>(archive: &mut ZipArchive<R>, order: &[usize], mut
                 Err(_) => result.diagnostic = Some("invalid-json"),
             }
         } else if let Ok(contents) = std::str::from_utf8(&bytes) {
-            html::visit_history(&path, contents, |index, record| pager.visit(index, record))?;
+            html::visit_history(&path, contents, cursor.version == 3, |index, record| pager.visit(index, record))?;
         } else { result.diagnostic = Some("unsupported-html-encoding"); }
     }
     check_stop(stop.as_deref())?;
@@ -258,6 +259,57 @@ mod tests {
             assert!(count < 100);
         }
         (records, diagnostics, count)
+    }
+
+    #[test]
+    fn alternate_exports_agree_in_preview_and_saved_history() {
+        let bytes = fixture(vec![
+            ("YOUR_POSTS_12.JSON".into(), r#"{"your_posts_v2":[{"text":"湖","timestamp":"2020-12-31T19:00:00-05:00"}]}"#.as_bytes().to_vec()),
+            ("posts.html".into(), br#"<div class="_a6-g"><div class="_a6-p">Snow</div><time datetime="2021-01-01T00:00:00Z"></time></div>"#.to_vec()),
+            ("messages/inbox/test/messages.json".into(), r#"{"participants":["Zoë",{"name":"Lee"}],"messages_v2":[{"sender":"Zoë","text":"🎵","timestamp":"2021-01-01T00:00:00Z"}]}"#.as_bytes().to_vec()),
+            ("messages/inbox/test/message_2.json".into(), br#"{"messages":[{"sender_name":"Lee","content":"Hi","timestamp":"01/02/2021"}]}"#.to_vec()),
+            ("your_posts_notes.json".into(), br#"[{"text":"other"}]"#.to_vec()),
+            ("other/messages.json".into(), br#"[{"text":"other"}]"#.to_vec()),
+        ]);
+        let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+        assert_eq!(preview.posts.len(), 2);
+        assert!(preview.posts.iter().all(|p| p.timestamp == Some(1609459200)));
+        assert_eq!(preview.conversations.len(), 1);
+        let messages = &preview.conversations[0].messages;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].timestamp, None);
+        assert_eq!(messages[1].text, "🎵");
+        let (records, warnings, _) = collect(&bytes);
+        assert!(warnings.is_empty());
+        assert_eq!(records.len(), 6);
+        for post in &preview.posts {
+            assert!(records.iter().any(|r| r.kind == "post" && r.value == serde_json::json!(post)));
+        }
+        for message in messages {
+            assert!(records.iter().any(|r| r.kind == "message" && r.value["message"] == serde_json::json!(message)));
+        }
+        assert!(records.iter().any(|r| r.value["participants"] == serde_json::json!(["Zoë", "Lee"])));
+        assert_eq!(records.iter().filter(|r| r.kind == "data").count(), 2);
+    }
+
+    #[test]
+    fn old_and_new_checkpoints_keep_their_own_layout_across_pages() {
+        let rows = vec![serde_json::json!({"text":"fiction"}); 501];
+        let bytes = fixture(vec![("your_posts.json".into(), serde_json::to_vec(&rows).unwrap())]);
+        let first = page(&bytes, None).unwrap();
+        assert_eq!(first.records.len(), 500);
+        let mut cursor: Value = serde_json::from_str(first.next_cursor.as_ref().unwrap()).unwrap();
+        assert_eq!(cursor["version"], 3);
+        for (version, kind) in [(3, "post"), (2, "data")] {
+            cursor["version"] = version.into();
+            let last = page(&bytes, Some(&cursor.to_string())).unwrap();
+            assert_eq!(last.records.len(), 1);
+            assert_eq!(last.records[0].kind, kind);
+            assert_eq!(last.records[0].source_ordinal, 500);
+            assert!(last.next_cursor.is_none());
+        }
+        cursor["version"] = 4.into();
+        assert!(page(&bytes, Some(&cursor.to_string())).is_err());
     }
 
     // Compare the same fictional account at the preview and paged-reader boundaries.

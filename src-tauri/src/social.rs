@@ -121,9 +121,15 @@ fn clipped(s: &str) -> String {
 
 const MAX_UNIX_SECONDS: i64 = 253_402_300_799;
 
-/// Only numeric export timestamps with a known unit are accepted; malformed dates
+/// Accept numeric timestamps or RFC 3339 with explicit timezone; malformed dates
 /// remain unknown rather than being assigned the computer's current time.
 fn timestamp_number(raw: &Value, field: &str) -> Option<i64> {
+    if field != "timestamp_ms" {
+        if let Some(text) = raw.as_str().map(str::trim).filter(|s| s.contains('T')) {
+            let seconds = chrono::DateTime::parse_from_rfc3339(text).ok()?.timestamp();
+            return (0..=MAX_UNIX_SECONDS).contains(&seconds).then_some(seconds);
+        }
+    }
     let number = raw.as_i64().or_else(|| raw.as_str()?.trim().parse::<i64>().ok())?;
     if number < 0 { return None; }
     let seconds = if field == "timestamp_ms" ||
@@ -238,8 +244,27 @@ fn media_image_paths(value: &Value, source: &str) -> Vec<String> {
     out
 }
 
+// Preserve existing key priority and the source ordinals of the selected array.
+fn post_entries(value: &Value, expanded: bool) -> Vec<&Value> {
+    let keys: &[&str] = if expanded {
+        &["posts_v2", "posts", "your_posts", "status_updates", "posts_v1", "your_posts_v2", "status_updates_v2"]
+    } else { &["posts_v2", "posts", "your_posts", "status_updates"] };
+    entries_under(value, keys)
+}
+
+fn message_entries(value: &Value, expanded: bool) -> Vec<&Value> {
+    entries_under(value, if expanded { &["messages", "messages_v2"] } else { &["messages"] })
+}
+
+fn thread_participants(value: &Value, expanded: bool) -> Vec<String> {
+    value.get("participants").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|p| p.get("name").and_then(Value::as_str)
+            .or_else(|| if expanded { p.as_str() } else { None }))
+        .filter(|name| !name.trim().is_empty()).take(30).map(clipped).collect()
+}
+
 fn ingest_posts(value: &Value, path: &str, posts: &mut Vec<Post>) {
-    for (index, entry) in entries_under(value, &["posts_v2", "posts", "your_posts", "status_updates"])
+    for (index, entry) in post_entries(value, true)
         .into_iter().enumerate()
     {
         if posts.len() >= MAX_POSTS { break; }
@@ -281,6 +306,22 @@ fn is_message_file(lower: &str) -> bool {
 
 fn is_post_file(lower: &str) -> bool {
     lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update")
+}
+
+// Keep the v2 source order fixed. Existing checkpoints store positions in this order.
+fn post_document(lower: &str, expanded: bool) -> bool {
+    if is_post_file(lower) { return true; }
+    if !expanded { return false; }
+    let stem = lower.rsplit('/').next().and_then(|s| s.rsplit_once('.')).map_or("", |(s, _)| s);
+    ["posts", "your_posts"].iter().any(|base| stem == *base ||
+        stem.strip_prefix(*base).and_then(|s| s.strip_prefix('_'))
+            .is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+}
+
+fn message_document(lower: &str, expanded: bool) -> bool {
+    if is_message_file(lower) { return true; }
+    expanded && lower.split('/').any(|segment| segment == "messages")
+        && matches!(lower.rsplit('/').next(), Some("message.json" | "messages.json"))
 }
 
 fn text_group(lower: &str) -> usize {
@@ -347,17 +388,13 @@ fn ingest_messages(
     if *message_total >= MAX_MESSAGES { return; }
     let folder = path.rsplit_once('/').map_or(path, |(parent, _)| parent);
     if !conversations.contains_key(folder) && conversations.len() >= MAX_CONVERSATIONS { return; }
-    let participants: Vec<String> = value.get("participants")
-        .and_then(Value::as_array).into_iter().flatten()
-        .filter_map(|p| string_at(p, &["name"]))
-        .take(30)
-        .collect();
+    let participants = thread_participants(value, true);
     let explicit_title = string_at(value, &["title"]).filter(|x| !x.trim().is_empty());
     let fallback = folder.rsplit('/').next().unwrap_or("Conversation").to_owned();
     let title = explicit_title.or_else(|| {
         if participants.is_empty() { None } else { Some(participants.join(", ")) }
     }).unwrap_or(fallback);
-    for (index, entry) in entries_under(value, &["messages"]).into_iter().enumerate() {
+    for (index, entry) in message_entries(value, true).into_iter().enumerate() {
         if *message_total >= MAX_MESSAGES { break; }
         let Some(message) = json_message(entry, path, index) else { continue; };
         // Unrecognized or empty pages must not consume conversation slots.
@@ -585,9 +622,9 @@ pub(crate) fn scan_checked<R: Read + Seek>(
         };
         files_read += 1;
         json_files_read += 1;
-        if is_message_file(&lower) {
+        if message_document(&lower, true) {
             ingest_messages(&value, &path, &mut conversations, &mut message_total);
-        } else if is_post_file(&lower) {
+        } else if post_document(&lower, true) {
             ingest_posts(&value, &path, &mut posts);
         } else {
             collect_data(&value, &path, &mut categories, &mut record_total);

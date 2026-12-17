@@ -61,6 +61,7 @@ function position(receipt: HistoryReceipt, nextRaw: string | null, owner: string
   if (receipt.document.format !== expectedFormat ||
     !/\.(json|html|htm)$/i.test(receipt.document.sourcePath)) throw malformed();
   const next = nextRaw === null ? null : parseReaderCursor(nextRaw, owner, epoch, source);
+  if (receipt.requestCursor !== null && next && input.version !== next.version) throw malformed();
   if (next === null) {
     if (receipt.documentIndex !== receipt.candidateFiles - 1) throw malformed();
   } else if (next.document === input.document) {

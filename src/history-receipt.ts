@@ -14,7 +14,7 @@ export interface HistoryReceipt {
   diagnostic: HistoryDiagnostic | null;
 }
 export interface ReaderCursor {
-  version: 2; parserRevision: string; owner: string; epoch: string; sourceSha256: string; document: number; offset: number;
+  version: 2 | 3; parserRevision: string; owner: string; epoch: string; sourceSha256: string; document: number; offset: number;
 }
 export function readerObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("The history reader returned malformed data.");
@@ -53,11 +53,11 @@ export function validateHistoryReceipt(value: unknown): asserts value is History
   if (encoder.encode(JSON.stringify(value)).byteLength > MAX_HISTORY_RECEIPT_BYTES) throw new Error("The history receipt is too large.");
 }
 export function parseReaderCursor(raw: string | null, owner: string, epoch: string, sourceSha256: string): ReaderCursor {
-  if (raw === null) return {version: 2, parserRevision: HISTORY_READER_REVISION, owner, epoch, sourceSha256, document: 0, offset: 0};
+  if (raw === null) return {version: 3, parserRevision: HISTORY_READER_REVISION, owner, epoch, sourceSha256, document: 0, offset: 0};
   if (!readerText(raw, 8192) || !raw) throw new Error("The history cursor is malformed.");
   const item = readerObject(JSON.parse(raw));
   keys(item, ["version", "parserRevision", "owner", "epoch", "sourceSha256", "document", "offset"]);
-  if (item.version !== 2 || item.parserRevision !== HISTORY_READER_REVISION || item.owner !== owner ||
+  if ((item.version !== 2 && item.version !== 3) || item.parserRevision !== HISTORY_READER_REVISION || item.owner !== owner ||
     item.epoch !== epoch || item.sourceSha256 !== sourceSha256 || !readerInt(item.document, 250_000) ||
     !readerInt(item.offset, 4 * 1024 * 1024)) throw new Error("The history cursor belongs to another workspace, source or parser.");
   return item as unknown as ReaderCursor;
