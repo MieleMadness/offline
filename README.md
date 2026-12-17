@@ -2,7 +2,7 @@
 
 The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) releases full-size photos after preparing them for search and returns temporary model memory between calculations. It uses two CPU threads for inference when at least eight logical processors are available and one otherwise.
 
-In the optional desktop photo search, Stop interrupts the current model calculation so you can start a new search sooner. If the model is loading or a photo is being read or decoded, the worker checks for cancellation after that step.
+In the optional desktop photo search, Stop works while Offline scans the ZIP and during model calculations. Offline skips opening unrelated files when looking for photos. If the model is loading or a photo is being read or decoded, the worker checks for cancellation after that step.
 
 The optional desktop photo search keeps its model warm between nearby searches. After five minutes of inactivity it frees the model and cached image vectors. The next search reloads the model automatically.
 

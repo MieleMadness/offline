@@ -1,5 +1,23 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · Stop during ZIP selection
+
+The desktop client reserves a host-issued ID before requesting a ZIP scan. The reservation itself performs no ZIP or model work. Once the ID is known, Stop can interrupt a scan or a progress request. The host checks for cancellation while parsing the directory and visiting entries, then checks the reservation again before handing off to the model worker. A cancelled scan cannot start inference or displace a newer search. The updated client and optional host must be built together.
+
+The host now skips unrelated names using the central directory before constructing individual readers. It still validates previewable paths, duplicate names, sizes and indices. In a generated ZIP with 60,000 text entries followed by eight photo candidates, the median of three scans fell from 47.85 ms to 37.34 ms. Stop at 0, 2, 5 and 10 ms was acknowledged in 5.1–7.3 µs. The cancelled request returned in 0.24–3.05 ms. These timings cover the native dispatcher and exclude UI transport, rendering and model inference.
+
+With two competing CPU workers, Stop interrupted active image inference in 69 ms. The replacement reached image inference in 0.688 s. Switching ZIPs returned the correct ranked result in 8.58 s and closing the source released the session in 0.357 s.
+
+A separate release-mode run on the unchanged model worker exercised the normal five-minute idle timeout. The first search across eight distinct synthetic photos took 63.79 s and 118.80 CPU-seconds. Across four blocks of 32 additional searches, median times were 385.7–386.2 ms and the slowest query took 488.6 ms. All 129 searches matched the Open Photo reference within 1e-5, using one model load and eight photo encodes. Working set held near 447 MiB across the four blocks and fell to 40 MiB after 300.15 s idle. This test bypasses the desktop request layer. It does not establish faster model inference on distinct photos.
+
+Run the following from a prepared Offline checkout using the verified bundle and generated batch below. Run the sustained test by itself and allow five minutes for normal idle release. The large directory test generates its own ZIP and uses no model. The cancellation comparison uses two threads and two hash workers.
+
+    $manifest = 'crates/offline-native-ai/Cargo.toml'
+    cargo test --release --locked --manifest-path $manifest --lib large_directory_scan_cancellation -- --ignored --test-threads=1 --nocapture
+    cargo test --release --locked --manifest-path $manifest --lib sustained_archive_search -- --ignored --test-threads=1 --nocapture
+
+Leave the thread and arena overrides unset for those tests. For the loaded comparison, use the cancellation procedure below with two threads and two hash workers.
+
 ## December 16, 2026 · Avoiding redundant first-search work
 
 A synthetic Open Photo CPU profile attributed about 92% of timed vision kernel work to quantized matrix multiplication and attention. Matching all of the model input lets Offline skip that work for copies while keeping every file in its original result position.

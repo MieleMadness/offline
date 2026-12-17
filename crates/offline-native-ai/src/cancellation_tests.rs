@@ -68,11 +68,18 @@ fn cancellation_under_load() {
     let send = |request| tauri::async_runtime::block_on(dispatch(&sources, Some(&photos), request));
     let start = |token: &str, i: usize| {
         let at = Instant::now();
+        let Reply::Reserved { id } = send(Request::Reserve {
+            token: token.into(),
+        })
+        .unwrap() else {
+            panic!("missing scan reservation")
+        };
         let Reply::Pending {
             id,
             done: 0,
             total: 1,
         } = send(Request::Start {
+            id,
             token: token.into(),
             query: cases[i]["text"].as_str().unwrap().into(),
         })

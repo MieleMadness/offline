@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Stop during ZIP scanning
+
+- Let Stop cancel the initial ZIP scan in the optional desktop launcher. Skip opening unrelated files when selecting photo candidates.
+
 ## Unreleased · First photo search
 
 - Skip repeated image analysis for files with identical oriented pixels and dimensions, even when their metadata differs. Keep every file in the results.

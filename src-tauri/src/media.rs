@@ -35,13 +35,11 @@ pub struct PhotoPage {
 
 /// Only list formats the bounded reader can display. Others remain in ZIP.
 fn preview_extension(name: &str) -> Option<&'static str> {
-    let extension = name.rsplit('.').next()?.to_ascii_lowercase();
-    match extension.as_str() {
-        "jpg" | "jpeg" => Some("jpg"),
-        "png" => Some("png"),
-        "gif" => Some("gif"),
-        "webp" => Some("webp"),
-        _ => None,
+    let extension = name.rsplit('.').next()?;
+    if extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg") {
+        Some("jpg")
+    } else {
+        ["png", "gif", "webp"].into_iter().find(|kind| extension.eq_ignore_ascii_case(kind))
     }
 }
 
@@ -55,14 +53,36 @@ fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), S
     Ok(())
 }
 
-pub(crate) fn scan_photo_members<R: Read + Seek>(
-    mut zip: ZipArchive<R>, mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+fn scan_photo_members<R: Read + Seek>(
+    zip: ZipArchive<R>, visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+) -> Result<(), String> {
+    scan_members(zip, |_| Ok(true), visit)
+}
+
+/// A native search can reject unrelated names from the central directory
+/// before building a reader for each entry. All previewable names still go
+/// through the same path, duplicate, index and size checks as the gallery.
+pub(crate) fn scan_search_photos<R: Read + Seek>(
+    zip: ZipArchive<R>, stopped: impl Fn() -> bool,
+    visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+) -> Result<(), String> {
+    scan_members(zip, |name| {
+        if stopped() { return Err("Photo scan cancelled".into()); }
+        Ok(preview_extension(name).is_some())
+    }, visit)
+}
+
+fn scan_members<R: Read + Seek>(
+    mut zip: ZipArchive<R>, include: impl Fn(&str) -> Result<bool, String>,
+    mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
 ) -> Result<(), String> {
     if zip.len() > MAX_ZIP_ENTRIES {
         return Err("The ZIP exceeds the supported directory limit.".into());
     }
     let mut seen = HashSet::new();
     for index in 0..zip.len() {
+        let name = zip.name_for_index(index).ok_or("The ZIP has unreadable media metadata.")?;
+        if !include(name)? { continue; }
         // Directory metadata only: no images are decompressed by this command.
         let item = zip.by_index(index)
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
@@ -425,6 +445,29 @@ mod tests {
             }
             println!("previous={previous} mean={:?}", elapsed / 10);
         }
+    }
+
+    #[test]
+    fn native_scan_preserves_gallery_indices_and_checks_every_candidate() {
+        let files = fixture(&[
+            ("notes/entry.txt", b"text"), ("photos/a.JPEG", PNG),
+            ("more.json", b"{}"), ("photos/b.PnG", PNG), ("photos/c.gif", PNG),
+        ]);
+        let mut found = Vec::new();
+        scan_search_photos(files.clone(), || false, |path, size, kind, index| {
+            found.push((path.to_owned(), size, kind, index));
+            true
+        }).unwrap();
+        let mut gallery = Vec::new();
+        scan_photo_members(files.clone(), |path, size, kind, index| {
+            gallery.push((path.to_owned(), size, kind, index));
+            true
+        }).unwrap();
+        assert_eq!(found, gallery);
+        assert_eq!(found.iter().map(|entry| entry.3).collect::<Vec<_>>(), [1, 3, 4]);
+        assert!(scan_search_photos(files, || true, |_, _, _, _| panic!()).is_err());
+        let unsafe_name = fixture(&[("notes.txt", b"ok"), ("../hidden.jpg", PNG)]);
+        assert!(scan_search_photos(unsafe_name, || false, |_, _, _, _| panic!()).is_err());
     }
 
     #[test]

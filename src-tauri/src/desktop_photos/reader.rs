@@ -6,6 +6,41 @@ use std::{
 };
 use zip::ZipArchive;
 
+pub(crate) fn scan<'a>(
+    file: &'a mut File,
+    stopped: impl Fn() -> bool + 'a,
+) -> Result<ZipArchive<impl Read + Seek + 'a>, String> {
+    let reader = PhotoReader::new(file).map_err(|_| "Cannot locate the original ZIP position.")?;
+    ZipArchive::new(ScanReader { reader, stopped })
+        .map_err(|_| "The ZIP scan was stopped or the archive is unreadable.".into())
+}
+
+// The ZIP parser reads the central directory before visiting any member.
+// Check during parsing too. Interrupted errors would invite automatic retries.
+struct ScanReader<R, F> {
+    reader: R,
+    stopped: F,
+}
+
+impl<R: Read, F: Fn() -> bool> Read for ScanReader<R, F> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if (self.stopped)() {
+            return Err(io::Error::other("Photo scan cancelled"));
+        }
+        self.reader.read(bytes)
+    }
+}
+
+impl<R: Seek, F: Fn() -> bool> Seek for ScanReader<R, F> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        if (self.stopped)() {
+            return Err(io::Error::other("Photo scan cancelled"));
+        }
+        self.reader.seek(to)
+    }
+}
+
+#[cfg(feature = "native-ai-host")]
 pub(crate) fn open(file: &mut File) -> Result<ZipArchive<impl Read + Seek + '_>, String> {
     let reader = PhotoReader::new(file).map_err(|_| "Cannot locate the original ZIP position.")?;
     ZipArchive::new(reader).map_err(|_| "The original ZIP is damaged or unsupported.".into())
@@ -58,6 +93,28 @@ impl<R: Read + Seek> Seek for PhotoReader<R> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn stops_during_central_directory_parsing() {
+        use std::cell::Cell;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for n in 0..200 {
+            zip.start_file(format!("{n}.jpg"), SimpleFileOptions::default())
+                .unwrap();
+        }
+        let cursor = zip.finish().unwrap();
+        let calls = Cell::new(0);
+        let reader = ScanReader {
+            reader: PhotoReader::new(cursor).unwrap(),
+            stopped: || {
+                calls.set(calls.get() + 1);
+                calls.get() >= 100
+            },
+        };
+        assert!(ZipArchive::new(reader).is_err());
+        assert!((100..120).contains(&calls.get()));
+    }
 
     #[test]
     fn redundant_directory_seeks_preserve_read_ahead() {

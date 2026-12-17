@@ -17,12 +17,82 @@ fn send(
     tauri::async_runtime::block_on(dispatch(sources, Some(provider), request))
 }
 
+fn reserve(sources: &MediaSources, provider: &DesktopPhotos, token: &str) -> String {
+    match send(
+        sources,
+        provider,
+        Request::Reserve {
+            token: token.into(),
+        },
+    )
+    .unwrap()
+    {
+        Reply::Reserved { id } => id,
+        _ => panic!("missing scan reservation"),
+    }
+}
+
+#[test]
+fn only_the_current_unclaimed_reservation_can_scan() {
+    let sources = MediaSources::default();
+    let photos = DesktopPhotos::new(
+        Arc::new(sources.clone()),
+        PathBuf::from("missing-test-model"),
+    );
+    let fixture = Fixture::create();
+    let a = fixture.connect(&sources);
+    let b = fixture.connect(&sources);
+    let begin = |token: &str, id: &str| {
+        send(
+            &sources,
+            &photos,
+            Request::Start {
+                token: token.into(),
+                id: id.into(),
+                query: "green".into(),
+            },
+        )
+    };
+    let stale = reserve(&sources, &photos, &a);
+    let current = reserve(&sources, &photos, &a);
+    assert!(begin(&a, &stale).is_err());
+    assert!(begin(&b, &current).is_err());
+    send(
+        &sources,
+        &photos,
+        Request::Cancel {
+            token: a.clone(),
+            id: stale,
+        },
+    )
+    .unwrap();
+    assert!(matches!(begin(&a, &current), Ok(Reply::Pending { .. })));
+    assert!(begin(&a, &current).is_err());
+    let stopped = reserve(&sources, &photos, &a);
+    send(
+        &sources,
+        &photos,
+        Request::Cancel {
+            token: a.clone(),
+            id: stopped.clone(),
+        },
+    )
+    .unwrap();
+    assert!(begin(&a, &stopped).is_err());
+    let reset = reserve(&sources, &photos, &b);
+    photos.clear(None);
+    assert!(begin(&b, &reset).is_err());
+    sources.close_native(&a);
+    sources.close_native(&b);
+}
+
 fn start(sources: &MediaSources, provider: &DesktopPhotos, token: &str, total: usize) -> String {
     let reply = send(
         sources,
         provider,
         Request::Start {
             token: token.into(),
+            id: reserve(sources, provider, token),
             query: "a colorful gradient landscape".into(),
         },
     )
@@ -37,6 +107,80 @@ fn start(sources: &MediaSources, provider: &DesktopPhotos, token: &str, total: u
     };
     assert_eq!((done, found), (0, total));
     id
+}
+
+#[test]
+#[ignore = "generated 60,000-entry directory with photos at the end, no inference"]
+fn large_directory_scan_cancellation() {
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+    };
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for i in 0..60_000 {
+        zip.start_file(format!("text/{i}.txt"), options).unwrap();
+    }
+    for i in 0..LIMIT {
+        zip.start_file(format!("photos/{i}.jpg"), options).unwrap();
+        zip.write_all(b"scan only").unwrap();
+    }
+    let archive = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+    let sources = MediaSources::default();
+    let token = archive.connect(&sources);
+    let photos = DesktopPhotos::new(
+        Arc::new(sources.clone()),
+        PathBuf::from("missing-test-model"),
+    );
+    let cancel = |id: &str| {
+        send(
+            &sources,
+            &photos,
+            Request::Cancel {
+                token: token.clone(),
+                id: id.into(),
+            },
+        )
+        .unwrap()
+    };
+    for delay in [0, 2, 5, 10] {
+        let id = reserve(&sources, &photos, &token);
+        let mut scan = Box::pin(dispatch(
+            &sources,
+            Some(&photos),
+            Request::Start {
+                token: token.clone(),
+                id: id.clone(),
+                query: "green".into(),
+            },
+        ));
+        // Submit the blocking read before Stop. No extra timer or worker is
+        // needed to race the host's actual file-read future.
+        assert!(scan
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending());
+        std::thread::sleep(Duration::from_millis(delay));
+        let stopped = Instant::now();
+        assert!(matches!(cancel(&id), Reply::Cancelled));
+        let acknowledged = stopped.elapsed();
+        assert_eq!(
+            tauri::async_runtime::block_on(scan).unwrap_err(),
+            "Photo scan cancelled"
+        );
+        println!(
+            "cancel at {delay} ms, ack {acknowledged:?}, drained {:?}",
+            stopped.elapsed()
+        );
+    }
+    for _ in 0..3 {
+        let begin = Instant::now();
+        let id = start(&sources, &photos, &token, LIMIT);
+        println!("scan to ticket {:?}", begin.elapsed());
+        cancel(&id);
+    }
+    sources.close_native(&token);
+    photos.clear(None);
 }
 
 #[test]
@@ -62,6 +206,7 @@ fn desktop_scopes_requests_to_the_active_source_and_job() {
         &photos,
         Request::Start {
             token: a.clone(),
+            id: reserve(&sources, &photos, &a),
             query: "  ".into()
         }
     )
@@ -101,6 +246,7 @@ fn desktop_scopes_requests_to_the_active_source_and_job() {
         &photos,
         Request::Start {
             token: a,
+            id: "closed".into(),
             query: "landscape".into()
         }
     )
@@ -213,6 +359,7 @@ fn desktop_large_photo_search() {
             &photos,
             Request::Start {
                 token: token.into(),
+                id: reserve(&sources, &photos, token),
                 query: query.into(),
             },
         )

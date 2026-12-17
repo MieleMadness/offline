@@ -1,5 +1,5 @@
 use crate::{MediaSources, NativeVector, PhotoTicket, PhotoWorker};
-use offline_lib::desktop_photos::{PhotoMatch, PhotoProvider, Reply, LIMIT};
+use offline_lib::desktop_photos::{PhotoMatch, PhotoProvider, PhotoScans, Reply, LIMIT};
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -9,6 +9,7 @@ pub struct DesktopPhotos {
     sources: Arc<MediaSources>,
     bundle: PathBuf,
     state: Mutex<Option<Session>>,
+    scans: PhotoScans,
 }
 
 struct Session {
@@ -98,6 +99,7 @@ impl DesktopPhotos {
         Self {
             sources,
             bundle,
+            scans: PhotoScans::default(),
             state: Mutex::new(Some(Session {
                 worker,
                 token,
@@ -110,12 +112,17 @@ impl DesktopPhotos {
         Self {
             sources,
             bundle,
+            scans: PhotoScans::default(),
             state: Mutex::new(None),
         }
     }
 }
 
 impl PhotoProvider for DesktopPhotos {
+    fn scans(&self) -> &PhotoScans {
+        &self.scans
+    }
+
     fn start(
         &self,
         token: String,
@@ -188,6 +195,7 @@ impl PhotoProvider for DesktopPhotos {
     }
 
     fn clear(&self, token: Option<&str>) {
+        self.scans.clear(token, None);
         if let Ok(mut state) = self.state.lock() {
             if let Some(closed) = token {
                 // The registry already revoked the source. Keep one thread so

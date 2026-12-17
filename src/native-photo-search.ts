@@ -3,10 +3,12 @@ import type { PhotoMatch } from "./embedded-photo-search";
 
 type Action =
   | { kind: "status" }
-  | { kind: "start"; token: string; query: string }
+  | { kind: "reserve"; token: string }
+  | { kind: "start"; token: string; id: string; query: string }
   | { kind: "poll" | "cancel"; token: string; id: string };
 type Reply =
   | { kind: "status"; enabled: boolean }
+  | { kind: "reserved"; id: string }
   | { kind: "pending"; id: string; done: number; total: number }
   | { kind: "complete"; matches: PhotoMatch[]; skipped: number }
   | { kind: "cancelled" };
@@ -33,12 +35,12 @@ function waitForPoll(delay: number, signal?: AbortSignal) {
   });
 }
 
-// Once we have a ticket, Stop can cancel it even while a poll is in flight.
-// The start reply must still deliver its id so cleanup targets the right job.
-async function pollPhotoSearch(token: string, id: string, signal?: AbortSignal) {
+// The host reserves a ticket before doing ZIP I/O. Stop can therefore race
+// both the initial scan and all subsequent polls without waiting for a reply.
+async function interruptible(request: Action, signal?: AbortSignal) {
   if (signal?.aborted) return;
-  const poll = send({ kind: "poll", token, id });
-  if (!signal) return poll;
+  const reply = send(request);
+  if (!signal) return reply;
   let abort!: () => void;
   const interrupted = new Promise<undefined>(resolve => {
     abort = () => resolve(undefined);
@@ -46,7 +48,7 @@ async function pollPhotoSearch(token: string, id: string, signal?: AbortSignal) 
     if (signal.aborted) abort();
   });
   try {
-    return await Promise.race([poll, interrupted]);
+    return await Promise.race([reply, interrupted]);
   } finally {
     signal.removeEventListener("abort", abort);
   }
@@ -61,11 +63,15 @@ export async function searchNativePhotos(
   if (cancelled()) return empty;
   let id: string | undefined;
   try {
-    let reply = await send({ kind: "start", token, query });
+    const reservation = await send({ kind: "reserve", token });
+    if (reservation.kind !== "reserved" || !reservation.id) throw new Error("Photo search unavailable.");
+    id = reservation.id;
+    if (cancelled()) return empty;
+    let reply = await interruptible({ kind: "start", token, id, query }, signal);
+    if (!reply) return empty;
     let last = -1, delay = 200;
     while (reply.kind === "pending") {
-      if (id && id !== reply.id) throw new Error("Photo search changed. Try again.");
-      id = reply.id;
+      if (id !== reply.id) throw new Error("Photo search changed. Try again.");
       if (cancelled()) return empty;
       if (last !== reply.done) {
         last = reply.done;
@@ -77,7 +83,7 @@ export async function searchNativePhotos(
       // One outstanding poll, even when a busy desktop delays the reply.
       await waitForPoll(delay, signal);
       if (cancelled()) return empty;
-      const next = await pollPhotoSearch(token, id, signal);
+      const next = await interruptible({ kind: "poll", token, id }, signal);
       if (!next) return empty;
       reply = next;
     }
