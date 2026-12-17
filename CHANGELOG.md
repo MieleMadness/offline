@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.58.0 · Stream large archive videos (unreleased)
+
+- Play supported MP4, M4V, MOV and WebM entries above 64 MiB through 4 GiB in the gallery, albums, timeline and messages. The player uses the connected ZIP without extracting a video or starting a server.
+- Read at most 1 MiB per request, seek directly in stored entries and use a forward decoder for DEFLATE entries. Rewinding compressed clips can require replaying decompression.
+- Release stream access on closing the player and on ZIP disconnection. Verify range handling, integrity checks, damaged headers, profile isolation and Windows playback with synthetic ZIPs.
+
 ## v0.57.0 · Lower gallery memory use (unreleased)
 
 - Draw small still thumbnails for archive cards and reserve original resolution and animation for the full-size viewer. Limit concurrent thumbnail reads to two, cancel queued cards on navigation and clear canvases as they leave the preload area or unmount.

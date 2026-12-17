@@ -1,13 +1,13 @@
 # Offline — Product Roadmap
 
-## Current plan · December 16, 2026
+## Current plan · December 17, 2026
 
-Work from the [verified 0.56.1 build](https://github.com/MieleMadness/offline/actions/runs/49965480898). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
+Work from the [verified 0.57.0 build](https://github.com/MieleMadness/offline/actions/runs/49968000802). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
 
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
 | 05 | [Import compatibility](IMPORT_FORMATS.md) · [#6](https://github.com/MieleMadness/offline/issues/6), [#10](https://github.com/MieleMadness/offline/issues/10) | Compare HTML and JSON layouts, Unicode, dates and split threads in preview and saved history. Explain skipped records and preserve original sources. Keep separate ZIP reconciliation in 10. |
-| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Check more album layouts and Windows decoders, test long scrolling sessions, and evaluate bounded playback for larger clips and safe HEIC decoding. |
+| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Test longer recordings, repeated seeks in compressed clips, additional album layouts and camera codecs. Evaluate safe HEIC decoding. |
 | 07 | Memories | Rediscover dated posts with On This Day, a memory calendar, life timeline and yearly highlights. Link back to originals and skip uncertain dates. |
 | 08 | Favorites and collections | Save posts, photos and conversations privately. Verify isolation, reopen, backup, restore, removal and named collections without altering the ZIP. |
 | 09 | Advanced search | Combine dates, people, places, media and text. Save searches privately. |
@@ -28,15 +28,16 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.57.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.58.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
 - [x] Recognize [named JSON and HTML albums](IMPORT_FORMATS.md#local-video-and-albums) separately from folders. Search titles and filenames, preserve mixed media, show missing counts and return to the last session page.
-- [x] Add [on-demand video playback](ACCEPTANCE.md#local-video-playback) in the connected gallery, albums and newly imported post and message references. Check generated MP4 and WebM in Windows, including seek, closing and source revocation. Keep the 64 MiB limit.
+- [x] Add [on-demand video playback](ACCEPTANCE.md#local-video-playback) in the connected gallery, albums and newly imported post and message references. Check generated MP4 and WebM in Windows, including seek, closing and source revocation. Limit whole-file reads to 64 MiB.
 - [x] [Measure gallery memory](ACCEPTANCE.md#thumbnail-memory) on 72 distinct JPEGs. Use smaller thumbnails, limit concurrent reads and discard queued work and pixels outside a 320-pixel margin or on unmount. Cap image previews at 25 megapixels before decode.
 - [x] Check the mixed album interface, full-size viewer, video dialog and cleanup in the isolated Windows suite. Test H.264 with MOV and M4V file type markers locally.
-- [ ] Test additional exported layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions. Assess large-clip streaming and HEIC separately. Keep previews local and bounded.
+- [x] [Stream large local videos](ACCEPTANCE.md#large-video-streaming) above 64 MiB through 4 GiB from stored and DEFLATE entries. Verify forward and backward seeking, bounded range responses and access revocation. Cover mixed albums, posts and messages.
+- [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions. Keep HEIC disabled until a local decoder passes resource and format checks.
 
 ### 07 · Memories · v0.54.0 (unreleased)
 

@@ -2,7 +2,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {describe,expect,it} from "vitest";
 import {MediaStrip} from "./components/ArchivePhoto";
 import {VideoButton} from "./components/Video";
-import {filterAlbums,mediaBlob,validateLibrary,VIDEO_LIMIT,type MediaLibrary} from "./media-library";
+import {filterAlbums,mediaBlob,validateLibrary,STREAM_LIMIT,VIDEO_LIMIT,type MediaLibrary} from "./media-library";
 
 const clip={path:"Lake/Day.MP4",kind:"mp4",bytes:90,section:"videos" as const,zipIndex:10};
 const album={title:"Summer",source:"albums/0.json",items:[clip],unavailable:2};
@@ -36,9 +36,14 @@ describe("connected media",()=>{
     expect(html).toContain("Play Day.MP4");
     expect(html).not.toContain("<video");
     expect(renderToStaticMarkup(<VideoButton path={clip.path} token={null}/>)).toContain("Connect original ZIP");
-    const large=renderToStaticMarkup(<VideoButton path={clip.path} bytes={VIDEO_LIMIT+1} token="test"/>);
+    for(const bytes of [VIDEO_LIMIT+1,STREAM_LIMIT]){
+      const playable=renderToStaticMarkup(<VideoButton path={clip.path} bytes={bytes} token="test"/>);
+      expect(playable).toContain("Stream");
+      expect(playable).not.toContain("disabled");
+    }
+    const large=renderToStaticMarkup(<VideoButton path={clip.path} bytes={STREAM_LIMIT+1} token="test"/>);
     expect(large).toContain("disabled");
-    expect(large).toContain("Over 64 MiB");
+    expect(large).toContain("Over 4 GiB");
     expect(renderToStaticMarkup(<VideoButton path={clip.path} bytes={VIDEO_LIMIT} token="test"/>)).not.toContain("disabled");
   });
 });

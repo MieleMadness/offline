@@ -229,16 +229,20 @@ async function run() {
   assert.deepEqual(pair,[inline,inline]);
   checks.push('Reconnect verifies SHA-256 and serves the same image to gallery and AI readers');
   const mediaPath=path.join(path.dirname(fixture),'media.zip');
-  const hashMedia=async()=>createHash('sha256').update(await fs.readFile(mediaPath)).digest('hex');
+  const hashMedia=async()=>{
+    const hash=createHash('sha256');
+    for await (const data of createReadStream(mediaPath)) hash.update(data);
+    return hash.digest('hex');
+  };
   const mediaHash=await hashMedia();
   const clips=await invoke('open_media_source',{path:mediaPath,expected:mediaHash});
   const library=await invoke('discover_media_library',{token:clips});
-  assert.equal(library.videos.length,1);
+  assert.equal(library.videos.length,3);
   assert.equal(library.albums.length,1);
   const [album]=library.albums;
   assert.equal(album.title,'Colors');
   assert.equal(album.unavailable,1);
-  assert.deepEqual(album.items,[{...page.entries[0],zipIndex:0},library.videos[0]]);
+  assert.deepEqual(album.items,[{...page.entries[0],zipIndex:0},...library.videos]);
   const video={token:clips,member:'videos/colors.webm',index:library.videos[0].zipIndex};
   await assert.rejects(invoke('read_archive_video',{...video,index:0}),/match/);
   const dimensions=await evaluate(`(async()=>{
@@ -259,9 +263,14 @@ async function run() {
     }
   })()`);
   assert.deepEqual(dimensions,[32,24]);
+  for(const entry of library.videos.slice(1)){
+    assert.ok(entry.bytes>64*1024*1024);
+    await assert.rejects(invoke('read_archive_video',{token:clips,member:entry.path,index:entry.zipIndex}),/64 MiB/);
+  }
   if (port==='in-process') {
     const {checkMediaBrowser}=await import('./check-media-browser.mjs');
     await checkMediaBrowser({build,root,evaluate,token:clips});
+    checks.push('Stored and compressed WebM over 64 MiB play and seek in both directions');
     checks.push('Album cover and item thumbnails, full viewer, video dialog and thumbnail cleanup');
   }
   await invoke('close_media_source',{token:clips});

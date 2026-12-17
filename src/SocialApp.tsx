@@ -709,7 +709,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             <div><MessagesSquare size={22} aria-hidden="true"/><strong>Messages</strong><span>People & conversations</span></div>
             <div><ShieldCheck size={22} aria-hidden="true"/><strong>Your data</strong><span>See your export</span></div>
           </div>
-          <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. Connect the original ZIP for photos, videos up to 64 MiB and recognized albums.</p>
+          <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. Connect the original ZIP for photos, videos up to 4 GiB and recognized albums.</p>
         </div></div> : <FavoriteProvider value={snapshot && unlocked && archive.sourceSha256 ? {archive,busy,save:saveFavorites} : null}><RecentContext.Provider value={{initial, record:visit => {
           if (renderedLifetime === workspaceLifetime.current) recent.current = remember(recent.current,visit);
         }}}>

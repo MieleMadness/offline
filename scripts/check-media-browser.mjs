@@ -30,11 +30,12 @@ export async function checkMediaBrowser({build,root,evaluate,token}) {
   });
   await evaluate(bundle.outputFiles[0].text+"\n;true");
   const wait=async expr=>{
-    for(let i=0;i<150;i++) {
+    for(let i=0;i<350;i++) {
       if(await evaluate(expr))return;
       await new Promise(resolve=>setTimeout(resolve,60));
     }
-    throw Error("Media browser timed out waiting for "+expr);
+    const info=await evaluate('(()=>{const v=MediaQA.button("video");return [v?.readyState,v?.networkState,v?.error?.message,MediaQA.button("dialog")?.innerText]})()');
+    throw Error("Media browser timed out waiting for "+expr+" "+JSON.stringify(info));
   };
   let cleared;
   try {
@@ -55,6 +56,27 @@ export async function checkMediaBrowser({build,root,evaluate,token}) {
     await wait('MediaQA.button("dialog[open] video")?.videoWidth===32');
     await evaluate('MediaQA.button("dialog button").click();true');
     await wait('!MediaQA.button("dialog")');
+    for (const name of ["stored","deflated"]) {
+      await evaluate(`MediaQA.button('.media-video[title="videos/${name}.webm"]').click();true`);
+      await wait('MediaQA.button("dialog[open] video")?.videoWidth===32');
+      const start=await evaluate(`(async()=>{
+        const v=MediaQA.button("dialog video");
+        v.muted=true;
+        await v.play();
+        v.pause();
+        v.currentTime=2.55;
+        return [v.currentSrc.includes("offlinevideo"),v.currentSrc.includes("videos/"),v.duration];
+      })()`);
+      assert.equal(start[0],true);
+      assert.equal(start[1],false);
+      assert.ok(start[2]>2.6);
+      await wait('(()=>{const v=MediaQA.button("dialog video");return !v.seeking && v.readyState>=2 && v.currentTime>2.5})()');
+      await evaluate('MediaQA.button("dialog video").currentTime=0.06;true');
+      await wait('(()=>{const v=MediaQA.button("dialog video");return !v.seeking && v.readyState>=2 && v.currentTime<0.1})()');
+      await evaluate('MediaQA.button("dialog button").click();true');
+      await wait('!MediaQA.button("dialog")');
+      console.error("Large video playback and seek verified",name);
+    }
   } finally {
     cleared=await evaluate("MediaQA.dispose()");
   }

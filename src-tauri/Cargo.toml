@@ -1,6 +1,6 @@
 [package]
 name = "offline"
-version = "0.57.0"
+version = "0.58.0"
 description = "Private desktop explorer for personal data exports"
 authors = ["Offline contributors"]
 edition = "2021"
@@ -26,6 +26,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 base64 = "0.22"
 imagesize = "0.13"
+flate2 = { version = "1", default-features = false }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
