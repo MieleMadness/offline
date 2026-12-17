@@ -283,8 +283,8 @@ function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
       sourceToken={sourceToken} onClose={closeViewer} onNavigate={navigatePhoto}/>}
     <p className="soc-soft-caption"><Info size={15} aria-hidden="true"/>
       Photo filenames are indexed in memory while the gallery is open. Each page shows up to {GALLERY_PAGE_SIZE} photo
-      records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP files up to 4 MiB
-      can be previewed. Listing an archive does not cryptographically verify its identity.
+      records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP previews are limited to 4 MiB and 25 megapixels.
+      Open a photo to see it at full size or play its animation. Listing an archive does not cryptographically verify its identity.
     </p>
   </>;
 }

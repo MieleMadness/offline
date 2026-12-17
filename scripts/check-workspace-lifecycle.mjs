@@ -87,7 +87,7 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await section('Photos & videos');
   await wait("document.querySelector('.soc-photo-help')?.textContent.includes('verifies the file')");
   assert.equal(await evaluate("document.querySelector('.soc-photo-open')?.disabled"),true);
-  assert.equal(await evaluate("document.querySelector('.soc-photo-open img')===null"),true);
+  assert.equal(await evaluate("document.querySelector('.soc-photo-open img, .soc-photo-open canvas')===null"),true);
   await command('Emulation.setDeviceMetricsOverride',{width:900,height:620,deviceScaleFactor:1,mobile:false});
   const reachable=await evaluate(`(async()=>{
     const sidebar=document.querySelector('.soc-sidebar'), nav=sidebar.querySelector('.soc-nav');

@@ -336,6 +336,15 @@ fn read_from_directory<R: Read + Seek>(
     let mime = supported_mime(path, &bytes).ok_or(
         "This file is not a supported JPEG, PNG, GIF or WebP image."
     )?;
+    // A small compressed image can still expand to an enormous pixel buffer.
+    // Apply the existing inference limit before *any* browser decode.
+    let dimensions = imagesize::blob_size(&bytes)
+        .map_err(|_| "This image header is damaged or unsupported.")?;
+    if dimensions.width == 0 || dimensions.height == 0
+        || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
+    {
+        return Err("This image is above the 25-megapixel safety limit.".into());
+    }
     Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes) })
 }
 
@@ -360,15 +369,6 @@ pub(crate) fn read_ai_image<R: Read + Seek>(
     let image = read_image(zip, path, index)?;
     if !matches!(image.mime, "image/jpeg" | "image/png") {
         return Err("AI similarity supports JPEG and PNG images only.".into());
-    }
-    let bytes = STANDARD.decode(&image.data)
-        .map_err(|_| "Could not decode the selected image bytes.")?;
-    let dimensions = imagesize::blob_size(&bytes)
-        .map_err(|_| "This image header is damaged or unsupported.")?;
-    if dimensions.width == 0 || dimensions.height == 0
-        || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
-    {
-        return Err("This image is above the AI 25-megapixel safety limit.".into());
     }
     Ok(image)
 }
@@ -397,7 +397,23 @@ mod tests {
         ZipArchive::new(Cursor::new(bytes)).unwrap()
     }
 
-    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 0, 0, 0, 0];
+    // Sufficient header for a 1x1 PNG. Decoding tests use complete files.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0";
+
+    #[test]
+    fn photo_preview_checks_dimensions_before_sending_encoded_bytes() {
+        for (width, height, accepted) in [(5000_u32, 5000_u32, true),
+            (5000, 5001, false), (u32::MAX, u32::MAX, false), (0, 1, false)]
+        {
+            let mut bytes = PNG.to_vec();
+            bytes[16..20].copy_from_slice(&width.to_be_bytes());
+            bytes[20..24].copy_from_slice(&height.to_be_bytes());
+            let archive = fixture(&[("photo.png", &bytes)]);
+            assert_eq!(read_image(archive, "photo.png", Some(0)).is_ok(), accepted);
+        }
+        let broken = fixture(&[("photo.png", &PNG[..12])]);
+        assert!(read_image(broken, "photo.png", None).is_err());
+    }
 
     #[test]
     fn ai_image_gate_rejects_animated_wrong_index_and_oversized_pixels() {

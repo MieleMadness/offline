@@ -2,7 +2,9 @@
 
 **Offline** — *Your memories, on your terms.*
 
-**Videos and albums (v0.56.0, unreleased).** Connect the original ZIP and open **Photos & videos**. Choose **Albums** to find named albums by title or filename, open mixed collections and see missing items. Choose **Videos** to search the entire ZIP for supported filenames. Play clips in a separate viewer with Windows controls, or press Escape to return. New imports also link videos in supported posts and messages. Earlier saved records keep their existing references.
+**Smaller gallery previews (v0.57.0, unreleased).** Photos and album covers now use still thumbnails up to 512 pixels along the longest edge. Offline reads up to two thumbnails at a time and clears previews as they move beyond the visible area and its 320-pixel margin. Open a photo in the gallery for the full resolution or animation. The 4 MiB and 25 megapixel preview limits apply to the original image. The [Windows comparison](docs/ACCEPTANCE.md#thumbnail-memory) covers three pages of different photos.
+
+**Videos and albums (v0.56.1, unreleased).** Connect the original ZIP and open **Photos & videos**. Choose **Albums** to find named albums by title or filename, open mixed collections and see missing items. Choose **Videos** to search the entire ZIP for supported filenames. Play clips in a separate viewer with Windows controls, or press Escape to return. New imports also link videos in supported posts and messages. Earlier saved records keep their existing references.
 
 Playback loads one local clip on request, up to 64 MiB. MP4, M4V, MOV and WebM require a [recognized container and a compatible Windows decoder](docs/IMPORT_FORMATS.md#local-video-and-albums). Playable formats vary by device. No transcoding, HEIC preview or internet streaming is included.
 
