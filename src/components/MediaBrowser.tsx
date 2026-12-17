@@ -124,6 +124,6 @@ function Results({token,mode,query,data}:Props & {data:MediaLibrary}) {
       }} onNavigate={delta=>{const next=photoNeighbor(viewer,delta,photos.length); if(next>=0) setViewer(next);}}/>}
     <p className="media-note">{overview ?
       "Named albums come from JSON or HTML album files in the original ZIP. Search by album name or filename." :
-      "MP4, M4V, MOV and WebM up to 4 GiB, depending on Windows codecs. Videos over 64 MiB stream from the ZIP. Seeking in compressed clips can take longer."}</p>
+      "MP4, M4V, MOV, WebM and 3GP/3GPP up to 4 GiB, depending on Windows codecs. Videos over 64 MiB stream from the ZIP. Seeking in compressed clips can take longer."}</p>
   </>;
 }

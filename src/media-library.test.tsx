@@ -26,6 +26,11 @@ describe("connected media",()=>{
   it("limits the player to binary responses and fixed media types",()=>{
     const buf=new ArrayBuffer(16);
     expect(mediaBlob(buf,"x.WEBM").type).toBe("video/webm");
+    for(const path of ["phone.3GP","phone.3gpp"]) {
+      expect(mediaBlob(buf,path).type).toBe("video/mp4");
+      expect(renderToStaticMarkup(<MediaStrip sourceToken="test" paths={[path]} count={1}/>)).toContain("Play "+path);
+    }
+    expect(()=>mediaBlob(buf,"phone.3gpp.exe")).toThrow();
     expect(mediaBlob(buf,"x.mov").type).toBe("video/mp4");
     expect(()=>mediaBlob(buf,"x.svg")).toThrow();
     expect(()=>mediaBlob("https://example.org/r.mp4","r.mp4")).toThrow();
