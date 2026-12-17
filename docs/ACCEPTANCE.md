@@ -6,6 +6,18 @@ The Windows workspace test builds a fictional ZIP with an album, a PNG, a tiny g
 
 For a local UI check, record synthetic 480 × 270 canvas frames as H.264 MP4 and VP8 WebM. Use differently named JSON and HTML albums with three images and one video each. Link the MP4 in a post and add one absent image to the HTML. In a separate test WebView2 profile, confirm album covers, mixed grids, item counts, inline reference, playback and seek to 1.3 seconds in both clips. Close one player and disconnect the other. Verify the video elements are paused with no source, old tokens fail and the ZIP hash is unchanged. These checks do not establish support for every track encoding.
 
+## Thumbnail memory
+
+In separate, fresh debug WebView2 profiles, connect a synthetic ZIP with 72 distinct 1,920 × 1,280 JPEGs containing numbered frames. Disable GPU acceleration for the comparison. Use a 1,600 × 1,840 viewport so every photo on a 24-item page can load. Wait for actual image decode or all 24 thumbnail canvases to finish, pause 900 ms and advance twice. Disconnect and check the ZIP fingerprint. Sample the working sets of the test host’s WebView2 browser and its immediate subprocesses approximately every 180 ms. Exclude the native host.
+
+| Local observation | Full image cards | Two concurrent 512-pixel thumbnails |
+| --- | ---: | ---: |
+| Highest sampled combined WebView2 working set | 911 MiB | 490 MiB |
+| Time until each page was ready | 240–266 ms | 407–429 ms |
+| Image dimensions on a card | 1,920 × 1,280 | 512 × 341 |
+
+This is a local comparison, with browser processes starting around 325 MiB before gallery navigation. Working sets include caches and can count shared pages multiple times. Results vary by machine and source files. In another pass, open the viewer and confirm the original 1,920-pixel width. Disconnect and verify the old canvases are detached and zero-sized. The Windows test mounts the album browser in an isolated window, moves the cover out of view and back, opens a photo and video and verifies thumbnail cleanup.
+
 ## Indexed photo reads
 
 Run the locked Windows native tests with fictional files. Check the entry and directory byte thresholds, uncached fallback, interleaved reads on one handle, source revocation, and repeated wrong index, unsafe path and invalid type failures.

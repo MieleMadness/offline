@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.57.0 · Lower gallery memory use (unreleased)
+
+- Draw small still thumbnails for archive cards and reserve original resolution and animation for the full-size viewer. Limit concurrent thumbnail reads to two, cancel queued cards on navigation and clear canvases as they leave the preload area or unmount.
+- Apply the existing 25 megapixel photo check before sending image data to the browser. Keep the 4 MiB file limit. Show a specific message for photos over the pixel limit.
+- Align videos with neighboring photos in mixed albums. Verify album covers, photo viewing, video playback and cleanup in the isolated WebView2 test.
+
 ## v0.56.1 · Windows image restart verification (unreleased)
 
 - Let the isolated image restart test load components that import stylesheets. The packaged window already loads the styles. The 0.56.0 run passed video playback before the image test bundle failed.

@@ -259,6 +259,11 @@ async function run() {
     }
   })()`);
   assert.deepEqual(dimensions,[32,24]);
+  if (port==='in-process') {
+    const {checkMediaBrowser}=await import('./check-media-browser.mjs');
+    await checkMediaBrowser({build,root,evaluate,token:clips});
+    checks.push('Album cover and item thumbnails, full viewer, video dialog and thumbnail cleanup');
+  }
   await invoke('close_media_source',{token:clips});
   assert.equal(await hashMedia(),mediaHash);
   await assert.rejects(invoke('read_archive_video',video),/closed/);

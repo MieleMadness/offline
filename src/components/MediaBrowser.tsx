@@ -86,7 +86,7 @@ function Results({token,mode,query,data}:Props & {data:MediaLibrary}) {
     {page.total===0 && <p className="media-note">{album ? "These files are missing, unsupported or too large to preview." :
       term ? "No matches. Try another search or clear the search field." :
       overview ? "No named albums found. You can still browse folders in Photos." : "No supported video files found."}</p>}
-    <div ref={grid} className="media-grid">
+    <div ref={grid} className={album && photos.length ? "media-grid media-mixed" : "media-grid"}>
       {page.items.map(row=>{
         if ("items" in row) {
           const cover=row.items.find(item=>item.section==="photos");

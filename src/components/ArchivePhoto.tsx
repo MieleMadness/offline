@@ -1,3 +1,4 @@
+import {drawThumbnail, scheduleThumbnail} from "../thumbnails";
 import {VideoButton} from "./Video";
 import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
@@ -14,11 +15,14 @@ interface PhotoProps {
 
 export function ArchivePhoto(props: PhotoProps) {
   // Never paint the preceding source's decoded pixels while effects are switching.
-  return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex])} {...props}/>;
+  return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex, props.fullSize])} {...props}/>;
 }
 
 function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex, onSettled }: PhotoProps) {
+  const label=caption ?? "Archived photo: "+fileName(member);
+  const canvas=useRef<HTMLCanvasElement>(null);
   const node = useRef<HTMLDivElement>(null);
+  const [failure,setFailure]=useState("Preview unavailable");
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
 
@@ -26,30 +30,61 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
     setUrl("");
     setStatus("waiting");
     if (!sourceToken) return;
-    let active = true;
-    const target = node.current;
+    const target=node.current;
+    const surface=canvas.current;
     if (!target) return;
-    const fetchImage = async () => {
-      if (!active) return;
-      setStatus("loading");
-      try {
-        const response = await invoke<ArchiveImageResponse>("read_archive_image", { token: sourceToken, member, index: zipIndex ?? null });
-        if (active) { setUrl(imageDataUrl(response)); setStatus("ready"); }
-      } catch {
-        if (active) setStatus("failed");
-      }
-    };
-    if (typeof IntersectionObserver === "undefined") {
-      void fetchImage();
-      return () => { active = false; };
+    const token=sourceToken;
+
+    // Each trip through the viewport has its own lifetime. A late ZIP read
+    // from the previous visit must never draw over a newly mounted card.
+    function start() {
+      let active=true;
+      const fetchImage=async()=>{
+        if (!active) return;
+        setStatus("loading");
+        try {
+          const response=await invoke<ArchiveImageResponse>("read_archive_image", {
+            token, member, index:zipIndex??null,
+          });
+          if (!active) return;
+          if (surface) await drawThumbnail(response,surface,()=>active);
+          else setUrl(imageDataUrl(response));
+          if (active) setStatus("ready");
+        } catch (reason) {
+          if (active) {
+            if (String(reason).includes("25-megapixel safety limit")) setFailure("Photo exceeds 25 megapixels");
+            setStatus("failed");
+          }
+        }
+      };
+      const cancel=surface ? scheduleThumbnail(fetchImage) : undefined;
+      if (!surface) void fetchImage();
+      return ()=>{
+        active=false;
+        cancel?.();
+        if (surface) { surface.width=0; surface.height=0; }
+      };
     }
-    const observer = new IntersectionObserver(records => {
-      if (!records.some(record => record.isIntersecting)) return;
-      observer.disconnect();
-      void fetchImage();
-    }, { rootMargin: "160px" });
+    if (!surface || typeof IntersectionObserver==="undefined") return start();
+
+    let stop:(()=>void)|undefined;
+    let disposed=false;
+    const observer=new IntersectionObserver(records=>{
+      if (disposed) return;
+      if (records.at(-1)?.isIntersecting) {
+        stop??=start();
+      } else if (stop) {
+        stop();
+        stop=undefined;
+        setStatus("waiting");
+      }
+    },{rootMargin:"320px"});
     observer.observe(target);
-    return () => { active = false; observer.disconnect(); };
+    return ()=>{
+      disposed=true;
+      observer.disconnect();
+      stop?.();
+    };
   }, [sourceToken, member, zipIndex]);
 
   useEffect(() => {
@@ -57,12 +92,14 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
   }, [status, onSettled]);
 
   return <div ref={node} className={"soc-photo-frame " + (compact ? "soc-photo-compact " : "") + (fullSize ? "soc-photo-full" : "")}>
+    {!fullSize && sourceToken && <canvas ref={canvas} width={0} height={0} hidden={status!=="ready"}
+      role={label ? "img" : "presentation"} aria-label={label || undefined}/>}
     {status === "ready" && url
-      ? <img src={url} alt={caption ?? "Archived photo: " + fileName(member)}
+      ? <img src={url} alt={label}
           loading="lazy" decoding="async" onLoad={onSettled} onError={() => { setUrl(""); setStatus("failed"); }}/>
-      : <div className="soc-photo-empty" role="status">
+      : status!=="ready" && <div className="soc-photo-empty" role="status">
           {status === "failed" ? <ImageOff size={24} aria-hidden="true"/> : <ImageIcon size={24} aria-hidden="true"/>}
-          <span>{!sourceToken ? "Connect original ZIP to view" : status === "failed" ? "Preview unavailable" :
+          <span>{!sourceToken ? "Connect original ZIP to view" : status === "failed" ? failure :
             status === "loading" ? "Opening photo…" : "Photo from archive"}</span>
         </div>}
     {!compact && <span className="soc-photo-caption" title={member}>{fileName(member)}</span>}
