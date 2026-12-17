@@ -11,18 +11,21 @@ export function thumbnailDimensions(width:number,height:number) {
 // Hold a slot from the initial ZIP request until the decoded bitmap is closed.
 // Unmounted cards can leave the queue immediately without reading their file.
 export function thumbnailQueue() {
-  const pending=new Set<()=>Promise<void>>();
+  const pending=new Map<()=>Promise<void>,()=>boolean>();
   let active=0;
   function pump() {
     while(active<2 && pending.size) {
-      const task=pending.values().next().value!;
+      let task=pending.keys().next().value!;
+      for (const [candidate,visible] of pending) {
+        if (visible()) { task=candidate; break; }
+      }
       pending.delete(task);
       active++;
       void task().finally(()=>{active--;pump();});
     }
   }
-  return (task:()=>Promise<void>)=>{
-    pending.add(task);
+  return (task:()=>Promise<void>,visible:()=>boolean=()=>true)=>{
+    pending.set(task,visible);
     pump();
     return ()=>{pending.delete(task);};
   };

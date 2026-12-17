@@ -44,3 +44,16 @@ it("closes temporary bitmaps on draw, stale profile and unavailable canvas",asyn
   await expect(drawThumbnail({...response,mime:"text/html"},canvas,()=>true)).rejects.toThrow();
   expect(create).toHaveBeenCalledTimes(3);
 });
+
+it("prefers visible cards over queued preloads and rechecks after scrolling",async()=>{
+  const queue=thumbnailQueue(),order:string[]=[];
+  let release!:()=>void;
+  const busy=new Promise<void>(resolve=>{release=resolve});
+  queue(()=>busy); queue(()=>busy);
+  let visible=false;
+  queue(async()=>{order.push("outside")},()=>false);
+  queue(async()=>{order.push("visible")},()=>visible);
+  visible=true; release();
+  await busy; await Promise.resolve();
+  expect(order).toEqual(["visible","outside"]);
+});

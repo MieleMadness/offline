@@ -138,3 +138,9 @@ Only bounded JPEG/PNG images reach the pinned local detector/recognizer. Public 
 User-named reference vectors, source/image digests and crop coordinates are stored only in owner-bound encrypted snapshots and their preview backups. Other face detections/crops remain in memory and are cleared when their view/session unmounts. Source/model mismatches and malformed references are rejected before recovered data is saved or an encrypted preview is unlocked for rendering. Earlier model references are recoverable but are not compared across model revisions. Remembering a name is a user decision; grouping is approximate and is not proof of identity.
 
 See docs/LOCAL_FACES.md for tested boundaries and remaining work. Full-library indexing, manual corrections, accuracy calibration, fresh-download/file-picker interactive acceptance, broader robustness testing and independent security review remain outstanding. Original ZIP files remain separate from vault encryption.
+
+### Live Photo metadata and HEIC cards
+
+The app reads bounded TIFF fields and in-file HEIF extents. It never follows a metadata URL. The per-connection movie map contains UUIDs and ZIP indices. The renderer receives the checked MOV member path and a match flag. The identifier is a pairing hint supplied by an untrusted archive, never an authorization credential. Video playback still checks the verified source and video container. See [scan limits](IMPORT_FORMATS.md#possible-live-photos).
+
+A card may show an embedded preview that differs from the primary image. The JPEG candidate is limited to 512 KiB and 512 pixels per side and goes through the Windows JPEG decoder and encoder before display. The viewer reads the primary image.

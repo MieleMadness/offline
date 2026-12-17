@@ -1,7 +1,7 @@
 import type { ArchiveReport, ArchiveEntry } from "./archive";
 
 export const PREVIEW_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "webp", "heic", "heif"]);
-export interface ArchiveImageResponse { mime: string; data: string; motion?: string }
+export interface ArchiveImageResponse { mime: string; data: string; motion?: string; assetMatch?: boolean }
 
 export function isPreviewImage(path: string): boolean {
   const extension = path.split(".").pop()?.toLocaleLowerCase() ?? "";
@@ -10,11 +10,11 @@ export function isPreviewImage(path: string): boolean {
 
 export const previewLimit = (path:string) => (/\.hei[cf]$/i.test(path) ? 16 : 4) * 1024 * 1024;
 
-export function motionFor(path:string, candidate?:string) {
+export function motionFor(path:string, candidate?:string, assetMatch=false) {
   if (!candidate || typeof candidate !== "string" || !/\.(hei[cf]|jpe?g)$/i.test(path)
       || !/\.mov$/i.test(candidate) || candidate.length > 4096
       || /[\\:\x00-\x1f]/.test(candidate) || candidate.split("/").some(s=>!s || s==="." || s==="..")) return;
-  if (candidate.slice(0,-4)===path.slice(0,path.lastIndexOf("."))) return candidate;
+  if (assetMatch===true || candidate.slice(0,-4)===path.slice(0,path.lastIndexOf("."))) return candidate;
 }
 
 export function photoEntries(report: ArchiveReport): ArchiveEntry[] {

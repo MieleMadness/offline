@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.61.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.62.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -40,7 +40,9 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Recognize numbered and nested album exports, HTML heading fallbacks, 3GP/3GPP video links and additional camera brands. Exercise player recovery after an undecodable clip.
 - [x] Add [HEIC/HEIF still previews](IMPORT_FORMATS.md#iphone-photo-previews) with Windows codecs, input and pixel limits, in-memory JPEG output and recovery from a damaged image. Verify synthetic 12 MP portraits and gallery thumbnails.
 - [x] Cache recently viewed HEIC thumbnails per connection, accept up to 16 MiB and 50 MP for HEIC/HEIF and offer playback for [possible Live Photos](IMPORT_FORMATS.md#possible-live-photos) with a matching MOV.
-- [ ] Verify Apple asset identifiers and renamed pairs, EXIF-only rotation, HDR samples, missing-codec installations and cold thumbnail performance on slower devices.
+- [x] Match renamed HEIC or JPEG stills to MOV clips by Apple UUID, suppress duplicate video identifiers and retain separate labels for filename suggestions.
+- [x] Prioritize visible cards and use embedded JPEGs for compatible HEIC thumbnails. Compare first reads with fresh verified connections and keep the full viewer independent.
+- [ ] Test more device exports, EXIF-only rotation, HDR, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 
 ### 07 · Memories · v0.54.0 (unreleased)

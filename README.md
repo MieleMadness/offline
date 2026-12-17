@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Live Photos and quicker first previews (v0.62.0, unreleased).** Open a **Live Photo** in the gallery or an album, then choose **Play Live Photo**. Offline matches Apple identifiers even when the MOV has a different name or folder. **Possible Live Photo** remains a filename suggestion. Visible photos move ahead of queued preloads. Compatible HEIC cards can use a smaller embedded JPEG. [Matching and scan limits](docs/IMPORT_FORMATS.md#possible-live-photos).
+
 **Camera roll (v0.61.0, unreleased).** Revisit HEIC thumbnails from a bounded in-memory cache. Open an image marked **Possible Live Photo** and select **Play matching video** to see the MOV from the same folder. The filename match is a suggestion. Both originals remain visible separately.
 
 **iPhone photo previews (v0.60.0, unreleased).** Connect the original ZIP and open **Photos & videos**. Offline uses Windows HEIF and HEVC support to show compatible HEIC and HEIF stills in the gallery, albums and new post and message links. [Preview limits and compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).

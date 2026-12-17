@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.62.0 · Renamed Live Photos and first previews (unreleased)
+
+- Match Apple UUIDs from HEIC/HEIF or JPEG photos to MOV metadata across folders. Keep filename suggestions separate and suppress ambiguous identifiers.
+- Prioritize visible cards and try suitable embedded JPEG previews for HEIC/HEIF thumbnails. Keep the primary image for the viewer and fall back to the original decode when necessary.
+
 ## v0.61.0 · Camera roll previews (unreleased)
 
 - Reuse up to 128 recently viewed HEIC thumbnails per connection within an 8 MiB encoded data budget.

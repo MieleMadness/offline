@@ -1,0 +1,479 @@
+//! Bounded metadata readers for Apple Live Photos. Identifiers stay native.
+use std::{
+    collections::HashMap,
+    io::{Read, Seek, SeekFrom},
+};
+use uuid::Uuid;
+use zip::ZipArchive;
+
+fn num(b: &[u8], little: bool) -> Option<usize> {
+    let mut n = 0u64;
+    if b.len() > 8 {
+        return None;
+    }
+    for i in 0..b.len() {
+        n = n << 8 | u64::from(b[if little { b.len() - 1 - i } else { i }]);
+    }
+    n.try_into().ok()
+}
+fn take<'a>(s: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (a, b) = s.split_at_checked(n)?;
+    *s = b;
+    Some(a)
+}
+fn read(s: &mut &[u8], n: usize) -> Option<usize> {
+    num(take(s, n)?, false)
+}
+
+fn atom<'a>(mut s: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+    for _ in 0..4096 {
+        let size = read(&mut s, 4)?;
+        let tag = take(&mut s, 4)?;
+        let n = match size {
+            0 => s.len(),
+            1 => read(&mut s, 8)?.checked_sub(16)?,
+            _ => size.checked_sub(8)?,
+        };
+        let data = take(&mut s, n)?;
+        if tag == name {
+            return Some(data);
+        }
+    }
+    None
+}
+
+// Resolve a single in-file Exif item. No external references, arbitrary scans
+// of compressed pixels, or concatenation of untrusted extents.
+fn heif_tiff(file: &[u8]) -> Option<&[u8]> {
+    let meta = atom(file, b"meta")?.get(4..)?;
+    let info = atom(meta, b"iinf")?;
+    let mut entries = info.get(if info.first()? == &0 { 6 } else { 8 }..)?;
+    let mut exif = None;
+    for _ in 0..2048 {
+        if entries.is_empty() {
+            break;
+        }
+        let len = read(&mut entries, 4)?.checked_sub(4)?;
+        let mut item = take(&mut entries, len)?;
+        if take(&mut item, 4)? != b"infe" {
+            continue;
+        }
+        let version = take(&mut item, 4)?[0];
+        if !matches!(version, 2 | 3) {
+            continue;
+        }
+        let id = read(&mut item, if version == 2 { 2 } else { 4 })?;
+        if read(&mut item, 2)? == 0 && take(&mut item, 4)? == b"Exif" && exif.replace(id).is_some()
+        {
+            return None;
+        }
+    }
+    let id = exif?;
+    let mut locations = atom(meta, b"iloc")?;
+    let version = take(&mut locations, 4)?[0];
+    if version > 2 {
+        return None;
+    }
+    let sizes = take(&mut locations, 2)?;
+    let (off, len, base, idx) = (sizes[0] >> 4, sizes[0] & 15, sizes[1] >> 4, sizes[1] & 15);
+    if [off, len, base, idx]
+        .iter()
+        .any(|n| !matches!(n, 0 | 4 | 8))
+        || (version == 0 && idx != 0)
+    {
+        return None;
+    }
+    let width = if version == 2 { 4 } else { 2 };
+    let count = read(&mut locations, width)?;
+    for _ in 0..count.min(2048) {
+        let key = read(&mut locations, width)?;
+        let method = if version == 0 {
+            0
+        } else {
+            read(&mut locations, 2)?
+        };
+        let reference = read(&mut locations, 2)?;
+        let start = read(&mut locations, base as usize)?;
+        let parts = read(&mut locations, 2)?;
+        if key != id {
+            take(&mut locations, parts * usize::from(idx + off + len))?;
+            continue;
+        }
+        if parts != 1 || method != 0 || reference != 0 {
+            return None;
+        }
+        take(&mut locations, idx as usize)?;
+        let start = start.checked_add(read(&mut locations, off as usize)?)?;
+        let size = read(&mut locations, len as usize)?;
+        let mut exif = file.get(start..)?.get(..size)?;
+        let skip = read(&mut exif, 4)?;
+        return exif.get(skip..);
+    }
+    None
+}
+
+fn jpeg_tiff(file: &[u8]) -> Option<&[u8]> {
+    let mut body = file.strip_prefix(b"\xff\xd8")?;
+    for _ in 0..128 {
+        let tag = take(&mut body, 2)?;
+        if tag[0] != 255 || matches!(tag[1], 0xda | 0xd9) {
+            return None;
+        }
+        let size = read(&mut body, 2)?.checked_sub(2)?;
+        let segment = take(&mut body, size)?;
+        if tag[1] == 0xe1 && segment.starts_with(b"Exif\0\0") {
+            return segment.get(6..);
+        }
+    }
+    None
+}
+
+fn identifier(value: &[u8]) -> Option<Uuid> {
+    let raw = value.strip_suffix(&[0]).unwrap_or(value);
+    if raw.len() != 36 {
+        return None;
+    }
+    Uuid::try_parse_ascii(raw).ok().filter(|id| !id.is_nil())
+}
+struct Tiff<'a>(&'a [u8], bool);
+impl<'a> Tiff<'a> {
+    fn field(&self, offset: usize, key: usize, kind: usize) -> Option<&'a [u8]> {
+        let mut dir = self.0.get(offset..)?;
+        let count = num(take(&mut dir, 2)?, self.1)?;
+        for _ in 0..count.min(512) {
+            let row = take(&mut dir, 12)?;
+            if num(&row[..2], self.1)? != key {
+                continue;
+            }
+            if num(&row[2..4], self.1)? != kind {
+                return None;
+            }
+            let len = num(&row[4..8], self.1)?;
+            if kind == 4 {
+                return (len == 1).then_some(&row[8..]);
+            }
+            if len <= 4 {
+                return None;
+            }
+            return self.0.get(num(&row[8..], self.1)?..)?.get(..len);
+        }
+        None
+    }
+}
+
+fn directories(bytes: &[u8]) -> Option<(Tiff<'_>, usize)> {
+    let data = if bytes.starts_with(b"\xff\xd8") {
+        jpeg_tiff(bytes)?
+    } else {
+        heif_tiff(bytes)?
+    };
+    let little = match data.get(..4)? {
+        b"II*\0" => true,
+        b"MM\0*" => false,
+        _ => return None,
+    };
+    let tiff = Tiff(data, little);
+    let dir = num(data.get(4..8)?, little)?;
+    Some((tiff, dir))
+}
+
+// IFD1 JPEG previews only. Offsets are relative to the TIFF header and
+// cannot escape the APP1 or HEIF Exif payload.
+pub(super) fn embedded_jpeg(bytes: &[u8]) -> Option<&[u8]> {
+    let (tiff, dir) = directories(bytes)?;
+    let mut table = tiff.0.get(dir..)?;
+    let count = num(take(&mut table, 2)?, tiff.1)?;
+    take(&mut table, count * 12)?;
+    let preview = num(take(&mut table, 4)?, tiff.1)?;
+    if preview == 0 {
+        return None;
+    }
+    let offset = num(tiff.field(preview, 0x201, 4)?, tiff.1)?;
+    let length = num(tiff.field(preview, 0x202, 4)?, tiff.1)?;
+    if length > 512 * 1024 {
+        return None;
+    }
+    let jpeg = tiff.0.get(offset..)?.get(..length)?;
+    (jpeg.starts_with(b"\xff\xd8\xff") && jpeg.ends_with(b"\xff\xd9")).then_some(jpeg)
+}
+
+pub(super) fn photo_id(bytes: &[u8]) -> Option<Uuid> {
+    let (tiff, dir) = directories(bytes)?;
+    let little = tiff.1;
+    let exif = num(tiff.field(dir, 0x8769, 4)?, little)?;
+    let note = tiff.field(exif, 0x927c, 7)?;
+    if !note.starts_with(b"Apple iOS\0") {
+        return None;
+    }
+    let le = match note.get(12..14)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    identifier(Tiff(note, le).field(14, 17, 2)?)
+}
+
+fn movie_id(movie: &[u8]) -> Option<Uuid> {
+    let meta = atom(movie, b"meta").or_else(|| atom(atom(movie, b"udta")?, b"meta"))?;
+    let fields = if meta.starts_with(&[0; 4]) {
+        meta.get(4..)?
+    } else {
+        meta
+    };
+    let mut keys = atom(fields, b"keys")?.get(4..)?;
+    let count = read(&mut keys, 4)?;
+    let mut index = None;
+    for i in 1..=count.min(512) {
+        let length = read(&mut keys, 4)?.checked_sub(4)?;
+        if take(&mut keys, length)? == b"mdtacom.apple.quicktime.content.identifier"
+            && index.replace(i).is_some()
+        {
+            return None;
+        }
+    }
+    let entry = atom(atom(fields, b"ilst")?, &(index? as u32).to_be_bytes())?;
+    let value = atom(entry, b"data")?;
+    if value.get(..4)? != [0, 0, 0, 1] {
+        return None;
+    }
+    identifier(value.get(8..)?)
+}
+
+const MAX_MOVIE_METADATA: usize = 512 * 1024;
+fn probe<R: Read>(
+    mut file: R,
+    length: u64,
+    budget: &mut usize,
+    skip: impl Fn(&mut R, u64) -> Option<()>,
+) -> Option<Uuid> {
+    let mut left = length;
+    for _ in 0..64 {
+        let mut header = [0; 8];
+        *budget = budget.checked_sub(8)?;
+        file.read_exact(&mut header).ok()?;
+        let tag = <&[u8; 4]>::try_from(&header[4..]).ok()?;
+        let size = u32::from_be_bytes(header[..4].try_into().ok()?) as u64;
+        let (size, offset) = if size == 1 {
+            let mut wide = [0; 8];
+            *budget = budget.checked_sub(8)?;
+            file.read_exact(&mut wide).ok()?;
+            (u64::from_be_bytes(wide), 16)
+        } else {
+            (size, 8)
+        };
+        left = left.checked_sub(size)?;
+        let n = size.checked_sub(offset)?;
+        if tag == b"moov" {
+            if n > MAX_MOVIE_METADATA as u64 {
+                return None;
+            }
+            *budget = budget.checked_sub(n as usize)?;
+            let mut payload = vec![0; n as usize];
+            file.read_exact(&mut payload).ok()?;
+            return movie_id(&payload);
+        }
+        if left == 0 {
+            return None;
+        }
+        skip(&mut file, n)?;
+    }
+    None
+}
+
+#[derive(Default)]
+pub(crate) struct MotionIndex(Option<HashMap<Uuid, Option<usize>>>);
+impl MotionIndex {
+    pub(super) fn find<R: Read + Seek>(
+        &mut self,
+        zip: &mut ZipArchive<R>,
+        id: Uuid,
+    ) -> Option<String> {
+        let map = self.0.get_or_insert_with(|| {
+            let mut map = HashMap::new();
+            let mut budget = 16 * 1024 * 1024;
+            let mut inflation = 32 * 1024 * 1024u64;
+            let mut clips = 0;
+            for i in 0..zip.len() {
+                let Some(path) = zip.name_for_index(i) else {
+                    continue;
+                };
+                if !path
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mov"))
+                    || !super::safe_zip_member(path)
+                {
+                    continue;
+                }
+                clips += 1;
+                if clips > 2048 || budget < 8 {
+                    break;
+                }
+                let Ok(entry) = zip.by_index_raw(i) else {
+                    continue;
+                };
+                if !entry.is_file()
+                    || entry.enclosed_name().is_none()
+                    || !(1..=super::library::stream::MAX_VIDEO_BYTES).contains(&entry.size())
+                {
+                    continue;
+                }
+                let length = entry.size();
+                let stored = entry.compression() == zip::CompressionMethod::Stored;
+                drop(entry);
+                let found = if stored {
+                    zip.by_index_seek(i).ok().and_then(|file| {
+                        probe(file, length, &mut budget, |f, n| {
+                            f.seek(SeekFrom::Current(n as i64)).ok().map(|_| ())
+                        })
+                    })
+                } else if inflation >= 8 {
+                    // Stop at moov even for a large compressed movie. Charge only
+                    // bytes actually inflated, including discarded media payloads.
+                    let cap = length.min(inflation).min(8 * 1024 * 1024);
+                    zip.by_index(i).ok().and_then(|file| {
+                        let mut reader = file.take(cap);
+                        let result = probe(&mut reader, length, &mut budget, |f, n| {
+                            if n > f.limit() {
+                                return None;
+                            }
+                            (std::io::copy(&mut f.take(n), &mut std::io::sink()).ok()? == n)
+                                .then_some(())
+                        });
+                        inflation -= cap - reader.limit();
+                        result
+                    })
+                } else {
+                    None
+                };
+                if let Some(id) = found {
+                    map.entry(id)
+                        .and_modify(|index| *index = None)
+                        .or_insert(Some(i));
+                }
+            }
+            map
+        });
+        zip.name_for_index((*map.get(&id)?)?).map(str::to_owned)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const ID: &[u8] = b"ab123456-7890-4123-8567-1234567890ab";
+    fn boxed(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        [&((data.len() + 8) as u32).to_be_bytes()[..], tag, data].concat()
+    }
+    fn movie() -> Vec<u8> {
+        let key = boxed(b"mdta", b"com.apple.quicktime.content.identifier");
+        let keys = boxed(b"keys", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &key].concat());
+        let data = boxed(b"data", &[&[0, 0, 0, 1, 0, 0, 0, 0][..], ID].concat());
+        let list = boxed(b"ilst", &boxed(&1u32.to_be_bytes(), &data));
+        boxed(b"moov", &boxed(b"meta", &[keys, list].concat()))
+    }
+    fn tiff() -> Vec<u8> {
+        let mut bytes = b"MM\0*\0\0\0\x08\0\x01\x87\x69\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0".to_vec();
+        bytes.extend(b"\0\x01\x92\x7c\0\x07\0\0\0\x45\0\0\0\x2c\0\0\0\0");
+        bytes.extend(b"Apple iOS\0\0\x01MM\0\x01\0\x11\0\x02\0\0\0\x25\0\0\0\x20\0\0\0\0");
+        bytes.extend(ID);
+        bytes.push(0);
+        bytes
+    }
+    #[test]
+    fn only_accepts_a_structured_apple_identifier() {
+        let tiff = tiff();
+        let mut jpg = b"\xff\xd8\xff\xe1".to_vec();
+        jpg.extend(((tiff.len() + 8) as u16).to_be_bytes());
+        jpg.extend(b"Exif\0\0");
+        jpg.extend(&tiff);
+        assert_eq!(photo_id(&jpg), identifier(ID));
+        for n in 0..jpg.len() {
+            assert_eq!(photo_id(&jpg[..n]), None);
+        }
+        jpg[56] = b'X';
+        assert_eq!(photo_id(&jpg), None);
+        let mut payload = vec![0; 4];
+        payload.extend(&tiff);
+        let entry = boxed(b"infe", b"\x02\0\0\0\0\x03\0\0Exif\0");
+        let info = boxed(b"iinf", &[&[0, 0, 0, 0, 0, 1][..], &entry].concat());
+        let mut loc = b"\0\0\0\0\x44\0\0\x01\0\x03\0\0\0\x01\0\0\0\x08".to_vec();
+        loc.extend((payload.len() as u32).to_be_bytes());
+        let meta = boxed(b"meta", &[vec![0; 4], info, boxed(b"iloc", &loc)].concat());
+        let file = [boxed(b"mdat", &payload), meta].concat();
+        assert_eq!(photo_id(&file), identifier(ID));
+        for n in 0..file.len() {
+            assert_eq!(photo_id(&file[..n]), None);
+        }
+    }
+    #[test]
+    fn resolves_renamed_movie_and_suppresses_duplicates() {
+        let id = identifier(ID).unwrap();
+        let clip = [boxed(b"ftyp", b"qt  ...."), boxed(b"mdat", ID), movie()].concat();
+        let fake = boxed(b"mdat", ID);
+        let mut zip = crate::media::tests::fixture(&[("x/1.mov", &fake), ("renamed/2.MOV", &clip)]);
+        let mut index = MotionIndex::default();
+        assert_eq!(index.find(&mut zip, id).as_deref(), Some("renamed/2.MOV"));
+        assert_eq!(index.find(&mut zip, Uuid::nil()), None);
+        let mut zip = crate::media::tests::fixture(&[("1.mov", &clip), ("2.mov", &clip)]);
+        assert_eq!(MotionIndex::default().find(&mut zip, id), None);
+        for n in 0..clip.len() {
+            let mut budget = MAX_MOVIE_METADATA;
+            assert!(probe(&clip[..n], n as u64, &mut budget, |f, n| take(
+                f, n as usize
+            )
+            .map(|_| ()))
+            .is_none());
+        }
+    }
+    #[test]
+    fn compressed_movie_uses_only_the_needed_prefix() {
+        use std::io::{Cursor, Write};
+        let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        archive
+            .start_file(
+                "renamed.MOV",
+                zip::write::SimpleFileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        archive.write_all(&movie()).unwrap();
+        for _ in 0..129 {
+            archive.write_all(&[0; 65536]).unwrap();
+        }
+        let mut zip = ZipArchive::new(archive.finish().unwrap()).unwrap();
+        assert_eq!(
+            MotionIndex::default()
+                .find(&mut zip, identifier(ID).unwrap())
+                .as_deref(),
+            Some("renamed.MOV")
+        );
+    }
+
+    #[test]
+    fn preview_offsets_stay_inside_the_exif_segment() {
+        let mut t = tiff();
+        let start = t.len() as u32;
+        t[22..26].copy_from_slice(&start.to_be_bytes());
+        t.extend(b"\0\x02\x02\x01\0\x04\0\0\0\x01");
+        t.extend((start + 30).to_be_bytes());
+        t.extend(b"\x02\x02\0\x04\0\0\0\x01\0\0\0\x05\0\0\0\0");
+        let tiny = b"\xff\xd8\xff\xff\xd9";
+        t.extend(tiny);
+        let mut image = b"\xff\xd8\xff\xe1".to_vec();
+        image.extend(((t.len() + 8) as u16).to_be_bytes());
+        image.extend(b"Exif\0\0");
+        image.extend(t);
+        assert_eq!(embedded_jpeg(&image), Some(tiny.as_slice()));
+        image[5] -= 1;
+        assert_eq!(embedded_jpeg(&image), None);
+    }
+
+    #[test]
+    fn rejects_wrong_aspect_and_oversized_embedded_cards() {
+        use crate::media::heic::usable_thumbnail;
+        assert!(usable_thumbnail(384, 512, 6048, 8064));
+        assert!(!usable_thumbnail(512, 384, 6048, 8064));
+        assert!(!usable_thumbnail(768, 1024, 6048, 8064));
+        assert!(!usable_thumbnail(0, 0, 6048, 8064));
+    }
+}

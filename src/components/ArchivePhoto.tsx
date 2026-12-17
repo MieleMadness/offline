@@ -23,7 +23,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
   const canvas=useRef<HTMLCanvasElement>(null);
   const node = useRef<HTMLDivElement>(null);
   const [failure,setFailure]=useState("Preview unavailable");
-  const [motion,setMotion]=useState<string>();
+  const [motion,setMotion]=useState<{path:string;matched:boolean}>();
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
 
@@ -50,7 +50,11 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           if (!active) return;
           if (surface) await drawThumbnail(response,surface,()=>active);
           else setUrl(imageDataUrl(response));
-          if (active) { setMotion(motionFor(member,response.motion)); setStatus("ready"); }
+          if (active) {
+            const path=motionFor(member,response.motion,response.assetMatch);
+            setMotion(path ? {path,matched:response.assetMatch===true} : undefined);
+            setStatus("ready");
+          }
         } catch (reason) {
           if (active) {
             setFailure(previewFailure(reason));
@@ -58,7 +62,10 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           }
         }
       };
-      const cancel=surface ? scheduleThumbnail(fetchImage) : undefined;
+      const cancel=surface ? scheduleThumbnail(fetchImage,()=>{
+        const rect=node.current?.getBoundingClientRect();
+        return !!rect && rect.bottom>0 && rect.top<window.innerHeight;
+      }) : undefined;
       if (!surface) void fetchImage();
       return ()=>{
         active=false;
@@ -104,8 +111,9 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
             status === "loading" ? "Opening photo…" : "Photo from archive"}</span>
         </div>}
     {status==="ready" && motion && (fullSize && onMotion
-      ? <VideoButton path={motion} token={sourceToken} onMotion={onMotion}/>
-      : !compact && <span className="photo-motion" title="Possible Live Photo · matching MOV in this folder">Possible Live Photo</span>)}
+      ? <VideoButton path={motion.path} matched={motion.matched} token={sourceToken} onMotion={onMotion}/>
+      : !compact && <span className="photo-motion" title={motion.matched ? "Matched by Apple asset identifier" : "Matching MOV in this folder"}>
+          {motion.matched ? "Live Photo" : "Possible Live Photo"}</span>)}
     {!compact && <span className="soc-photo-caption" title={member}>{fileName(member)}</span>}
   </div>;
 }

@@ -1,5 +1,7 @@
 //! Bounded on-demand image reads directly from the selected Facebook ZIP.
 //! No extraction, temp files, source HTML execution or network requests.
+#[path = "live_photo.rs"]
+pub(crate) mod live_photo;
 #[path = "heic.rs"]
 mod heic;
 #[path = "media_library.rs"]
@@ -266,6 +268,8 @@ pub struct ArchiveImage {
     data: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     motion: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asset_match: Option<bool>,
 }
 
 // A filename match is a candidate only. Never merge or hide either original.
@@ -337,11 +341,12 @@ fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_inde
 fn read_from_directory<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
-    read_preview(zip, path, preferred_index, false)
+    read_preview(zip, path, preferred_index, false, None)
 }
 
 pub(crate) fn read_preview<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>, thumbnail: bool,
+    motion_index: Option<&mut live_photo::MotionIndex>,
 ) -> Result<ArchiveImage, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
@@ -394,6 +399,9 @@ pub(crate) fn read_preview<R: Read + Seek>(
         return Err("Incomplete image data.".into());
     }
     drop(entry);
+    let asset = if motion_index.is_some() && (heic::is_heic(path) || supported_mime(path,&bytes)==Some("image/jpeg")) {
+        live_photo::photo_id(&bytes)
+    } else { None };
     let mime = if heic::is_heic(path) {
         bytes = heic::preview(&bytes, thumbnail)?;
         supported_mime("preview.jpg", &bytes)
@@ -411,7 +419,13 @@ pub(crate) fn read_preview<R: Read + Seek>(
     {
         return Err("This image is above the 25-megapixel safety limit.".into());
     }
-    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion: motion_candidate(zip, path) })
+    let motion = match (motion_index, asset) {
+        (Some(lookup), Some(id)) => lookup.find(zip, id),
+        (Some(_), None) => motion_candidate(zip, path),
+        _ => None,
+    };
+    let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
+    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion, asset_match })
 }
 
 #[tauri::command]
@@ -421,14 +435,8 @@ pub async fn read_archive_image(
 ) -> Result<ArchiveImage, String> {
     let thumbnail = thumbnail.unwrap_or(false);
     let source = sources.source(&token)?;
-    if thumbnail && heic::is_heic(&member) {
-        return source.read_heic_thumbnail(member, index).await;
-    }
-    if index.is_some() {
-        source.read_directory(move |zip| read_preview(zip, &member, index, thumbnail)).await
-    } else {
-        source.read(move |file| read_preview(&mut open_verified_zip(file)?, &member, None, thumbnail)).await
-    }
+    let cache = thumbnail && heic::is_heic(&member);
+    source.read_photo(member, index, thumbnail, cache).await
 }
 
 /// A separate, strictly bounded decode gate for local embedding inference.
@@ -537,7 +545,7 @@ mod tests {
     #[test]
     fn thumbnails_bound_memory_and_keep_indexed_and_inline_requests_separate() {
         let mut cache = Thumbnails::default();
-        let mut image = ArchiveImage { mime:"image/jpeg", data:"test".into(), motion:None };
+        let mut image = ArchiveImage { mime:"image/jpeg", data:"test".into(), motion:None, asset_match:None };
         for n in 0..128 { cache.insert(n.to_string(), Some(n), &image); }
         assert!(cache.get("0", None).is_none());
         assert!(cache.get("0", Some(1)).is_none());
