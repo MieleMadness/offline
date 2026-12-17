@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · GPU image recognition transfers
+
+- Pin private library 0.1.8 in the optional test adapter. Add four-session memory measurements, handle stops that land after vision completes and check cancellation during the final image calculation. The launcher continues to use CPU.
+
 ## Unreleased · Graphics memory during image recognition
 
 - Pin the test adapter to private library 0.1.7. Compare graphics and process memory for one photo batch or repeated archive switches with the new Windows measurement script. The normal launcher keeps its CPU settings.

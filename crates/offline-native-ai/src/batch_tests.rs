@@ -39,6 +39,19 @@ fn full_batch_archive_parity() {
     run_batch(false);
 }
 
+// Keep the process and runtime alive across complete worker lifetimes.
+// Each pass checks one fresh model load, eight encodes, all reference
+// vectors, warm reuse and the shortened idle eviction before returning.
+#[test]
+#[ignore = "four load/search/release cycles with the verified synthetic archive"]
+fn repeated_model_release() {
+    for cycle in 1..=4 {
+        println!("model cycle {cycle}");
+        run_batch(false);
+        memory("after worker drop");
+    }
+}
+
 #[test]
 #[ignore = "128 warm searches and a real five-minute idle period with the verified CPU model"]
 fn sustained_archive_search() {

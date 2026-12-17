@@ -1,13 +1,18 @@
-# Measure one generated eight-image search or four passes across two archives.
+# Measure one generated search, repeated model lifetimes or archive switches.
 # Requires the verified local bundle, fixture and Windows GPU performance counters.
 [CmdletBinding()]
 param(
     # Optional trusted local release test executable for before/after comparisons.
     [string]$TestBinary,
     # Exercise 20 uncached image calculations on a single model using the four-thread policy.
-    [switch]$SwitchArchives
+    [switch]$SwitchArchives,
+    # Keep the same test process alive for four complete load and release cycles.
+    [switch]$RepeatSessions
 )
 $ErrorActionPreference = 'Stop'
+if ($SwitchArchives -and $RepeatSessions) {
+    throw 'Choose one of -SwitchArchives or -RepeatSessions.'
+}
 if (!$env:OP_VARIETY_DIR -or !$env:OFFLINE_TEST_GEMMA) {
     throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated fixture and verified bundle.'
 }
@@ -30,7 +35,7 @@ $category = [Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory')
 $worker = [Diagnostics.Process]::new()
 $worker.StartInfo.FileName = (Resolve-Path -LiteralPath $TestBinary).Path
 $worker.StartInfo.UseShellExecute = $false
-$test = 'full_batch_archive_parity'
+$test = if ($RepeatSessions) { 'repeated_model_release' } else { 'full_batch_archive_parity' }
 if ($SwitchArchives) {
     $test = 'uncached_archive_switches'
     # This fixture otherwise forces one thread even on larger machines.

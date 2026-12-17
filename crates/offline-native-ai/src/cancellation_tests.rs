@@ -13,6 +13,44 @@ pub(super) enum Event {
     Interrupted,
 }
 
+// A scheduled stop can land in the final image-text graph on faster GPUs.
+// Accept the completed vision stage only immediately before an actual runtime
+// interruption. Never accept completion alone or a replacement starting first.
+fn expect_event(expected: Event, mut next: impl FnMut() -> (Event, Instant)) -> Instant {
+    let mut observed = next();
+    if expected == Event::Interrupted && observed.0 == Event::VisionFinished {
+        println!("vision ended before interruption, checking image-text cancellation");
+        observed = next();
+    }
+    assert_eq!(observed.0, expected);
+    observed.1
+}
+
+#[test]
+fn stop_requires_an_interrupted_graph_even_after_vision_finishes() {
+    let early = Instant::now();
+    let late = early + Duration::from_millis(1);
+    for mut events in [
+        vec![(Event::Interrupted, late)],
+        vec![(Event::Interrupted, late), (Event::VisionFinished, early)],
+    ] {
+        assert_eq!(
+            expect_event(Event::Interrupted, || events.pop().unwrap()),
+            late
+        );
+        assert!(events.is_empty());
+    }
+}
+
+#[test]
+#[should_panic(expected = "Interrupted")]
+fn replacement_does_not_count_as_an_interruption() {
+    let mut events = [Event::VisionFinished, Event::Vision].into_iter();
+    expect_event(Event::Interrupted, || {
+        (events.next().unwrap(), Instant::now())
+    });
+}
+
 static EVENTS: Mutex<Option<mpsc::Sender<(Event, Instant)>>> = Mutex::new(None);
 
 fn observe_graphs() -> mpsc::Receiver<(Event, Instant)> {
@@ -139,18 +177,19 @@ fn cancellation_under_load() {
         println!("thread override {threads:?} hashers {load}");
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut polls = Vec::new();
-        let mut observe = |token: &str, id: &str, expected: Event| loop {
-            assert!(Instant::now() < deadline);
-            let at = Instant::now();
-            assert!(matches!(
-                poll(token, id),
-                Ok(Reply::Pending { done: 0, .. })
-            ));
-            polls.push(at.elapsed());
-            if let Ok((point, time)) = rx.recv_timeout(Duration::from_millis(20)) {
-                assert_eq!(point, expected);
-                break time;
-            }
+        let mut observe = |token: &str, id: &str, expected: Event| {
+            expect_event(expected, || loop {
+                assert!(Instant::now() < deadline);
+                let at = Instant::now();
+                assert!(matches!(
+                    poll(token, id),
+                    Ok(Reply::Pending { done: 0, .. })
+                ));
+                polls.push(at.elapsed());
+                if let Ok((point, time)) = rx.recv_timeout(Duration::from_millis(20)) {
+                    break (point, time);
+                }
+            })
         };
         let first = start(&a, 7);
         observe(&a, &first, Event::Vision);
@@ -213,8 +252,9 @@ fn cancellation_under_load() {
         photos.clear(Some(&a));
         assert!(poll(&a, &closing).is_err());
         println!("close returned {:?}", closed.elapsed());
-        let (point, time) = rx.recv_timeout(Duration::from_secs(90)).unwrap();
-        assert_eq!(point, Event::Interrupted);
+        let time = expect_event(Event::Interrupted, || {
+            rx.recv_timeout(Duration::from_secs(90)).unwrap()
+        });
         assert!(time > closed);
         while crate::ACTIVE.load(Ordering::Acquire) {
             assert!(Instant::now() < deadline);
@@ -248,11 +288,11 @@ fn repeated_same_archive_restarts() {
     let encoded = ENCODED.load(Ordering::Relaxed);
     let deadline = Instant::now() + Duration::from_secs(300);
     let event = |expected| {
-        let (observed, at) = events
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .unwrap();
-        assert_eq!(observed, expected);
-        at
+        expect_event(expected, || {
+            events
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap()
+        })
     };
     let receive = |ticket: &PhotoTicket| loop {
         assert!(Instant::now() < deadline);
@@ -292,6 +332,22 @@ fn repeated_same_archive_restarts() {
             next - stopped
         );
     }
+    // Exercise the second graph even when all six timed stops hit vision.
+    // Wait for this ticket's vision output, then cancel during image-text.
+    event(Event::VisionFinished);
+    thread::sleep(Duration::from_millis(40));
+    let stopped = Instant::now();
+    drop(ticket);
+    ticket = start(6);
+    let interrupted = event(Event::Interrupted);
+    let next = event(Event::Vision);
+    assert!(interrupted >= stopped);
+    assert_eq!(ENCODED.load(Ordering::Relaxed), encoded);
+    println!(
+        "image-text interruption {:?} next vision {:?}",
+        interrupted - stopped,
+        next - stopped
+    );
     event(Event::VisionFinished);
     compare(&cases[6]["query"], &receive(&ticket));
     compare(&cases[7]["image"], &receive(&ticket));

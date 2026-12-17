@@ -58,9 +58,20 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let bytes = fs::read(&self.path).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), self.hash);
-        fs::remove_file(&self.path).unwrap();
+        // Preserve the original test failure if a worker is still holding
+        // this temporary ZIP during unwinding. Never remove a changed file.
+        let cleanup = fs::read(&self.path).and_then(|bytes| {
+            if format!("{:x}", Sha256::digest(bytes)) != self.hash {
+                return Err(std::io::Error::other("Synthetic ZIP changed"));
+            }
+            fs::remove_file(&self.path)
+        });
+        if let Err(error) = cleanup {
+            if !std::thread::panicking() {
+                panic!("Synthetic archive cleanup failed: {error}");
+            }
+            eprintln!("Synthetic archive cleanup failed during unwinding: {error}");
+        }
     }
 }
 #[test]
