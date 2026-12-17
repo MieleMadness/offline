@@ -197,7 +197,7 @@ pub(crate) fn media_reference(source: &str, uri: &str, relative: bool) -> Option
         || raw.starts_with("//") || raw.contains(':') || raw.contains('?') || raw.contains('#')
         || raw.chars().any(char::is_control) { return None; }
     let lower = raw.to_ascii_lowercase();
-    if ![".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov", ".m4v", ".webm", ".3gp", ".3gpp"].iter().any(|ext| lower.ends_with(ext)) {
+    if ![".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".heif", ".mp4", ".mov", ".m4v", ".webm", ".3gp", ".3gpp"].iter().any(|ext| lower.ends_with(ext)) {
         return None;
     }
     let mut segments: Vec<&str> = if relative {

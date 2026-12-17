@@ -4,7 +4,7 @@ import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Image as ImageIcon, ImageOff } from "lucide-react";
-import { imageDataUrl, type ArchiveImageResponse } from "../archive-images";
+import { imageDataUrl, previewFailure, type ArchiveImageResponse } from "../archive-images";
 import { fileName } from "../archive";
 
 /** The active Library owns the verified ZIP token. Source paths and decoded images never persist. */
@@ -44,7 +44,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
         setStatus("loading");
         try {
           const response=await invoke<ArchiveImageResponse>("read_archive_image", {
-            token, member, index:zipIndex??null,
+            token, member, index:zipIndex??null, thumbnail:!!surface,
           });
           if (!active) return;
           if (surface) await drawThumbnail(response,surface,()=>active);
@@ -52,7 +52,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           if (active) setStatus("ready");
         } catch (reason) {
           if (active) {
-            if (String(reason).includes("25-megapixel safety limit")) setFailure("Photo exceeds 25 megapixels");
+            setFailure(previewFailure(reason));
             setStatus("failed");
           }
         }

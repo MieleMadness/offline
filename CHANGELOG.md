@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.60.0 · iPhone photo previews (unreleased)
+
+- Preview compatible HEIC and HEIF still photos from a connected ZIP in the gallery, albums and new post and message links with Windows HEIF and HEVC support.
+- Generate bounded JPEG thumbnails and viewer previews in memory. Keep the original ZIP unchanged and exclude HEIC from JPEG/PNG-only AI paths.
+- Test malformed images, format and dimension limits, player recovery and a generated 12 MP portrait on a codec-equipped Windows host.
+
 ## v0.59.0 · Camera videos and album discovery (unreleased)
 
 - Recognize 3GP and 3GPP in the gallery, albums and new post and message links. Accept additional camera file type markers and extended-size headers. Track playback depends on Windows.

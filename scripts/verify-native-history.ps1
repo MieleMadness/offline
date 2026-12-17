@@ -110,6 +110,12 @@ try {
             $badBytes=[Convert]::FromBase64String('AAAAEGZ0eXAzZ3A2Li4uLgAAAAltb292eAAAAAltZGF0eA==')
             $badClip.Write($badBytes,0,$badBytes.Length)
         } finally { $badClip.Dispose() }
+        # HEIC header with no valid frame. Exercise recovery even without a Windows codec.
+        $broken=$zip.CreateEntry('photos/broken.HEIC').Open()
+        try {
+            $bad=[Convert]::FromBase64String('AAAAGGZ0eXBoZWljAAAAAG1pZjFoZWljAAAAAA==')
+            $broken.Write($bad,0,$bad.Length)
+        } finally { $broken.Dispose() }
         $album=$zip.CreateEntry('photos_and_videos/photo_albums_2.json').Open()
         try {
             $links=[Text.Encoding]::UTF8.GetBytes('{"albums_v2":{"data":[{"album_name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","videos/stored.webm","videos/deflated.webm",{"video":{"uri":"videos/broken.3GP"}},"missing.mp4"]}]}}')

@@ -283,7 +283,7 @@ function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
       sourceToken={sourceToken} onClose={closeViewer} onNavigate={navigatePhoto}/>}
     <p className="soc-soft-caption"><Info size={15} aria-hidden="true"/>
       Photo filenames are indexed in memory while the gallery is open. Each page shows up to {GALLERY_PAGE_SIZE} photo
-      records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP previews are limited to 4 MiB and 25 megapixels.
+      records, and image bytes are loaded separately. Photo previews support JPEG, PNG, GIF, WebP, HEIC and HEIF up to 4 MiB and 25 megapixels. iPhone photos in HEIC or HEIF need Windows HEIF and HEVC support.
       Open a photo to see it at full size or play its animation. Listing an archive does not cryptographically verify its identity.
     </p>
   </>;

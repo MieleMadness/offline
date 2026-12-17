@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**iPhone photo previews (v0.60.0, unreleased).** Connect the original ZIP and open **Photos & videos**. Offline uses Windows HEIF and HEVC support to show compatible HEIC and HEIF stills in the gallery, albums and new post and message links. [Preview limits and compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
+
 **Camera videos and albums (v0.59.0, unreleased).** Reconnect the ZIP to see newly recognized numbered and nested albums, 3GP and 3GPP clips and additional MOV, MP4 and M4V variants. Playback depends on the video tracks and available Windows codecs. Older saved posts and messages keep their original links. [Supported layouts and limits](docs/IMPORT_FORMATS.md#local-video-and-albums).
 
 **Large video playback (v0.58.0, unreleased).** Connect the original ZIP, open **Photos & videos** and choose **Videos** or **Albums**. Clips over 64 MiB through 4 GiB show **Stream** and play directly from the verified ZIP. The same player opens supported video links in posts and messages. No extraction or upload is needed. Seeking can take longer in compressed files, especially when rewinding. Escape closes the player and releases the stream.
@@ -10,7 +12,7 @@
 
 **Videos and albums (v0.56.1, unreleased).** Connect the original ZIP and open **Photos & videos**. Choose **Albums** to find named albums by title or filename, open mixed collections and see missing items. Choose **Videos** to search the entire ZIP for supported filenames. Play clips in a separate viewer with Windows controls, or press Escape to return. New imports also link videos in supported posts and messages. Earlier saved records keep their existing references.
 
-The player reads clips up to 64 MiB in full and requests larger clips in chunks of up to 1 MiB. MP4, M4V, MOV and WebM require a [recognized container and a compatible Windows decoder](docs/IMPORT_FORMATS.md#local-video-and-albums). Playable formats vary by device. No transcoding, HEIC preview or internet streaming is included.
+The player reads clips up to 64 MiB in full and requests larger clips in chunks of up to 1 MiB. MP4, M4V, MOV and WebM require a [recognized container and a compatible Windows decoder](docs/IMPORT_FORMATS.md#local-video-and-albums). Playable formats vary by device. Video transcoding and internet streaming remain outside the player.
 
 **Faster gallery reads (v0.55.0, unreleased).** Indexed photographs reuse the ZIP directory on the verified connection when the archive has up to 16,384 entries and at most 4 MiB from the start of its directory to the end of the file. Larger directories stay on the existing read-on-demand path. The cache holds metadata only and expires with the connection.
 
@@ -130,7 +132,7 @@ The exact Apache 2.0 license text and required model attribution are included in
 | --- | --- |
 | My Timeline | Preview or saved posts, with month groups, year and media filters, saved-post search and source links |
 | Messages | Preview or saved conversations, with date ordering, message search, source links and recognized local images |
-| Photographs | Lazy photo gallery from the selected ZIP (JPEG, PNG, GIF and WebP up to 4 MiB) |
+| Photographs | Lazy photo gallery from the selected ZIP (JPEG, PNG, GIF, WebP and compatible HEIC/HEIF stills up to 4 MiB) |
 | Your Data | Categorized previews of account, advertising, searches, devices, locations and other exported activity |
 | Search library | Keyword search across the preview or saved batches with type and year filters, date ordering, concealed account details and source links |
 | Archive Files | Read-only ZIP inventory for original filenames, sizes and metadata |
@@ -173,7 +175,7 @@ Inside a Messenger conversation, search the thread's own messages, choose a year
 
 ## On-demand photo previews (development preview)
 
-Open **Photos & videos** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF and WebP up to 4 MiB each. No photos are extracted to disk or uploaded. HEIC and some export variations remain unsupported.
+Open **Photos & videos** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF, WebP and compatible HEIC/HEIF stills up to 4 MiB each. No photos are extracted to disk or uploaded. Windows HEIF and HEVC support is required for HEIC previews.
 
 ### Reconnecting photos
 

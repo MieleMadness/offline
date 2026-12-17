@@ -236,6 +236,11 @@ async function run() {
   };
   const mediaHash=await hashMedia();
   const clips=await invoke('open_media_source',{path:mediaPath,expected:mediaHash});
+  const damaged={token:clips,member:'photos/broken.HEIC',index:null};
+  await assert.rejects(invoke('read_archive_image',{...damaged,thumbnail:true}),/HEIC/);
+  await assert.rejects(invoke('read_archive_ai_image',damaged),/JPEG/);
+  assert.equal((await invoke('read_archive_image',{token:clips,member:'photos/test.png',index:0})).mime,'image/png');
+  checks.push('Unreadable HEIC leaves the next photo usable and stays out of AI inference');
   const library=await invoke('discover_media_library',{token:clips});
   assert.equal(library.videos.length,4);
   assert.equal(library.albums.length,1);
