@@ -8,8 +8,8 @@ publish = false
 [dependencies]
 sha2 = "0.10"
 offline = { path = "../../src-tauri", features = ["native-ai-host"] }
-miele-photo-ai-core = { path = "../.open-photo/0.1.4/miele-photo-ai-core", version = "=0.1.0" }
-miele-photo-ai-native = { path = "../.open-photo/0.1.4/miele-photo-ai-native", version = "=0.1.4" }
+miele-photo-ai-core = { path = "../.open-photo/0.1.5/miele-photo-ai-core", version = "=0.1.0" }
+miele-photo-ai-native = { path = "../.open-photo/0.1.5/miele-photo-ai-native", version = "=0.1.5" }
 ort = { version = "=2.0.0-rc.15", features = ["directml"] }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg","png"] }
 

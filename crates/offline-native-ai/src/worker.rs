@@ -263,8 +263,7 @@ fn run(
         };
         debug_assert!(Arc::ptr_eq(&job.owner, &owner));
         #[cfg(test)]
-        let clock = matches!(&job.input, Input::DesktopSearch(..))
-            .then(|| std::cell::Cell::new(Instant::now()));
+        let clock = matches!(&job.input, Input::DesktopSearch(..)).then(batch_tests::phase_clock);
         let check = |_point| {
             #[cfg(test)]
             if let Some(clock) = &clock {
@@ -383,7 +382,8 @@ fn automatic_threads() -> usize {
 fn worker_options(threads: usize) -> Result<super::SessionOptions, String> {
     Ok(super::SessionOptions::new(true, threads)?
         .without_cpu_arena()
-        .with_unpadded_vision())
+        .with_unpadded_vision()
+        .with_balanced_cpu_scheduling())
 }
 
 impl PhotoWorker {

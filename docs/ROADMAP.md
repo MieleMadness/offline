@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · Active CPU use
+
+[Local scheduling and result collection tests](NATIVE_PHOTO_ADAPTER.md) measured lower active CPU use during text calculations with similar overall first-search times. Repeat queries took longer inside the worker. An earlier result check targets that delay. Keep installed responsiveness and representative CPU budgets open.
+
 ## December 16, 2026 · CPU work per photo
 
 [The opt-in worker skips empty vision patches](NATIVE_PHOTO_ADAPTER.md) with shared library 0.1.4. Rankings and vector parity passed locally. Overall CPU work fell in both loaded comparisons. Active utilization varied. Keep installed testing and representative resource limits open.

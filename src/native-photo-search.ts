@@ -20,6 +20,11 @@ export async function nativePhotosEnabled() {
   return reply.kind === "status" && reply.enabled;
 }
 
+// Check for warm results at 200, 450 and 600 ms before backing off.
+// Keep the existing cadence after the first image and during long graphs.
+const initialDelays = [200, 250, 150];
+const progressDelays = [200, 400];
+
 // The worker advances independently. Wait longer while a graph is busy,
 // but let Stop, archive switches and unmount interrupt the timer immediately.
 function waitForPoll(delay: number, signal?: AbortSignal) {
@@ -69,19 +74,18 @@ export async function searchNativePhotos(
     if (cancelled()) return empty;
     let reply = await interruptible({ kind: "start", token, id, query }, signal);
     if (!reply) return empty;
-    let last = -1, delay = 200;
+    let last = -1, unchanged = 0;
     while (reply.kind === "pending") {
       if (id !== reply.id) throw new Error("Photo search changed. Try again.");
       if (cancelled()) return empty;
       if (last !== reply.done) {
         last = reply.done;
-        delay = 200;
+        unchanged = 0;
         progress(last, reply.total);
-      } else {
-        delay = Math.min(800, delay * 2);
       }
       // One outstanding poll, even when a busy desktop delays the reply.
-      await waitForPoll(delay, signal);
+      const delays = last === 0 ? initialDelays : progressDelays;
+      await waitForPoll(delays[unchanged++] ?? 800, signal);
       if (cancelled()) return empty;
       const next = await interruptible({ kind: "poll", token, id }, signal);
       if (!next) return empty;

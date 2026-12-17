@@ -92,15 +92,36 @@ it("cleans up on poll failure without obscuring the error", async () => {
   expect(ipc).toHaveBeenLastCalledWith("native_photo_search", { request: { kind: "cancel", token: "a", id: "job" } });
 });
 
+it.each([
+  [150, 200, 1],
+  [303, 450, 2],
+  [427, 450, 2],
+  [480, 600, 3],
+  [900, 1400, 4],
+])("collects a result ready at %i ms by %i ms using %i polls", async (ready, deadline, polls) => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  ipc.mockResolvedValueOnce(reserved).mockResolvedValueOnce(pending)
+    .mockImplementation(async () => Date.now() - start >= ready ? { kind: "complete", ...result } : pending);
+  const search = searchNativePhotos("a", "green", () => false, vi.fn());
+  await vi.advanceTimersByTimeAsync(deadline - 1);
+  expect(ipc).toHaveBeenCalledTimes(2 + polls - 1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await search).toEqual(result);
+  expect(ipc).toHaveBeenCalledTimes(2 + polls);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("backs off during inference and resumes fast polls when progress advances", async () => {
   vi.useFakeTimers();
-  ipc.mockResolvedValueOnce(reserved).mockResolvedValueOnce(pending).mockResolvedValueOnce(pending).mockResolvedValueOnce(pending)
+  ipc.mockResolvedValueOnce(reserved).mockResolvedValueOnce(pending).mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(pending).mockResolvedValueOnce(pending)
     .mockResolvedValueOnce({ ...pending, done: 1 }).mockResolvedValueOnce({ kind: "complete", ...result });
   const search = searchNativePhotos("a", "green", () => false, vi.fn());
   await vi.advanceTimersByTimeAsync(1399);
-  expect(ipc).toHaveBeenCalledTimes(4);
-  await vi.advanceTimersByTimeAsync(1);
   expect(ipc).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ipc).toHaveBeenCalledTimes(6);
   await vi.advanceTimersByTimeAsync(200);
   expect(await search).toEqual(result);
   expect(vi.getTimerCount()).toBe(0);

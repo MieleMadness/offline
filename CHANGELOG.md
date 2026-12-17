@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Active CPU use in desktop photo search
+
+- Use three threads for text when the optional worker uses four for vision. Keep smaller configurations unchanged. Look for ready search results at 450 ms in addition to the existing early checks.
+
 ## Unreleased · Less padding in photo search
 
 - Skip trailing padding in the optional desktop model while keeping all real image patches. The eight-photo test removed 7.3% of input positions. CPU savings depend on image shape and machine load.

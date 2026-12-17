@@ -78,7 +78,8 @@ fn run_batch(sustained: bool) {
     let threads = std::env::var("OFFLINE_TEST_INTRA_THREADS").ok();
     let padded = std::env::var("OFFLINE_TEST_PADDED").as_deref() == Ok("1");
     let arena = std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1");
-    let worker = if threads.is_some() || padded || arena {
+    let uniform = std::env::var("OFFLINE_TEST_UNIFORM").as_deref() == Ok("1");
+    let worker = if threads.is_some() || padded || arena || uniform {
         let count = threads.map_or_else(automatic_threads, |s| s.parse().unwrap());
         let mut options = crate::SessionOptions::new(true, count).unwrap();
         if !arena {
@@ -87,7 +88,10 @@ fn run_batch(sustained: bool) {
         if !padded {
             options = options.with_unpadded_vision();
         }
-        println!("test settings threads {count} padded {padded} arena {arena}");
+        if !uniform {
+            options = options.with_balanced_cpu_scheduling();
+        }
+        println!("test settings threads {count} padded {padded} arena {arena} uniform {uniform}");
         PhotoWorker::start_with_options(
             sources.clone(),
             token.clone(),
@@ -541,16 +545,40 @@ pub(super) fn observe_interruption(error: &str) {
     }
 }
 
-// Only synthetic test jobs reach this clock. Report intervals without paths,
-// source tokens or query text. The worker starts each request with a fresh clock.
-pub(super) fn measure(clock: &std::cell::Cell<Instant>, point: miele_photo_ai_native::Checkpoint) {
+// Only synthetic test jobs reach this clock. Capture CPU time across all
+// runtime threads. Compare in isolated processes, with any load outside them.
+pub(super) struct PhaseClock {
+    wall: std::cell::Cell<Instant>,
+    #[cfg(windows)]
+    cpu: std::cell::Cell<Duration>,
+}
+
+pub(super) fn phase_clock() -> PhaseClock {
+    PhaseClock {
+        wall: std::cell::Cell::new(Instant::now()),
+        #[cfg(windows)]
+        cpu: std::cell::Cell::new(Duration::ZERO),
+    }
+}
+
+pub(super) fn measure(clock: &PhaseClock, point: miele_photo_ai_native::Checkpoint) {
     use miele_photo_ai_native::Checkpoint::*;
     match point {
         Vision => cancellation_tests::record(cancellation_tests::Event::Vision),
         VisionFinished => cancellation_tests::record(cancellation_tests::Event::VisionFinished),
         _ => {}
     }
+    // Start graph counters at their own checkpoints. Exclude model loading,
+    // disk access, image preparation and time waiting for the next search.
+    #[cfg(windows)]
+    if matches!(point, Query | Vision | ImageText) {
+        clock.cpu.set(process_cpu());
+    }
     let phase = match point {
+        Query | ImageText => {
+            clock.wall.set(Instant::now());
+            return;
+        }
         Ready => "load",
         QueryFinished => "query",
         PrepareImage => "archive and decode",
@@ -560,6 +588,15 @@ pub(super) fn measure(clock: &std::cell::Cell<Instant>, point: miele_photo_ai_na
         _ => return,
     };
     let now = Instant::now();
-    let elapsed = now - clock.replace(now);
+    let elapsed = now - clock.wall.replace(now);
+    #[cfg(windows)]
+    if matches!(point, QueryFinished | VisionFinished | ImageFinished) {
+        let cpu = process_cpu() - clock.cpu.get();
+        println!(
+            "graph {phase} wall {} cpu {} us",
+            elapsed.as_micros(),
+            cpu.as_micros()
+        );
+    }
     println!("phase {phase} {} us", elapsed.as_micros());
 }
