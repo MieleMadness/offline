@@ -237,7 +237,7 @@ async function run() {
   const mediaHash=await hashMedia();
   const clips=await invoke('open_media_source',{path:mediaPath,expected:mediaHash});
   const library=await invoke('discover_media_library',{token:clips});
-  assert.equal(library.videos.length,3);
+  assert.equal(library.videos.length,4);
   assert.equal(library.albums.length,1);
   const [album]=library.albums;
   assert.equal(album.title,'Colors');
@@ -263,7 +263,7 @@ async function run() {
     }
   })()`);
   assert.deepEqual(dimensions,[32,24]);
-  for(const entry of library.videos.slice(1)){
+  for(const entry of library.videos.slice(1,3)){
     assert.ok(entry.bytes>64*1024*1024);
     await assert.rejects(invoke('read_archive_video',{token:clips,member:entry.path,index:entry.zipIndex}),/64 MiB/);
   }
@@ -271,6 +271,7 @@ async function run() {
     const {checkMediaBrowser}=await import('./check-media-browser.mjs');
     await checkMediaBrowser({build,root,evaluate,token:clips});
     checks.push('Stored and compressed WebM over 64 MiB play and seek in both directions');
+    checks.push('Numbered nested album, undecodable phone clip cleanup and successful next playback');
     checks.push('Album cover and item thumbnails, full viewer, video dialog and thumbnail cleanup');
   }
   await invoke('close_media_source',{token:clips});

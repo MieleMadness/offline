@@ -52,6 +52,11 @@ export async function checkMediaBrowser({build,root,evaluate,token}) {
     await wait('MediaQA.button(".soc-photo-full img")?.naturalWidth===2');
     await evaluate('MediaQA.button(".soc-viewer-close").click();true');
     await wait('!MediaQA.button(".soc-viewer-close")');
+    await evaluate(`MediaQA.button('.media-video[title="videos/broken.3GP"]').click();true`);
+    await wait('!!MediaQA.button("dialog [role=alert]")');
+    await wait('!MediaQA.button("dialog video").hasAttribute("src")');
+    await evaluate('MediaQA.button("dialog button").click();true');
+    await wait('!MediaQA.button("dialog")');
     await evaluate('MediaQA.button(".media-video").click();true');
     await wait('MediaQA.button("dialog[open] video")?.videoWidth===32');
     await evaluate('MediaQA.button("dialog button").click();true');

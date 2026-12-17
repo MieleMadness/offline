@@ -3,7 +3,7 @@ import type {ArchiveEntry} from "./archive";
 
 export const VIDEO_LIMIT = 64 * 1024 * 1024;
 export const STREAM_LIMIT = 4 * 1024 * 1024 * 1024;
-export const videoPath = (name:string) => /\.(mp4|m4v|mov|webm)$/i.test(name);
+export const videoPath = (name:string) => /\.(mp4|m4v|mov|webm|3gpp?)$/i.test(name);
 export type Album = {title:string; source:string; items:ArchiveEntry[]; unavailable:number};
 export type MediaLibrary = {videos:ArchiveEntry[]; albums:Album[]; limited:boolean; skippedDocuments:number};
 

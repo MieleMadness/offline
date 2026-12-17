@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Camera videos and albums (v0.59.0, unreleased).** Reconnect the ZIP to see newly recognized numbered and nested albums, 3GP and 3GPP clips and additional MOV, MP4 and M4V variants. Playback depends on the video tracks and available Windows codecs. Older saved posts and messages keep their original links. [Supported layouts and limits](docs/IMPORT_FORMATS.md#local-video-and-albums).
+
 **Large video playback (v0.58.0, unreleased).** Connect the original ZIP, open **Photos & videos** and choose **Videos** or **Albums**. Clips over 64 MiB through 4 GiB show **Stream** and play directly from the verified ZIP. The same player opens supported video links in posts and messages. No extraction or upload is needed. Seeking can take longer in compressed files, especially when rewinding. Escape closes the player and releases the stream.
 
 **Smaller gallery previews (v0.57.0, unreleased).** Photos and album covers now use still thumbnails up to 512 pixels along the longest edge. Offline reads up to two thumbnails at a time and clears previews as they move beyond the visible area and its 320-pixel margin. Open a photo in the gallery for the full resolution or animation. The 4 MiB and 25 megapixel preview limits apply to the original image. The [Windows comparison](docs/ACCEPTANCE.md#thumbnail-memory) covers three pages of different photos.

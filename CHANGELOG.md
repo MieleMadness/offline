@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.59.0 · Camera videos and album discovery (unreleased)
+
+- Recognize 3GP and 3GPP in the gallery, albums and new post and message links. Accept additional camera file type markers and extended-size headers. Track playback depends on Windows.
+- Discover numbered JSON and HTML albums, nested collections and photo or video entries. Fall back to a secondary heading or page title if the main heading is missing.
+- Exercise the Windows player after a damaged phone clip. Keep the same ZIP, size and reference checks.
+
 ## v0.58.0 · Stream large archive videos (unreleased)
 
 - Play supported MP4, M4V, MOV and WebM entries above 64 MiB through 4 GiB in the gallery, albums, timeline and messages. The player uses the connected ZIP without extracting a video or starting a server.

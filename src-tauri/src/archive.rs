@@ -106,7 +106,7 @@ fn classify(path: &str) -> &'static str {
     {
         return "photos";
     }
-    if ["mp4", "mov", "m4v", "avi", "mkv", "webm", "3gp"].contains(&extension) {
+    if ["mp4", "mov", "m4v", "avi", "mkv", "webm", "3gp", "3gpp"].contains(&extension) {
         return "videos";
     }
     if lower.contains("message") || lower.contains("inbox/") || lower.contains("chat") {

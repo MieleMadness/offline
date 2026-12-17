@@ -27,6 +27,8 @@ fn video_kind(path: &str) -> Option<&'static str> {
     match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
         "mp4" => Some("mp4"),
         "m4v" => Some("m4v"),
+        "3gp" => Some("3gp"),
+        "3gpp" => Some("3gpp"),
         "mov" => Some("mov"),
         "webm" => Some("webm"),
         _ => None,
@@ -35,7 +37,9 @@ fn video_kind(path: &str) -> Option<&'static str> {
 
 fn supported_brand(brand: &[u8]) -> bool {
     matches!(brand, b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"mp41" |
-        b"mp42" | b"avc1" | b"M4V " | b"qt  " | b"dash" | b"MSNV")
+        b"mp42" | b"avc1" | b"M4V " | b"qt  " | b"dash" | b"MSNV" |
+        b"3gp4" | b"3gp5" | b"3gp6" | b"3gp7" | b"3gp8" | b"3gp9" |
+        b"XAVC" | b"CAEP" | b"M4VH" | b"M4VP")
 }
 
 // A container check before passing bytes to the browser decoder. Never choose
@@ -47,12 +51,8 @@ fn valid_container(kind: &str, bytes: &[u8]) -> bool {
             && header.windows(7).any(|w| w == b"\x42\x82\x84webm")
             && header.windows(4).any(|w| w == [0x18, 0x53, 0x80, 0x67]);
     }
-    if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
-        return false;
-    }
-    if !supported_brand(&bytes[8..12]) {return false;}
     let (mut rest, mut movie, mut data) = (bytes, false, false);
-    for _ in 0..65_536 {
+    for index in 0..65_536 {
         if rest.is_empty() {
             return movie && data;
         }
@@ -66,6 +66,10 @@ fn valid_container(kind: &str, bytes: &[u8]) -> bool {
             n => (u64::from(n), 8),
         };
         if size < header || size > rest.len() as u64 || (tag == b"ftyp" && size < header + 8) {
+            return false;
+        }
+        // Extended-size file type boxes place the brand after the 64-bit length.
+        if index == 0 && (tag != b"ftyp" || !supported_brand(&rest[header as usize..][..4])) {
             return false;
         }
         movie |= tag == b"moov" && size > header;
@@ -150,10 +154,13 @@ fn album_document(path: &str) -> bool {
         return false;
     };
     matches!(ext, "json" | "html" | "htm")
-        && stem.split('/').any(|p| {
+        && stem.split('/').any(|segment| {
+            let p = segment.rsplit_once('_')
+                .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+                .map_or(segment, |(prefix, _)| prefix);
             matches!(
                 p,
-                "album" | "albums" | "photo_albums" | "your_albums" | "your_photo_albums"
+                "album" | "albums" | "photo_album" | "photo_albums" | "video_albums" | "your_albums" | "your_photo_albums"
             )
         })
 }
@@ -250,6 +257,16 @@ fn add_album<'a, R: Read + Seek>(
     }
 }
 
+fn visible_album_node(node: scraper::ElementRef<'_>) -> bool {
+    !node.ancestors().filter_map(scraper::ElementRef::wrap).any(|parent| {
+        matches!(parent.value().name(), "template" | "object" | "script" | "noscript" | "iframe" | "nav" | "svg")
+    })
+}
+
+fn collection(value: &Value) -> Option<&[Value]> {
+    value.as_array().or_else(|| value.get("data")?.as_array()).map(Vec::as_slice)
+}
+
 fn parse_document<R: Read + Seek>(
     zip: &mut ZipArchive<R>,
     library: &mut Library,
@@ -264,27 +281,29 @@ fn parse_document<R: Read + Seek>(
         let Ok(value) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
             return;
         };
-        let rows = value
-            .as_array()
-            .or_else(|| value.get("albums_v2").and_then(Value::as_array))
-            .or_else(|| value.get("albums").and_then(Value::as_array));
-        let rows = rows.map_or(std::slice::from_ref(&value), Vec::as_slice);
-        for row in rows {
-            let Some(title) = row
-                .get("name")
-                .or_else(|| row.get("title"))
-                .and_then(Value::as_str)
+        let rows = value.as_array().map(Vec::as_slice).or_else(|| {
+            ["albums_v2", "albums_v1", "albums", "photo_albums", "your_photo_albums"]
+                .iter()
+                .find_map(|key| collection(value.get(key)?))
+        });
+        for entry in rows.unwrap_or(std::slice::from_ref(&value)) {
+            let row = entry.get("album").filter(|v| v.is_object()).unwrap_or(entry);
+            let Some(title) = ["name", "title", "album_name"]
+                .iter()
+                .filter_map(|key| row.get(key)?.as_str())
+                .find(|name| !name.trim().is_empty())
             else {
                 continue;
             };
-            let refs = ["photos", "videos", "media"]
+            let refs = ["photos", "videos", "media", "items", "photos_v2", "videos_v2"]
                 .into_iter()
-                .filter_map(|k| row.get(k)?.as_array())
+                .filter_map(|key| collection(row.get(key)?))
                 .flatten()
                 .map(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("uri")?.as_str())
-                        .or_else(|| v.get("media")?.get("uri")?.as_str())
+                    v.as_str().or_else(|| v.get("uri")?.as_str()).or_else(|| {
+                        ["media", "photo", "video"].iter()
+                            .find_map(|key| v.get(key)?.get("uri")?.as_str())
+                    })
                 });
             add_album(zip, library, budget, path, title, refs, false);
             if budget.remaining == 0 || library.albums.len() >= MAX_ALBUMS {
@@ -293,25 +312,18 @@ fn parse_document<R: Read + Seek>(
         }
     } else {
         let dom = Html::parse_document(text);
-        let heading = Selector::parse("h1").unwrap();
+        let headings = ["h1", "h2", "title"].map(|s| Selector::parse(s).unwrap());
         let media = Selector::parse("img[src], video[src], video > source[src]").unwrap();
-        let Some(header) = dom.select(&heading).next() else {
+        let Some(title) = headings.iter().find_map(|selector| {
+            dom.select(selector)
+                .filter(|node| visible_album_node(*node))
+                .map(|node| node.text().collect::<String>())
+                .find(|text| !text.trim().is_empty())
+        }) else {
             return;
         };
-        let title = header.text().collect::<String>();
-        let refs = dom
-            .select(&media)
-            .filter(|node| {
-                !node
-                    .ancestors()
-                    .filter_map(scraper::ElementRef::wrap)
-                    .any(|parent| {
-                        matches!(
-                            parent.value().name(),
-                            "template" | "object" | "script" | "noscript" | "iframe" | "nav"
-                        )
-                    })
-            })
+        let refs = dom.select(&media)
+            .filter(|node| visible_album_node(*node))
             .map(|node| node.attr("src"));
         add_album(zip, library, budget, path, &title, refs, true);
     }
@@ -455,6 +467,41 @@ mod tests {
         }
         assert!(!valid_container("mp4", b"\xff\xff\xff\xffftypisom...."));
         assert!(!valid_container("webm", b"\x1a\x45\xdf\xa3garbage"));
+    }
+
+    #[test]
+    fn camera_brands_require_complete_boxes() {
+        for brand in [b"3gp6", b"XAVC", b"CAEP", b"M4VH", b"M4VP"] {
+            let mut bytes = MP4.to_vec();
+            bytes[8..12].copy_from_slice(brand);
+            assert!(valid_container("3gp", &bytes));
+            assert!(!valid_container("3gp", &bytes[..25]));
+        }
+        let mut bytes = b"\0\0\0\x01ftyp\0\0\0\0\0\0\0\x18qt  ....".to_vec();
+        bytes.extend_from_slice(&MP4[16..]);
+        assert!(valid_container("mov", &bytes));
+        bytes[16..20].copy_from_slice(b"heic");
+        assert!(!valid_container("mov", &bytes));
+    }
+
+    #[test]
+    fn album_variants_preserve_order_and_skip_navigation() {
+        let mut source = zip(&[
+            ("p.JPG", b"img"), ("v.3GP", MP4), ("b.3gpp", MP4),
+            ("your_photo_albums_12.json", br#"{"albums_v1":{"data":[{"album":{"album_name":"Trip","items":{"data":[{"video":{"uri":"v.3GP"}},{"photo":{"uri":"p.JPG"}},"p.JPG","../p.JPG","https://example.com/v.3GP"]}}},{"name":" ","title":"More","videos_v2":["b.3gpp"]}]}}"#),
+            ("photo_album_1.htm", br#"<title>Site</title><nav><h1>Menu</h1><img src="p.JPG"></nav><h2>Trip</h2><video src="v.3GP">"#),
+            ("video_albums/index.html", br#"<title>Movies</title><video><source src="../b.3gpp"></video>"#),
+            ("albums_extra.json", br#"{"title":"Other","photos":["p.JPG"]}"#),
+        ]);
+        let list = catalog(&mut source).unwrap();
+        assert_eq!(list.videos.len(), 2);
+        assert_eq!(list.albums.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Trip", "More", "Trip", "Movies"]);
+        let trip = &list.albums[0];
+        assert_eq!(trip.items[0].path, "v.3GP");
+        assert_eq!(trip.items[1].path, "p.JPG");
+        assert_eq!((trip.items.len(), trip.unavailable), (2, 2));
+        assert_eq!(list.albums[2].items.len(), 1);
+        assert_eq!(video(&mut source, "v.3GP", None).unwrap(), MP4);
     }
 
     #[test]

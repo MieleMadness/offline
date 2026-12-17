@@ -629,7 +629,7 @@ mod tests {
                     assert!(resp.body().is_empty());
                 },
             );
-            let bytes = b"\0\0\0\x10ftypisom....\0\0\0\x09mdatx\0\0\0\x09moovx";
+            let bytes = b"\0\0\0\x10ftyp3gp6....\0\0\0\x09mdatx\0\0\0\x09moovx";
             fixture(method, bytes, |sources, token, mut info| {
                 let source = sources.source(token).unwrap();
                 let id = install(&source, info).unwrap();

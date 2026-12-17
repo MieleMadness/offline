@@ -316,3 +316,9 @@ The Windows milestone job now generates fictional HTML/JSON ZIPs locally and run
 3. Test a ZIP containing JPEG, PNG, GIF, WebP, invalid headers, a 25MP+ PNG, a 4MiB+ JPEG and a mismatch between directory index and member name. Only safe JPEG/PNG should reach the in-app model; the others must fail closed or be explicitly skipped.
 4. Search an archive containing 5,125 synthetic photos: the current embedded path is **bounded to 24 images from the first 250 candidate entries**, not the whole library. Verify progress counts, cancellation, repeated-query behavior, CPU/GPU fallback and memory use.
 5. Verify the Ollama fallback still handles eight images when no approved packaged model exists, and plain keyword search works with no AI installed.
+
+## Camera video and album compatibility
+
+The isolated Windows workspace test opens a numbered album with an albums_v2 data array. A broken 3GP file has valid outer boxes and no playable track. Require a visible alert and a detached video source, then close it and play the WebM in the same album. Check that the missing count stays at one and the archive hash is unchanged.
+
+For a local compatibility check use a synthetic, silent 480-pixel-wide H.264 MP4 with a standard leading ftyp box. Copy it five times and change only the four major-brand bytes at offset 8 to 3gp6 (.3gp), 3gp5 (.3gpp), qt followed by two spaces (.MOV), M4VH (.M4V) and XAVC (.MP4). Include all five in a numbered mixed album. Open each in the Windows player, require the correct video width and advancing playback time, and close before opening the next. This isolates container recognition. Actual device files, audio tracks, orientation metadata and non-H.264 codecs need separate tests.

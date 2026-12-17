@@ -104,9 +104,15 @@ try {
                 } finally { $long.Dispose() }
             }
         }
-        $album=$zip.CreateEntry('photos_and_videos/album/0.json').Open()
+        # Complete container boundaries, but no decodable tracks.
+        $badClip=$zip.CreateEntry('videos/broken.3GP').Open()
         try {
-            $links=[Text.Encoding]::UTF8.GetBytes('{"name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","videos/stored.webm","videos/deflated.webm","missing.mp4"]}')
+            $badBytes=[Convert]::FromBase64String('AAAAEGZ0eXAzZ3A2Li4uLgAAAAltb292eAAAAAltZGF0eA==')
+            $badClip.Write($badBytes,0,$badBytes.Length)
+        } finally { $badClip.Dispose() }
+        $album=$zip.CreateEntry('photos_and_videos/photo_albums_2.json').Open()
+        try {
+            $links=[Text.Encoding]::UTF8.GetBytes('{"albums_v2":{"data":[{"album_name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","videos/stored.webm","videos/deflated.webm",{"video":{"uri":"videos/broken.3GP"}},"missing.mp4"]}]}}')
             $album.Write($links,0,$links.Length)
         } finally { $album.Dispose() }
     } finally { $zip.Dispose() }
