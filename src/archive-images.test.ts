@@ -29,6 +29,9 @@ describe("archive photo preview safety", () => {
   expect(previewLimit("IMG_1.HEIF")).toBe(16*1024*1024);
   expect(previewLimit("IMG_1.HEIC.jpg")).toBe(4*1024*1024);
   expect(motionFor("a/i.HEIC","a/i.MoV")).toBe("a/i.MoV");
+  expect(motionFor("a/i.HEIC","renamed/v.mov",true)).toBe("renamed/v.mov");
+  expect(motionFor("a/i.HEIC","../v.mov",true)).toBeUndefined();
+  expect(motionFor("a/i.HEIC","https://x/v.mov",true)).toBeUndefined();
   for(const clip of ["b/i.mov","a/I.mov","a/i.mp4","a/i.mov.exe","../a/i.mov","https://a/i.mov"])
     expect(motionFor("a/i.heic",clip)).toBeUndefined();
  });

@@ -33,6 +33,16 @@ fn preview_dimensions(w: u32, h: u32, thumbnail: bool) -> Result<(u32, u32), Str
     Ok((scale(w), scale(h)))
 }
 
+pub(super) fn usable_thumbnail(w: u32, h: u32, width: u32, height: u32) -> bool {
+    (160..=512).contains(&w.max(h))
+        && w.min(h) > 0
+        && width.max(height) > 512
+        && w <= width
+        && h <= height
+        && (w as u64 * height as u64).abs_diff(h as u64 * width as u64)
+            <= u64::from(width.max(height)) * 2
+}
+
 pub(super) fn preview(bytes: &[u8], thumbnail: bool) -> Result<Vec<u8>, String> {
     if bytes.len() as u64 > MAX_SOURCE || !still_image(bytes) {
         return Err("Unsupported HEIC still image.".into());
@@ -100,7 +110,7 @@ mod native {
         Ok(bytes)
     }
 
-    fn open(bytes: &[u8]) -> windows::core::Result<BitmapDecoder> {
+    fn open(bytes: &[u8], id: windows::core::GUID) -> windows::core::Result<BitmapDecoder> {
         let input = InMemoryRandomAccessStream::new()?;
         let writer = DataWriter::new()?;
         writer.WriteBytes(bytes)?;
@@ -109,7 +119,7 @@ mod native {
             return Err(windows::core::Error::empty());
         }
         input.Seek(0)?;
-        BitmapDecoder::CreateWithIdAsync(BitmapDecoder::HeifDecoderId()?, &input)?.join()
+        BitmapDecoder::CreateWithIdAsync(id, &input)?.join()
     }
 
     fn jpeg(decoder: &BitmapDecoder, w: u32, h: u32) -> windows::core::Result<Vec<u8>> {
@@ -133,12 +143,54 @@ mod native {
         contents(&output)
     }
 
+    // Use an embedded Windows thumbnail only when it matches the primary
+    // frame's orientation and aspect. Re-encode it before crossing IPC.
+    fn embedded(decoder: &BitmapDecoder) -> windows::core::Result<Option<Vec<u8>>> {
+        let stream = decoder.GetThumbnailAsync()?.join()?;
+        if stream.Size()? > 512 * 1024 {
+            return Ok(None);
+        }
+        let small =
+            BitmapDecoder::CreateWithIdAsync(BitmapDecoder::JpegDecoderId()?, &stream)?.join()?;
+        small_preview(decoder, &small)
+    }
+
+    fn small_preview(
+        decoder: &BitmapDecoder,
+        small: &BitmapDecoder,
+    ) -> windows::core::Result<Option<Vec<u8>>> {
+        let w = small.OrientedPixelWidth()?;
+        let h = small.OrientedPixelHeight()?;
+        let width = decoder.OrientedPixelWidth()?;
+        let height = decoder.OrientedPixelHeight()?;
+        if !super::usable_thumbnail(w, h, width, height) {
+            return Ok(None);
+        }
+        let bytes = jpeg(small, small.PixelWidth()?, small.PixelHeight()?)?;
+        Ok((!bytes.is_empty()).then_some(bytes))
+    }
+
     pub(super) fn convert(bytes: &[u8], thumbnail: bool) -> Result<Vec<u8>, String> {
         let _apartment = Apartment::enter().map_err(|_| CODEC)?;
-        let decoder = open(bytes).map_err(|_| CODEC)?;
+        let decoder = BitmapDecoder::HeifDecoderId()
+            .and_then(|id| open(bytes, id))
+            .map_err(|_| CODEC)?;
         let w = decoder.PixelWidth().map_err(|_| CODEC)?;
         let h = decoder.PixelHeight().map_err(|_| CODEC)?;
         let (w, h) = preview_dimensions(w, h, thumbnail)?;
+        if thumbnail {
+            if let Some(jpg) = crate::media::live_photo::embedded_jpeg(bytes) {
+                if let Ok(Some(data)) = BitmapDecoder::JpegDecoderId()
+                    .and_then(|id| open(jpg, id))
+                    .and_then(|small| small_preview(&decoder, &small))
+                {
+                    return Ok(data);
+                }
+            }
+            if let Ok(Some(data)) = embedded(&decoder) {
+                return Ok(data);
+            }
+        }
         let bytes = jpeg(&decoder, w, h).map_err(|_| CODEC)?;
         if bytes.is_empty() {
             return Err("HEIC preview exceeds 4 MiB.".into());
@@ -190,6 +242,7 @@ mod native {
                 "photos/IMG_0123.HEIC",
                 Some(0),
                 thumbnail,
+                None,
             )
             .unwrap();
             assert_eq!(response.mime, "image/jpeg");

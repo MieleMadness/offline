@@ -334,3 +334,9 @@ In a synthetic album include both .HEIC and .heif stills. Open the portrait, ret
 Pair a generated IMG_1001.HEIC and IMG_1001.MOV in one folder. Keep another still unpaired. From the album, check the badge, open the still and play the matching video. Escape must return focus to the matching video button without closing the photo. Check that a differently named clip, a different folder and ambiguous MOV extensions do not match. Confirm both originals stay accessible and the ZIP hash stays unchanged.
 
 Compare the first thumbnail request to repeated reads with the same verified token, member and index. A different index must still fail. After closing the source, the previous request must fail even if the thumbnail was cached. Check the cache byte budget and least-recently-used eviction with the Rust suite.
+
+## Renamed Live Photos and first thumbnail reads
+
+Use a generated HEIC with a 6048 × 8064 grid, Apple MakerNote tag 17 and a 384 × 512 EXIF JPEG. Give a synthetic H.264 MOV in another folder the same UUID in its QuickTime content identifier and an unrelated filename. Require **Live Photo**, successful playback and focus return to **Play Live Photo** after Escape. Check the verified archive hash before and after. Keep the same-name test without identifiers as a separate **Possible Live Photo** case.
+
+Compare against the same primary pixels without an embedded preview. Alternate the read order on fresh connections. Measure through the native thumbnail response and verify that the full viewer still displays a 3072 × 4096 preview. Check duplicate MOV identifiers, invalid item offsets, truncated metadata and mismatched aspect ratios in the Rust suite.

@@ -144,6 +144,7 @@ pub(crate) struct VerifiedSource {
 
 struct MediaFile {
     thumbnails: crate::media::Thumbnails,
+    motion: crate::media::live_photo::MotionIndex,
     file: File,
     directory: Option<zip::ZipArchive<File>>,
 }
@@ -205,13 +206,20 @@ impl VerifiedSource {
 
     // Serialize cache lookup and population with reads on this verified handle.
     // access() checks revocation before and after a hit, just like a ZIP read.
-    pub(crate) async fn read_heic_thumbnail(
-        self: &Arc<Self>, path: String, index: Option<usize>,
+    pub(crate) async fn read_photo(
+        self: &Arc<Self>, path: String, index: Option<usize>, thumbnail: bool, cache: bool,
     ) -> Result<crate::media::ArchiveImage, String> {
         self.access(move |state| {
-            if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
-            let image = state.with_directory(|zip| crate::media::read_preview(zip, &path, index, true))?;
-            state.thumbnails.insert(path, index, &image);
+            if cache {
+                if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
+            }
+            let mut motion = std::mem::take(&mut state.motion);
+            let result = state.with_directory(|zip| {
+                crate::media::read_preview(zip, &path, index, thumbnail, Some(&mut motion))
+            });
+            state.motion = motion;
+            let image = result?;
+            if cache { state.thumbnails.insert(path, index, &image); }
             Ok(image)
         }).await
     }
@@ -257,7 +265,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            video: Mutex::new(None), file: Mutex::new(MediaFile {thumbnails: Default::default(), file, directory: None}), closed: AtomicBool::new(false),
+            video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory: None}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -478,7 +486,7 @@ mod tests {
                 .compression_method(zip::CompressionMethod::Stored)).unwrap();
         }
         drop(writer.finish().unwrap());
-        let mut state = MediaFile {thumbnails: Default::default(), file:File::open(&path).unwrap(), directory:None};
+        let mut state = MediaFile {motion: Default::default(), thumbnails: Default::default(), file:File::open(&path).unwrap(), directory:None};
         assert_eq!(state.with_directory(|zip| Ok(zip.len())).unwrap(), MAX_REUSED_ENTRIES+1);
         assert!(state.directory.is_none());
         drop(state);
