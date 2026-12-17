@@ -1,5 +1,33 @@
 # Offline — Product Roadmap
 
+## Current plan · December 16, 2026
+
+Work from the [verified 0.52.2 build](https://github.com/MieleMadness/offline/actions/runs/49710783424). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
+
+| Priority | Goal | Next acceptance checks |
+| --- | --- | --- |
+| 05 | [Import compatibility](IMPORT_FORMATS.md) · [#6](https://github.com/MieleMadness/offline/issues/6), [#10](https://github.com/MieleMadness/offline/issues/10) | Compare HTML and JSON layouts, Unicode, dates and split threads in preview and saved history. Explain skipped records and preserve original sources. Keep separate ZIP reconciliation in 10. |
+| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Browse albums, run a keyboard-friendly slideshow and improve thumbnails. Validate local video and HEIC decoding within resource limits before enabling playback or preview. |
+| 07 | Memories | Rediscover dated posts with On This Day, a memory calendar, life timeline and yearly highlights. Link back to originals and skip uncertain dates. |
+| 08 | Favorites and collections | Save posts, photos and conversations privately. Verify isolation, reopen, backup, restore, removal and named collections without altering the ZIP. |
+| 09 | Advanced search | Combine dates, people, places, media and text. Save searches privately. |
+| 10 | Multiple archives | Add later exports with source tracking, reversible duplicate decisions and an archive health center for missing media, storage and gaps. |
+| 11 | People | Extend encrypted face indexing to the library with corrections and links to source photos. |
+| 12 | Messenger and selective export | Improve large threads and attachments. Let owners preview and export selected conversations and memories. |
+| 13 | Understand Your Data | Explain exported advertising, tracking, searches, devices and account activity with field-level sources. |
+| 14 | [Family profiles](https://github.com/MieleMadness/offline/issues/9) | Verify profile isolation, authentication and recovery. Enforce privacy throughout earlier work. |
+| 15 | [Family Memories](https://github.com/MieleMadness/offline/issues/11) | Require explicit selection and revocation after isolation tests pass. Keep messages private. |
+| 16 | Local AI discovery | Verify offline natural-language retrieval and restart on approved local models. Explore relationship history using supported records only. |
+| 17 | [Accessibility and polish](https://github.com/MieleMadness/offline/issues/7) | Audit keyboard navigation, focus, contrast, window sizes and contextual help across the app. |
+
+Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github.com/MieleMadness/offline/issues/3) and [index coverage](https://github.com/MieleMadness/offline/issues/2) as formats expand.
+
+## On hold · December 16, 2026
+
+- Validate additional creator engagement fields against consented, anonymized exports. Continue to show only metrics present in the archive.
+- Test whole-machine memory pressure and sudden Windows power loss during catalog and vault writes in a disposable VM.
+- Decide on an application license and prepare for public distribution. The [release requirements](RELEASE.md) still apply.
+
 ## 04 · Resumable history imports · v0.52.2 (unreleased)
 
 Built on [verified 0.51.0](https://github.com/MieleMadness/offline/actions/runs/49216419141) from [restore storage](https://github.com/MieleMadness/offline/pull/61). See [using Saved history](HISTORY_IMPORT_COORDINATOR.md#using-saved-history).
@@ -12,7 +40,6 @@ Built on [verified 0.51.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Open populated profiles on a dashboard with separate preview and saved totals, monthly activity, direct conversation and timeline links, connected photos and session-only recent shortcuts.
 - [x] Compare paired HTML, JSON and mixed exports for the same fictional account. Check Unicode, missing dates, repeated content across files and provenance before reconciling duplicates.
 - [x] Show [explicit post engagement](IMPORT_FORMATS.md#post-engagement-and-account-activity) for preview and saved records with coverage and highest values. Separate profile activity from post metrics.
-- [ ] Validate additional creator export layouts with consented, anonymized examples. Keep missing metrics unknown.
 - [x] [Design duplicate review](DUPLICATE_REVIEW.md) with source-by-source comparison, intentional repeats and unchanged dashboard totals.
 - [x] Implement [read-only duplicate review](DUPLICATE_REVIEW.md) for saved posts and messages. Keep every original occurrence, compare engagement and restore the exact source on return. Dismissals last only for the open review.
 - [x] [Verify interrupted imports](HISTORY_IMPORT_COORDINATOR.md#recovering-an-interrupted-import) with strict vault writes and whole-checkpoint validation. Exit the isolated Windows host during batch two and resume at record 501.
@@ -30,7 +57,6 @@ Built on [verified 0.51.0](https://github.com/MieleMadness/offline/actions/runs/
 - [x] Raise streamed capacity to 384 MiB, reuse snapshot reads and reconstruct older receipt counters in four-page windows.
 - [x] Add [constrained recovery checks](HISTORY_BACKUPS.md#constrained-memory-checks) for the renderer heap and a dedicated NTFS restore drive with a bounded space reservation.
 - [x] Recover a 495.9 MiB backup and verify 90,000 unique posts after simulated catalog loss with a 224 MiB renderer heap ceiling.
-- [ ] Verify physical memory pressure across all processes and abrupt OS power loss across catalog and vault writes in a disposable VM.
 
 ### Windows verification for 0.44.0
 
