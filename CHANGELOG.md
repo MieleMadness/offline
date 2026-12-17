@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.54.0 · Rediscover your archive (unreleased)
+
+- Count unreadable post and Messenger files in preview warnings. Apply the correct preview limits to alternate layouts. Support additional HTML cards, day-first English dates and machine timestamps.
+- Filter photographs by exact exported folder. Play a timed slideshow that pauses on manual navigation or loss of focus. Load people tools when the gallery opens.
+- Link to previous anniversaries and monthly first posts from the dashboard for both preview and saved batches.
+- Keep up to 500 post, chat and photograph favorites per encrypted archive, each with an optional collection name. Preserve them through backup and restore. Warn before replacing the library.
+- Check profile switching, reopening, removal and encrypted backup recovery with generated data.
+
 ## v0.53.0 · Import compatibility (unreleased)
 
 - Read additional post filenames and JSON wrappers, unnumbered Messenger pages, string participant names and timezone-qualified timestamps. Preserve the original ZIP and source ordinals.

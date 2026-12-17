@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseBackup, recoveredProfileName, requireSessionPreviewConfirmation, serializeBackup, validateRecoveredArchive } from "./backup";
+import {toggleFavorite} from "./favorites";
 import { deriveKey, seal, unseal } from "./vault";
 import { PROFILE_COLORS, type FamilyProfile } from "./profiles";
 import type { ImportedArchive } from "./social-model";
@@ -16,6 +17,21 @@ const archive: ImportedArchive = {
 };
 
 describe("portable encrypted backup recovery", () => {
+  it("binds favorites to the archive and rejects duplicate, unsafe or out-of-range links",()=>{
+    const sourceSha256="a".repeat(64);
+    const target={kind:"photo" as const,key:"photos/fictional.png",label:"Trip"};
+    const items=toggleFavorite([],target);
+    expect(toggleFavorite(items,target)).toEqual([]);
+    const copy={...archive,sourceSha256,favorites:{sourceSha256,items}};
+    validateRecoveredArchive(copy);
+    expect(()=>validateRecoveredArchive({...copy,sourceSha256:"c".repeat(64)})).toThrow();
+    for(const bad of [items.concat(items),Array(501).fill(items[0]),...[{key:"../photo.png"},{key:"https://test/photo.png"},
+      {kind:"post",key:"1"},{kind:"savedPost",key:"0/500"},{kind:"chat",key:"missing"},{collection:"x".repeat(61)}]
+      .map(change=>[{...items[0],...change}])]) {
+      expect(()=>validateRecoveredArchive({...copy,favorites:{sourceSha256,items:bad}})).toThrow();
+    }
+  });
+
   it("validates optional engagement from a recovered preview",()=>{
     const copy=structuredClone(archive);
     copy.social.posts[0]!.engagement={likes:0, views:199};
@@ -27,7 +43,12 @@ describe("portable encrypted backup recovery", () => {
   it("round-trips the protected snapshot without including plaintext social content", async () => {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const key = await deriveKey("synthetic secret", salt);
-    const snapshot = { ...(await seal(profile.id, archive, key, salt)), credential: "passphrase" as const };
+    const sourceSha256="b".repeat(64);
+    const saved:ImportedArchive={...archive,sourceSha256,favorites:{sourceSha256,items:[
+      {kind:"post",key:"0",label:"A private synthetic memory",collection:"Secret outings"},
+      {kind:"photo",key:"photos/lake.jpg",label:"lake.jpg",collection:"Secret outings"},
+    ]}};
+    const snapshot = { ...(await seal(profile.id, saved, key, salt)), credential: "passphrase" as const };
     const contents = serializeBackup(profile, snapshot);
     expect(JSON.parse(contents).version).toBe(2);
     expect(contents).not.toContain("A private synthetic memory");
@@ -38,7 +59,9 @@ describe("portable encrypted backup recovery", () => {
     const restoredKey = await deriveKey("synthetic secret", restored.snapshot.salt);
     const decoded = await unseal(profile.id, restored.snapshot, restoredKey);
     validateRecoveredArchive(decoded);
-    expect(decoded).toEqual(archive);
+    expect(contents).not.toContain("Secret outings");
+    expect(contents).not.toContain("lake.jpg");
+    expect(decoded).toEqual(saved);
     await expect(unseal("other-profile-123", restored.snapshot, restoredKey)).rejects.toThrow();
   });
 

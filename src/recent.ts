@@ -12,7 +12,7 @@ export type Visit =
   | {view: "feed"; year: string; mediaOnly: boolean; query: string; saved?: TimelineBookmark; previewIndex?: number}
   | {view: "messages"; id: string; title: string; query: string; saved?: MessageBookmark; filters?: ChatFilters}
   | {view: "search"; filter: PreviewSearchKind; year: string; query: string; saved?: SearchBookmark}
-  | {view: "photos"; page: number; query: string};
+  | {view: "photos"; folder?: string; page: number; query: string};
 
 export function remember(previous: Visit[], visit: Visit) {
   return [visit, ...previous.filter(item => item.view !== visit.view ||

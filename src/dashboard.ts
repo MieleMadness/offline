@@ -1,3 +1,4 @@
+import {rememberDate, type Calendar, type Memory} from "./memories";
 import { countPost, engagementSummary, isInteraction, type PostLocation } from "./engagement";
 import { savedTimestamp, scanSaved, type Progress, type SavedReader } from "./saved-pages";
 import { savedConversationFolder } from "./saved-conversations";
@@ -5,7 +6,7 @@ import { readablePost, readableMessage, readableRecord } from "./import-health";
 import type { SocialArchive } from "./social-model";
 
 export interface Counts { posts: number; messages: number }
-export interface Year extends Counts { year: string; months: Counts[] }
+export interface Year extends Counts { year: string; months: Counts[]; highlights: (Memory | undefined)[] }
 interface Thread { id: string; title: string; count: number }
 
 function counts(): Counts { return {posts: 0, messages: 0}; }
@@ -13,6 +14,8 @@ function counts(): Counts { return {posts: 0, messages: 0}; }
 // Retain calendar totals and thread labels only. Account fields, message bodies
 // and attachments never enter the dashboard, even during a saved scan.
 function collector() {
+  const calendar:Calendar = new Map();
+  const today = new Date();
   const years = new Map<string, Year>();
   const threads = new Map<string, Thread>();
   const total = counts(), undated = counts();
@@ -27,7 +30,7 @@ function collector() {
     const year = String(date.getFullYear());
     let entry = years.get(year);
     if (!entry) {
-      entry = {year, ...counts(), months: Array.from({length: 12}, counts)};
+      entry = {year, ...counts(), months: Array.from({length: 12}, counts), highlights: Array(12).fill(undefined)};
       years.set(year, entry);
     }
     entry[kind]++;
@@ -37,6 +40,15 @@ function collector() {
     post(timestamp: unknown, values: unknown, location: PostLocation) {
       const date = savedTimestamp(timestamp);
       add("posts", date);
+      rememberDate(calendar, date, location, today);
+      if (date !== null) {
+        const local = new Date(date*1000);
+        const highlights = years.get(String(local.getFullYear()))!.highlights;
+        const month = local.getMonth();
+        if (!highlights[month] || date < highlights[month].timestamp) {
+          highlights[month] = {timestamp:date,location};
+        }
+      }
       countPost(engagement, values, date, location);
     },
     account(category: unknown, record: unknown) {
@@ -55,7 +67,7 @@ function collector() {
         ? title.trim().slice(0,120) : "Conversation"});
     },
     finish() {
-      return {total, engagement, records, first, last, undated, ungrouped, conversations: threads.size,
+      return {calendar, total, engagement, records, first, last, undated, ungrouped, conversations: threads.size,
         years: [...years.values()].sort((a,b) => Number(a.year) - Number(b.year)),
         top: [...threads.values()].sort((a,b) => b.count - a.count).slice(0,4)};
     },

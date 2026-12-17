@@ -35,6 +35,8 @@ describe("profile dashboard",()=>{
     const stats = previewStats(archive.social);
     expect(stats).toMatchObject({first:earlier,last:when,records:1,conversations:5,
       total:{posts:2,messages:15}, undated:{posts:1,messages:0}});
+    expect(stats.years.find(y=>y.year==="2024")?.highlights[0]).toEqual({timestamp:when,location:0});
+    expect(stats.calendar.get(101)?.[0]?.location).toBe(0);
     expect(stats.years.map(y=>y.year)).toEqual(["2023","2024"]);
     expect(stats.years[0]?.months[11]).toEqual({messages:5,posts:0});
     expect(stats.years[1]?.months[0]).toEqual({messages:10,posts:1});

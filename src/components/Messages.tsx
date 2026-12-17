@@ -1,3 +1,4 @@
+import {FavoriteButton} from "./Favorites";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CalendarDays, ChevronDown, Image as ImageIcon, LockKeyhole, MessageCircle, MessagesSquare, Search, SlidersHorizontal, X } from "lucide-react";
 import { RecentContext, useVisit } from "../recent";
@@ -116,6 +117,7 @@ function ConversationPane({ current, query, sourceZip }: {
     <header className="soc-chat-top"><Avatar name={current.title}/>
       <div><strong>{current.title}</strong><span>{current.participants.length
         ? current.participants.join(", ") : "Participants not included"}</span></div>
+      <FavoriteButton target={{kind:"chat",key:current.id,label:current.title || "Conversation"}}/>
       <span className="soc-chat-count">{formatNumber(current.messages.length)} messages</span>
     </header>
     <div className="soc-chat-filters" role="group" aria-label="Filter messages in this conversation">

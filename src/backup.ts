@@ -1,3 +1,4 @@
+import {validateFavorites} from "./favorites";
 import { isInteraction, validEngagement } from "./engagement";
 import { SECTION_IDS } from "./archive";
 import { PROFILE_COLORS, cleanProfileName, type FamilyProfile, type ProfileColor } from "./profiles";
@@ -185,6 +186,7 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
       || typeof social.formatHint !== "string" || !isStringArray(social.warnings)) {
     throw new Error("The decrypted backup contains unsupported social data.");
   }
+  if (root.favorites !== undefined) validateFavorites(root.favorites, value as ImportedArchive);
   // Older backups may omit the index and the media path lists.
   if (root.imageIndex !== undefined) validateImageIndex(root.imageIndex, root.sourceSha256);
   validateTextIndexes(root.textIndex, root.textCheckpoint, root.sourceSha256);

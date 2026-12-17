@@ -2,6 +2,12 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Rediscover your archive (v0.54.0, unreleased).** In **Photographs**, choose a folder from the current page to see matching files throughout the connected ZIP. Open a picture to start a slideshow. Arrow keys step manually and pause playback. Escape closes the viewer. Folder names come from the ZIP and may differ from album titles.
+
+The **Dashboard** offers past posts by calendar date and year. Choose an activity year to open the first post from a month. The memory calendar selects the latest post per anniversary for up to six previous years. It uses local dates and skips undated posts.
+
+Unlock an encrypted profile with a verified source fingerprint to bookmark posts, conversations and photos. Open **Favorites and collections** on the dashboard, choose **Organize**, enter a name and save. Clear the name to leave the item only in Favorites. Click the bookmark again to remove it. Each of up to 500 favorites belongs to one optional collection. The list is included in encrypted backups. Photos require reconnecting the original ZIP. Replacing the archive removes its favorites, so back up first.
+
 **Import compatibility (v0.53.0, unreleased).** New imports recognize more [post and Messenger layouts](docs/IMPORT_FORMATS.md#additional-layouts) and explicit time zones in JSON. Existing saved records stay as imported. Keep this version or later to resume a new import.
 
 **Larger saved histories (v0.52.2, unreleased).** Streamed backups now support up to 384 MiB of encrypted workspace data and 4,096 batches. Keep this version or later for backups above the old 256 MiB budget. [Capacity and recovery checks](docs/HISTORY_BACKUPS.md#constrained-memory-checks).

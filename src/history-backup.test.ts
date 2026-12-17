@@ -42,6 +42,25 @@ async function raw(store: string): Promise<unknown[]> {
 }
 
 describe("authenticated complete history recovery", () => {
+  it("preserves encrypted favorites and the resumable history when the snapshot changes",async()=>{
+    const {key,snapshot,store,checkpoint}=await setup();
+    const items=[{kind:"photo" as const,key:"albums/fictional.png",label:"Favorite lake",collection:"Family outings"}];
+    const updated={...archive,favorites:{sourceSha256:digest,items}};
+    const next={...await seal(profile.id,updated,key,snapshot.salt,snapshot.epoch),credential:snapshot.credential};
+    await saveSnapshot(profile.id,next,snapshot.revision);
+    await expect(store.checkpoint()).rejects.toThrow();
+    const content=await prepareWorkspaceBackup(profile,next,key);
+    expect(content).not.toContain("Family outings");
+    expect(content).not.toContain("Favorite lake");
+    const recovered=await openWorkspaceBackup(parseBackup(content),key);
+    await deleteSnapshot(profile.id,next.revision);
+    await restoreRecoveredWorkspace(profile.id,recovered,key);
+    const restored=await HistoryStore.openWithArchive(profile.id,recovered.snapshot,key);
+    expect(restored.archive.favorites).toEqual(updated.favorites);
+    expect(await restored.store.checkpoint()).toEqual(checkpoint);
+    expect((await restored.store.append(digest,checkpoint.checkpoint,records,null)).manifest.records).toBe(3);
+  });
+
   it.each(["resume", null])("round-trips every page and its %s checkpoint without exposing records or keys", async cursor => {
     const {key, snapshot, store, checkpoint} = await setup(cursor);
     const captured = await store.captureBackup();

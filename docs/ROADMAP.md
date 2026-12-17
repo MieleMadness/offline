@@ -2,7 +2,7 @@
 
 ## Current plan · December 16, 2026
 
-Work from the [verified 0.52.2 build](https://github.com/MieleMadness/offline/actions/runs/49710783424). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
+Work from the [verified 0.53.0 build](https://github.com/MieleMadness/offline/actions/runs/49951824951). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
 
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
@@ -22,10 +22,26 @@ Work from the [verified 0.52.2 build](https://github.com/MieleMadness/offline/ac
 
 Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github.com/MieleMadness/offline/issues/3) and [index coverage](https://github.com/MieleMadness/offline/issues/2) as formats expand.
 
-### 05 · Import compatibility · v0.53.0 (unreleased)
+### 05 · Import compatibility · v0.53.0 and v0.54.0 (unreleased)
 
 - [x] Compare [additional layouts](IMPORT_FORMATS.md#additional-layouts) in preview and saved history. Cover Unicode, split conversations, explicit offsets, ambiguous dates and resume across a 500-record page boundary.
-- [ ] Expand support for other HTML card structures and localized dates with unambiguous evidence. Show clearer explanations for unsupported layouts and partially recognized files.
+- [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
+- [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
+
+### 06 · Photos and videos · v0.54.0 (unreleased)
+
+- [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
+- [ ] Recognize exported album metadata independently of folder names. Measure thumbnail memory use. Validate video and HEIC support before enabling previews.
+
+### 07 · Memories · v0.54.0 (unreleased)
+
+- [x] Offer On This Day and a calendar on the preview and saved dashboards. Link to dated posts from up to six prior years and the first post of each month in a selected activity year.
+- [ ] Add richer yearly recaps and milestones based on dated records. Keep inferred life events out of the timeline.
+
+### 08 · Favorites and collections · v0.54.0 (unreleased)
+
+- [x] Bookmark posts, chats and photos in an unlocked encrypted profile. Assign a named collection, open an item, remove it and back up the encrypted list. Verify lock, switching, reopening, source binding and removal with synthetic profiles.
+- [ ] Add multi-collection membership, bulk organization and an explicit migration path for favorites when combining multiple archives.
 
 ## On hold · December 16, 2026
 

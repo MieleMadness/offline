@@ -4,6 +4,7 @@ import {fileName, formatNumber} from "../archive";
 import {dateLabel, type FeedPost} from "../social-model";
 import {metricNames, metrics} from "../engagement";
 import {Avatar, timeISOString} from "./Shared";
+import {FavoritePost} from "./Favorites";
 import {MediaStrip} from "./ArchivePhoto";
 
 function monthLabel(timestamp: number | null): string {
@@ -30,8 +31,8 @@ function PostText({text, query}: {text: string; query?: string}) {
   </>;
 }
 
-export default function TimelinePosts({posts, sourceZip, query, onSource, sourceIndex, sourceRef}: {
-  sourceIndex?: number; sourceRef?: Ref<HTMLButtonElement>;
+export default function TimelinePosts({posts, positions, sourceZip, query, onSource, sourceIndex, sourceRef}: {
+  positions?: string[]; sourceIndex?: number; sourceRef?: Ref<HTMLButtonElement>;
   posts: FeedPost[]; sourceZip: string | null; query?: string; onSource?: (index: number) => void;
 }) {
   let previousMonth = "";
@@ -63,6 +64,7 @@ export default function TimelinePosts({posts, sourceZip, query, onSource, source
         </ul>}
         <footer className="soc-post-meta"><FileText size={14} aria-hidden="true"/>
           <span title={post.sourcePath}>{post.sourcePath ? fileName(post.sourcePath) : "Source unavailable"}</span>
+          <FavoritePost post={post} position={positions?.[index]}/>
           {onSource ? <button type="button" className="soc-timeline-link" ref={index === sourceIndex ? sourceRef : undefined} onClick={()=>onSource(index)}>
             View source</button> : <span>Original ZIP unchanged</span>}</footer>
       </article>

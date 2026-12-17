@@ -146,6 +146,11 @@ fn time_from_html(raw: &str) -> Option<i64> {
         "%B %e, %Y at %I:%M %p",
         "%b %e, %Y, %I:%M %p",
         "%B %e, %Y, %I:%M %p",
+        "%e %B %Y at %H:%M",
+        "%e %b %Y, %H:%M",
+        "%e %B %Y %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
     ];
@@ -154,7 +159,7 @@ fn time_from_html(raw: &str) -> Option<i64> {
             return Some(dt.and_utc().timestamp());
         }
     }
-    for pattern in ["%b %e, %Y", "%B %e, %Y", "%Y-%m-%d"] {
+    for pattern in ["%b %e, %Y", "%B %e, %Y", "%e %B %Y", "%e %b %Y", "%Y-%m-%d"] {
         if let Ok(date) = NaiveDate::parse_from_str(&s, pattern) {
             return date.and_hms_opt(12, 0, 0).map(|v| v.and_utc().timestamp());
         }
@@ -167,6 +172,8 @@ fn card_time(block: ElementRef<'_>, selector: &Selector) -> Option<i64> {
         if let Some(date) = node.attr("datetime").and_then(time_from_html) {
             return Some(date);
         }
+        if let Some(date) = node.attr("data-utime").filter(|s| !s.is_empty() && s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<i64>().ok()) { return Some(date); }
         if let Some(date) = time_from_html(&text(node)) { return Some(date); }
     }
     None
@@ -217,12 +224,18 @@ fn data_card(block: ElementRef<'_>, path: &str, heading: &Selector,
         timestamp: card_time(block, timestamp), source_path: path.into()})
 }
 
+fn card_selector(dom: &Html, expanded: bool) -> Selector {
+    let original = select("div._a6-g, article._a6-g");
+    if !expanded || dom.select(&original).next().is_some() { original }
+    else { select("section._a6-g, li._a6-g") }
+}
+
 /// The paged reader and preview share the same inert card-to-record adapters.
 pub(super) fn visit_history(path: &str, contents: &str, expanded: bool,
     mut visit: impl FnMut(usize, Option<(&'static str, serde_json::Value)>) -> Result<bool, String>) -> Result<(), String> {
     let dom = Html::parse_document(contents);
-    let blocks = select("div._a6-g, article._a6-g");
-    let (heading, body, timestamp, media) = (select("._a6-h"), select("._a6-p"), select("._a72d, time"), select("img, video"));
+    let blocks = card_selector(&dom, expanded);
+    let (heading, body, timestamp, media) = (select("._a6-h"), select("._a6-p"), select("._a72d, time, abbr[data-utime]"), select("img, video"));
     let lower = path.to_ascii_lowercase();
     let basename = lower.rsplit('/').next().unwrap_or("");
     if basename == "index.html" || basename == "index.htm" { return Ok(()); }
@@ -260,10 +273,10 @@ pub(super) fn ingest_html(
     if basename == "index.html" || basename == "index.htm" { return; }
 
     let dom = Html::parse_document(contents);
-    let blocks = select("div._a6-g, article._a6-g");
+    let blocks = card_selector(&dom, true);
     let heading = select("._a6-h");
     let body = select("._a6-p");
-    let timestamp = select("._a72d, time");
+    let timestamp = select("._a72d, time, abbr[data-utime]");
     let media = select("img, video");
     let document_title = select("h1");
 
@@ -352,6 +365,9 @@ mod tests {
         let a = time_from_html("May 12, 2024 at 5:30 PM");
         let b = time_from_html("May 12, 2024, 5:30 PM");
         let c = time_from_html("2024-05-12T17:30:00Z");
+        assert_eq!(time_from_html("12 May 2024 at 17:30"), c);
+        assert_eq!(time_from_html("2024-05-12T17:30"), c);
+        assert_eq!(time_from_html("May 12, 2024"), time_from_html("12 May 2024"));
         assert_eq!(a, b);
         assert_eq!(b, c);
         assert_eq!(time_from_html("05/12/24"), None);
