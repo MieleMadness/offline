@@ -222,7 +222,7 @@ fn run(
     slot: Slot,
     wake: mpsc::Receiver<()>,
     keep_warm: Duration,
-    options: super::SessionOptions,
+    options: Option<super::SessionOptions>,
 ) {
     #[cfg(windows)]
     yield_to_interactive_work();
@@ -277,6 +277,12 @@ fn run(
             let search = match &mut engine {
                 Some(search) => search,
                 None => {
+                    // Recheck power after idle eviction without rebuilding a warm
+                    // session or dropping cached vectors during a search.
+                    let options = match options {
+                        Some(fixed) => fixed,
+                        None => worker_options(automatic_threads())?,
+                    };
                     let search = PhotoSearch::load_with_options(
                         &sources,
                         &job.owner.token,
@@ -343,14 +349,35 @@ impl Drop for PhotoWorker {
     }
 }
 
-// Limit the optional worker to a quarter of the reported capacity on
-// larger machines. Keep one thread on smaller or unknown hosts.
-fn worker_threads(available: usize) -> usize {
-    if available >= 8 {
-        2
-    } else {
-        1
+// Keep the smaller pool if mains power or energy saver status is unknown.
+#[cfg(windows)]
+fn mains_without_saver() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: the OS writes one initialized, correctly sized status buffer.
+    let success = unsafe { GetSystemPowerStatus(&mut status) };
+    success != 0 && status.ACLineStatus == 1 && status.SystemStatusFlag == 0
+}
+
+#[cfg(not(windows))]
+fn mains_without_saver() -> bool {
+    false
+}
+
+fn worker_threads(available: usize, mains: bool) -> usize {
+    match available {
+        12.. if mains => 4,
+        8.. => 2,
+        _ => 1,
     }
+}
+
+fn automatic_threads() -> usize {
+    let available = thread::available_parallelism().map_or(1, usize::from);
+    let threads = worker_threads(available, mains_without_saver());
+    #[cfg(test)]
+    println!("automatic inference threads {threads} on {available} logical processors");
+    threads
 }
 
 fn worker_options(threads: usize) -> Result<super::SessionOptions, String> {
@@ -372,15 +399,7 @@ impl PhotoWorker {
         bundle: PathBuf,
         keep_warm: Duration,
     ) -> Result<Self, String> {
-        Self::start_with_options(
-            sources,
-            token,
-            bundle,
-            keep_warm,
-            worker_options(worker_threads(
-                thread::available_parallelism().map_or(1, usize::from),
-            ))?,
-        )
+        Self::start_with_options(sources, token, bundle, keep_warm, None)
     }
 
     fn start_with_options(
@@ -388,7 +407,7 @@ impl PhotoWorker {
         token: String,
         bundle: PathBuf,
         keep_warm: Duration,
-        options: super::SessionOptions,
+        options: Option<super::SessionOptions>,
     ) -> Result<Self, String> {
         sources.check_native(&token)?;
         let owner = Arc::new(Owner {
@@ -692,11 +711,17 @@ mod tests {
 
     #[test]
     fn worker_stays_bounded_on_small_and_large_hosts() {
-        for n in [0, 1, 2, 4, 7] {
-            assert_eq!(worker_threads(n), 1);
+        for mains in [false, true] {
+            for n in 0..8 {
+                assert_eq!(worker_threads(n, mains), 1);
+            }
+            for n in 8..12 {
+                assert_eq!(worker_threads(n, mains), 2);
+            }
         }
-        for n in [8, 12, 16, 64] {
-            assert_eq!(worker_threads(n), 2);
+        for n in [12, 16, 64, usize::MAX] {
+            assert_eq!(worker_threads(n, false), 2);
+            assert_eq!(worker_threads(n, true), 4);
         }
     }
 

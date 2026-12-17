@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · Distinct photo inference
+
+[Local tests with eight distinct photos](NATIVE_PHOTO_ADAPTER.md) measured 36.6% less time for the first search on a plugged-in Windows PC with 12 logical processors. Process CPU time rose 15.3%. Verify installed responsiveness and resource limits on representative machines and archives before acceptance.
+
 ## December 16, 2026 · Cancelling a search during ZIP selection
 
 [Scan cancellation and sustained tests](NATIVE_PHOTO_ADAPTER.md) passed. The optional desktop search issues an ID before the ZIP scan, skips unrelated file readers and rejects cancelled scans before model handoff. All 129 synthetic searches matched the reference. Keep installed testing and representative resource limits open.

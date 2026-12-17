@@ -1,5 +1,45 @@
 # Offline native photo search adapter
 
+## December 16, 2026 · Distinct photo inference
+
+The optional Offline desktop worker chooses its CPU pool at each model load, including after idle release. Windows machines with at least 12 available logical processors use four threads when connected to mains power with energy saver off. Battery, saver, unknown power and other platforms keep the previous limit of two. Fewer than eight processors or an unknown count still selects one. Changing power sources leaves a loaded session alone until the next load. The worker keeps one model, disables the CPU memory arena and processes images sequentially. The shared 0.1.3 engine, image preprocessing, model files, saved indexes and eight-photo limit are unchanged.
+
+### Local release measurements
+
+The same eight distinct synthetic photos ran in four fresh processes on one 12-logical-processor Windows PC, in the order 2, 4, 4, 2. Each process loaded the verified CPU model once and encoded all eight images, including a 25 MP JPEG. All eight queries and all eight image vectors matched the Open Photo reference within 1e-5. Results below are arithmetic means. Model time per photo includes both vision and image-text stages. First search includes model loading, query, ZIP reads, decoding, preparation and all eight encodes. Warm times cover seven further queries per process. Peak working set covers the whole test process.
+
+| Threads | Model per photo | First search | First search CPU | Warm search | Peak working set |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 7.46 s | 63.59 s | 118.61 CPU-s | 376 ms | 641 MiB |
+| 4 | 4.58 s | 40.29 s | 136.72 CPU-s | 268 ms | 639 MiB |
+
+First search took 36.6% less time and used 15.3% more process CPU time. Model processing per image took 38.6% less time. This comparison measures the same workload with two pool sizes. It excludes application startup and UI rendering. It does not establish a battery saving or a resource budget for other hardware.
+
+In a separate loaded comparison, two background tasks in another process continuously hashed 1 MiB buffers with SHA-256. The eight-photo first search took 66.99 s at two threads and 44.57 s on automatic (four). Search process CPU time rose from 125.05 to 148.72 CPU-s. Both runs matched the reference and peaked near 640 MiB. These were single runs in that order. With the background tasks stopped, six rapid cancellations of a 25 MP image reached replacement image processing in 469–554 ms. Only one encode completed.
+
+### Automatic desktop checks
+
+The worker selected four threads on this PC. A separate test through the native dispatcher reported its first completed photo at 7.70 s and all eight results at 39.78 s. It checked ordered paths and formatted scores against the reference vectors for all eight queries, with no skips, one model load and eight encodes. The direct worker test took 41.36 s for its first search. Its maximum component difference across the eight searches was 5.56e-17 or less. Working set fell to 40 MiB after the shortened two-second idle interval. A separate idle test confirmed a fresh thread selection on reload and matching vectors.
+
+| Competing hash workers | Stop to interruption | Stop to replacement image processing | Native poll p95 | Close to release |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 18 ms | 503 ms | 22.5 µs | 367 ms |
+| 4 | 48 ms | 579 ms | 19 µs | 406 ms |
+
+The cancellation tests exercised an active 25 MP photo, an immediately cancelled queued request, a late Stop, switching archives and source closure. Timings exclude UI transport. The four-thread policy was exercised on mains power. Smaller and power-limited configurations were checked through the selection logic. A physical battery transition was not tested.
+
+### Reproduction
+
+Use the generated `desktop-batch-v1` archive inputs, `OP_VARIETY_DIR` and verified `OFFLINE_TEST_GEMMA` described below. In a fresh PowerShell session with no test overrides, run the tests individually so only one model lease is active.
+
+    $manifest = 'crates/offline-native-ai/Cargo.toml'
+    foreach ($test in 'distinct_desktop_rankings','full_batch_archive_parity','repeated_same_archive_restarts','idle_desktop_releases_and_reopens_the_same_archive','cancellation_under_load') {
+        cargo test --release --locked --manifest-path $manifest --lib $test -- --ignored --test-threads=1 --nocapture
+        if ($LASTEXITCODE) { throw "Failed $test" }
+    }
+
+The cancellation test defaults to two competing hash workers. Set `OFFLINE_TEST_HASHERS` to 4 for the heavier load. For the paired comparison, run `full_batch_archive_parity` in separate processes with `OFFLINE_TEST_INTRA_THREADS` set to 2, 4, 4, 2 in turn. Leave `OFFLINE_TEST_USE_ARENA` unset. The overrides affect only tests.
+
 ## December 16, 2026 · Stop during ZIP selection
 
 The desktop client reserves a host-issued ID before requesting a ZIP scan. The reservation itself performs no ZIP or model work. Once the ID is known, Stop can interrupt a scan or a progress request. The host checks for cancellation while parsing the directory and visiting entries, then checks the reservation again before handing off to the model worker. A cancelled scan cannot start inference or displace a newer search. The updated client and optional host must be built together.
@@ -88,7 +128,7 @@ First search includes model load and eight new photo encodes. Warm search is the
 
 The prior one-thread build with the arena enabled held 924 MiB after the warm searches and peaked at 1,069 MiB. That run overlapped build activity, so its elapsed time is excluded from the speed comparison. The new two-thread control with the arena enabled shows nearly the same memory use. Removing the arena roughly halved warm working set and cut peak working set by 40%. Earlier pixel release alone did not remove the peak during decoding.
 
-The first two-thread run with the arena disabled was slower than the control. The automatic run was faster. These single-process observations support the memory saving but cannot isolate an allocator speed penalty. Using two threads can raise total CPU time even when elapsed time falls. Four threads remain reserved for testing.
+The first two-thread run with the arena disabled was slower than the control. The automatic run was faster. These single-process observations support the memory saving but cannot isolate an allocator speed penalty. Using two threads can raise total CPU time even when elapsed time falls. At this checkpoint four threads were reserved for testing. See the later distinct photo measurements above for the current policy.
 
 The automatic run cut the first search from 123.34 s to 64.08 s compared with one thread on this build. The earlier forced two-thread run took 90.88 s. All four new batches verified the oriented pixels and all eight query and photo vectors within 1e-5 (maximum difference below 5.56e-17). Each loaded once, encoded eight photos and released its model after the shortened idle period. The automatic run fell to 41 MiB after release.
 

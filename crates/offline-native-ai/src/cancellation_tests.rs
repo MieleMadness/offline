@@ -31,9 +31,8 @@ pub(super) fn record(event: Event) {
 #[ignore = "verified CPU bundle and generated eight-photo reference, real in-flight cancellation"]
 fn cancellation_under_load() {
     let threads = std::env::var("OFFLINE_TEST_INTRA_THREADS")
-        .unwrap_or_else(|_| "1".into())
-        .parse()
-        .unwrap();
+        .ok()
+        .map(|value| value.parse::<usize>().unwrap());
     let load: usize = std::env::var("OFFLINE_TEST_HASHERS")
         .unwrap_or_else(|_| "2".into())
         .parse()
@@ -61,7 +60,7 @@ fn cancellation_under_load() {
         a.clone(),
         bundle.clone(),
         KEEP_WARM,
-        worker_options(threads).unwrap(),
+        threads.map(|n| worker_options(n).unwrap()),
     )
     .unwrap();
     let photos = DesktopPhotos::with_worker(sources.clone(), bundle, a.clone(), worker);
@@ -137,7 +136,7 @@ fn cancellation_under_load() {
             });
         }
         ready.wait();
-        println!("threads {threads} hashers {load}");
+        println!("thread override {threads:?} hashers {load}");
         let deadline = Instant::now() + Duration::from_secs(300);
         let mut polls = Vec::new();
         let mut observe = |token: &str, id: &str, expected: Event| loop {

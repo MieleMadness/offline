@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Faster processing of distinct photos
+
+- The optional Windows desktop photo search can use four CPU threads when at least 12 logical processors are available and the PC is plugged in with energy saver off. It checks again whenever the model reloads. This reduces search time at the cost of additional CPU work.
+
 ## Unreleased · Stop during ZIP scanning
 
 - Let Stop cancel the initial ZIP scan in the optional desktop launcher. Skip opening unrelated files when selecting photo candidates.

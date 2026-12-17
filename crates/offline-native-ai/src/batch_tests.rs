@@ -81,11 +81,13 @@ fn run_batch(sustained: bool) {
             token.clone(),
             bundle,
             keep_warm,
-            if std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1") {
-                crate::SessionOptions::new(true, value.parse().unwrap()).unwrap()
-            } else {
-                worker_options(value.parse().unwrap()).unwrap()
-            },
+            Some(
+                if std::env::var("OFFLINE_TEST_USE_ARENA").as_deref() == Ok("1") {
+                    crate::SessionOptions::new(true, value.parse().unwrap()).unwrap()
+                } else {
+                    worker_options(value.parse().unwrap()).unwrap()
+                },
+            ),
         ),
         Err(_) => {
             PhotoWorker::start_with_idle_timeout(sources.clone(), token.clone(), bundle, keep_warm)
@@ -121,6 +123,7 @@ fn run_batch(sustained: bool) {
         for (name, reference) in names.iter().zip(&cases) {
             max_delta = max_delta.max(compare(&reference["image"], &receive()));
             if pass == 0 {
+                println!("received {name} at {:?}", begin.elapsed());
                 memory(name);
             }
         }
@@ -172,6 +175,102 @@ fn run_batch(sustained: bool) {
     sources.check_native(&token).unwrap();
     sources.close_native(&token);
     assert!(worker.query("red").is_err());
+}
+
+#[test]
+#[ignore = "verified CPU bundle and generated eight-photo reference through the desktop dispatcher"]
+fn distinct_desktop_rankings() {
+    use crate::DesktopPhotos;
+    use offline_lib::desktop_photos::{dispatch, PhotoProvider, Reply, Request};
+
+    let (archive, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let token = archive.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let photos = DesktopPhotos::new(sources.clone(), bundle);
+    let send = |request| {
+        tauri::async_runtime::block_on(dispatch(&sources, Some(&photos), request)).unwrap()
+    };
+    let loads = LOADS.load(Ordering::Relaxed);
+    let encodes = ENCODED.load(Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let vector = |v: &serde_json::Value| {
+        NativeVector::new(serde_json::from_value(v.clone()).unwrap()).unwrap()
+    };
+    for (pass, case) in cases.iter().enumerate() {
+        let query = vector(&case["query"]);
+        let mut expected: Vec<_> = NAMES
+            .iter()
+            .zip(&cases)
+            .map(|(name, reference)| {
+                (
+                    crate::desktop::similarity(&query, &vector(&reference["image"])),
+                    format!("photos/{name}"),
+                )
+            })
+            .collect();
+        expected.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+        let begin = Instant::now();
+        let Reply::Reserved { id } = send(Request::Reserve {
+            token: token.clone(),
+        }) else {
+            panic!("missing reservation")
+        };
+        let Reply::Pending {
+            id,
+            done: 0,
+            total: LIMIT,
+        } = send(Request::Start {
+            token: token.clone(),
+            id,
+            query: case["text"].as_str().unwrap().into(),
+        })
+        else {
+            panic!("missing full batch")
+        };
+        let mut progress = 0;
+        let matches = loop {
+            assert!(Instant::now() < deadline);
+            match send(Request::Poll {
+                token: token.clone(),
+                id: id.clone(),
+            }) {
+                Reply::Pending {
+                    done, total: LIMIT, ..
+                } => {
+                    assert!((progress..=LIMIT).contains(&done));
+                    if done > progress {
+                        println!("pass {pass} processed {done} at {:?}", begin.elapsed());
+                        progress = done;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Reply::Complete {
+                    matches,
+                    skipped: 0,
+                } => break matches,
+                _ => panic!("unexpected progress or skipped photos"),
+            }
+        };
+        println!("ranked pass {pass} {:?}", begin.elapsed());
+        assert_eq!(matches.len(), LIMIT);
+        for (found, (score, id)) in matches.iter().zip(expected) {
+            assert_eq!(found.id, id);
+            assert_eq!(
+                found.reason,
+                format!("Visual similarity {score:.3} · EmbeddingGemma 2")
+            );
+        }
+        assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+        assert_eq!(ENCODED.load(Ordering::Relaxed) - encodes, LIMIT);
+    }
+    sources.close_native(&token);
+    photos.clear(Some(&token));
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -337,7 +436,7 @@ fn uncached_archive_switches() {
         tokens[0].clone(),
         bundle,
         KEEP_WARM,
-        options,
+        Some(options),
     )
     .unwrap();
     let loads = LOADS.load(Ordering::Relaxed);
