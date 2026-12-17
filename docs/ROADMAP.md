@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 17, 2026 · [Search under CPU contention](NATIVE_PHOTO_ADAPTER.md)
+
+Under eight competing tasks, the GPU diagnostic completed first searches in 18.7–20.6 s. Both controls stalled for much longer. A separate trial averaged 28.3 s before and 19.8 s after. The normal CPU-only pair with six competing tasks took 55.5 and 50.9 s. Total CPU time and retained memory were similar, with higher CPU utilization while running. Keep installed responsiveness and other devices open.
+
 ## December 17, 2026 · [Memory after model unload](NATIVE_PHOTO_ADAPTER.md)
 
 The optional Windows adapter requests memory back once the model unloads. In eight matched GPU tests, private commit five seconds later averaged 49.2 MiB, down from 54.0 MiB. Most of the earlier 295 MiB reading cleared within three seconds even without a change. First search averaged 15.51 s versus 15.28 s and recognition used 0.313 versus 0.323 logical processors. Both apps keep CPU recognition by default. Installed budgets, other devices and timing under heavy load remain open.

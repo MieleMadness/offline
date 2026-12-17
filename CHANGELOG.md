@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Search under CPU contention
+
+- Keep the inherited Windows priority for explicit desktop photo searches. Restore normal scheduling after lower-priority background jobs. Add optional competing CPU work to the Windows memory test.
+
 ## Unreleased · Memory after photo search
 
 - On Windows, the optional native launcher asks the default heap to return unused pages after unloading a search model. Add separate immediate and delayed memory readings to the synthetic CPU and GPU tests.

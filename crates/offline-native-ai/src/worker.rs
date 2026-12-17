@@ -147,40 +147,71 @@ fn serve_pending_query(
     }
 }
 
-// This is a dedicated worker, never a reused runtime or UI thread. Leave
-// existing non-default priorities alone. Scheduling is best effort.
+// Desktop searches are explicit user actions. Leave them at the inherited
+// priority. Only lower a normal-priority worker for the other jobs, then
+// restore it before the next request. Never change the caller or ORT pools.
 #[cfg(windows)]
-fn yield_to_interactive_work() {
+mod scheduling {
+    use super::Input;
     use windows_sys::Win32::System::Threading::{
         GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
         THREAD_PRIORITY_NORMAL,
     };
-    // SAFETY: the pseudo-handle is for this worker and never leaves the thread.
-    unsafe {
-        let current = GetCurrentThread();
-        if GetThreadPriority(current) == THREAD_PRIORITY_NORMAL {
-            SetThreadPriority(current, THREAD_PRIORITY_BELOW_NORMAL);
+
+    // Thread-local guard. It must not migrate to another thread.
+    pub(super) struct Lowered(std::marker::PhantomData<*mut ()>);
+
+    pub(super) fn for_job(input: &Input) -> Option<Lowered> {
+        if matches!(input, Input::DesktopSearch(..)) {
+            return None;
+        }
+        // SAFETY: the pseudo-handle only refers to the calling worker.
+        unsafe {
+            let thread = GetCurrentThread();
+            if GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL
+                && SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL) != 0
+            {
+                Some(Lowered(std::marker::PhantomData))
+            } else {
+                None
+            }
         }
     }
-}
 
-#[cfg(all(windows, test))]
-#[test]
-fn photo_scheduling_only_lowers_the_dedicated_thread() {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-    };
-    // SAFETY: only query the priority of the calling thread.
-    let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
-    let original = priority();
-    thread::spawn(move || {
-        yield_to_interactive_work();
-        yield_to_interactive_work();
-        assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
-    })
-    .join()
-    .unwrap();
-    assert_eq!(priority(), original);
+    impl Drop for Lowered {
+        fn drop(&mut self) {
+            // SAFETY: this guard cannot leave the thread that lowered itself.
+            unsafe {
+                let thread = GetCurrentThread();
+                if GetThreadPriority(thread) == THREAD_PRIORITY_BELOW_NORMAL {
+                    SetThreadPriority(thread, THREAD_PRIORITY_NORMAL);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn desktop_after_background_inherits_the_original_priority() {
+        // SAFETY: only query the priority of the calling thread.
+        let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+        let original = priority();
+        std::thread::spawn(move || {
+            let desktop = Input::DesktopSearch("red".into(), vec![("image.jpg".into(), 0)].into());
+            let background = Input::BackgroundPhoto("image.jpg".into(), 0);
+            {
+                let _guard = for_job(&background).unwrap();
+                assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+                assert!(for_job(&background).is_none());
+                assert!(for_job(&desktop).is_none());
+                assert_eq!(priority(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            assert!(for_job(&desktop).is_none());
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(priority(), original);
+    }
 }
 
 // One query followed by at most LIMIT images, all on the existing worker.
@@ -224,8 +255,6 @@ fn run(
     keep_warm: Duration,
     options: Option<super::SessionOptions>,
 ) {
-    #[cfg(windows)]
-    yield_to_interactive_work();
     let mut cache = photo_cache::PhotoCache::default();
     let mut engine: Option<PhotoSearch<'_>> = None;
     let mut idle_since = Instant::now();
@@ -262,6 +291,8 @@ fn run(
             continue;
         };
         debug_assert!(Arc::ptr_eq(&job.owner, &owner));
+        #[cfg(windows)]
+        let _priority = scheduling::for_job(&job.input);
         #[cfg(test)]
         let clock = matches!(&job.input, Input::DesktopSearch(..)).then(batch_tests::phase_clock);
         let check = |_point| {

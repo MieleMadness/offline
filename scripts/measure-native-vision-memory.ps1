@@ -7,7 +7,10 @@ param(
     # Exercise 20 uncached image calculations on a single model using the four-thread policy.
     [switch]$SwitchArchives,
     # Keep the same test process alive for four complete load and release cycles.
-    [switch]$RepeatSessions
+    [switch]$RepeatSessions,
+    # Synthetic CPU contention outside the measured worker. Off by default.
+    [ValidateRange(0, 12)]
+    [int]$BackgroundWorkers = 0
 )
 $ErrorActionPreference = 'Stop'
 if ($SwitchArchives -and $RepeatSessions) {
@@ -46,7 +49,30 @@ $worker.StartInfo.CreateNoWindow = $true
 $worker.StartInfo.RedirectStandardOutput = $true
 $worker.StartInfo.RedirectStandardError = $true
 $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+# Keep competing CPU time out of process counters. Start the timer only
+# after every competing task has actually hashed its first 1 MiB block.
+$stop = [Threading.ManualResetEventSlim]::new()
+$ready = [Threading.CountdownEvent]::new($BackgroundWorkers)
+$jobs = @()
 try {
+    for ($i = 0; $i -lt $BackgroundWorkers; $i++) {
+        $shell = [PowerShell]::Create()
+        $jobs += $shell
+        [void]$shell.AddScript({
+            param($stop, $ready)
+            $bytes = [byte[]]::new(1MB)
+            $hash = [Security.Cryptography.SHA256]::Create()
+            try {
+                [void]$hash.ComputeHash($bytes)
+                [void]$ready.Signal()
+                while (!$stop.IsSet) { [void]$hash.ComputeHash($bytes) }
+            } finally {
+                $hash.Dispose()
+            }
+        }).AddArgument($stop).AddArgument($ready)
+        [void]$shell.BeginInvoke()
+    }
+    if (!$ready.Wait(30000)) { throw 'Background load failed to start.' }
     [void]$worker.Start()
     $stdout = $worker.StandardOutput.ReadToEndAsync()
     $stderr = $worker.StandardError.ReadToEndAsync()
@@ -80,6 +106,11 @@ try {
         if ($worker.WaitForExit(100)) { break }
     }
     $worker.WaitForExit()
+    foreach ($shell in $jobs) {
+        if ($shell.HadErrors -or $shell.InvocationStateInfo.State -ne 'Running') { throw 'Background hashing failed.' }
+    }
+    $stop.Set()
+    "Background workers $BackgroundWorkers"
     $log = $stdout.GetAwaiter().GetResult()
     $log
     $errors = $stderr.GetAwaiter().GetResult()
@@ -89,5 +120,9 @@ try {
     }
     "GPU samples $samples peak dedicated $peakDedicated shared $peakShared private $peakPrivate bytes"
 } finally {
+    $stop.Set()
+    foreach ($shell in $jobs) { $shell.Dispose() }
+    $ready.Dispose()
+    $stop.Dispose()
     $worker.Dispose()
 }
