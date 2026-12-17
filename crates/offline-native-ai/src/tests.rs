@@ -104,6 +104,8 @@ fn cancellation_precedes_bundle_access_and_releases_admission() {
     let f = Fixture::create();
     let sources = MediaSources::default();
     let token = f.connect(&sources);
+    #[cfg(windows)]
+    let before = RECLAIMS.load(Ordering::Relaxed);
     for _ in 0..2 {
         let error = PhotoSearch::load(&sources, &token, Path::new("unused"), |_| {
             Err("cancelled".into())
@@ -112,6 +114,8 @@ fn cancellation_precedes_bundle_access_and_releases_admission() {
         .unwrap();
         assert_eq!(error, "cancelled");
     }
+    #[cfg(windows)]
+    assert_eq!(RECLAIMS.load(Ordering::Relaxed), before);
 }
 
 pub(super) fn compare(reference: &serde_json::Value, actual: &NativeVector) -> f64 {

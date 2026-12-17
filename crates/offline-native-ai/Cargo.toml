@@ -14,7 +14,7 @@ ort = { version = "=2.0.0-rc.15", features = ["directml"] }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg","png"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Power", "Win32_System_Threading"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory", "Win32_System_Power", "Win32_System_SystemServices", "Win32_System_Threading"] }
 
 [build-dependencies]
 sha2 = "0.10"

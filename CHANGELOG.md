@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Memory after photo search
+
+- On Windows, the optional native launcher asks the default heap to return unused pages after unloading a search model. Add separate immediate and delayed memory readings to the synthetic CPU and GPU tests.
+
 ## Unreleased · GPU image recognition transfers
 
 - Pin private library 0.1.8 in the optional test adapter. Add four-session memory measurements, handle stops that land after vision completes and check cancellation during the final image calculation. The launcher continues to use CPU.

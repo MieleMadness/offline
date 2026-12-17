@@ -118,6 +118,8 @@ fn run_batch(sustained: bool) {
     .unwrap();
     let loads = LOADS.load(Ordering::Relaxed);
     let encodes = ENCODED.load(Ordering::Relaxed);
+    #[cfg(windows)]
+    let reclaims = crate::RECLAIMS.load(Ordering::Relaxed);
     memory("before model");
     #[cfg(windows)]
     let cpu_start = process_cpu();
@@ -181,6 +183,8 @@ fn run_batch(sustained: bool) {
     }
     #[cfg(windows)]
     println!("total CPU {:?}", process_cpu() - cpu_start);
+    #[cfg(windows)]
+    assert_eq!(crate::RECLAIMS.load(Ordering::Relaxed), reclaims);
     memory("after warm searches");
     let idle = Instant::now();
     assert!(crate::ACTIVE.load(Ordering::Acquire));
@@ -198,7 +202,21 @@ fn run_batch(sustained: bool) {
     println!("released after {elapsed:?}");
     // Polling can observe the final result slightly after the worker starts its timer.
     assert!(elapsed + REVOKE_POLL >= keep_warm, "premature eviction");
+    #[cfg(windows)]
+    assert_eq!(crate::RECLAIMS.load(Ordering::Relaxed), reclaims + 1);
     memory("after idle release");
+    // The GPU runtime may return memory asynchronously after session teardown.
+    // Keep the source connected and record both immediate and later readings.
+    // Only this test thread waits. The worker remains free to accept a search.
+    #[cfg(windows)]
+    {
+        let released = Instant::now();
+        for second in [1, 3, 5] {
+            thread::sleep(Duration::from_secs(second).saturating_sub(released.elapsed()));
+            assert!(!crate::ACTIVE.load(Ordering::Acquire));
+            memory(&format!("idle +{second}s"));
+        }
+    }
     sources.check_native(&token).unwrap();
     sources.close_native(&token);
     assert!(worker.query("red").is_err());

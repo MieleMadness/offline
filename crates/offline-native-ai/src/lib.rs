@@ -94,12 +94,55 @@ fn decode(bytes: &[u8]) -> Result<RgbImage, String> {
     }
 }
 
+#[cfg(all(test, windows))]
+static RECLAIMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// Drop order matters. Return unused default-heap pages only after a successfully
+// loaded session has released its graphs and tokenizer, before yielding its lease.
+// A cancelled load, a warm query or an empty idle poll never triggers cleanup.
+#[cfg(windows)]
+struct ReclaimAfterSession;
+
+#[cfg(windows)]
+impl Drop for ReclaimAfterSession {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::{
+            Memory::{GetProcessHeap, HeapOptimizeResources, HeapSetInformation},
+            SystemServices::{
+                HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+            },
+        };
+
+        let info = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+            Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+            Flags: 0,
+        };
+        // SAFETY: the process owns this heap throughout the call. A null handle
+        // would select every heap, so skip it. Windows may decline this hint.
+        unsafe {
+            let heap = GetProcessHeap();
+            if !heap.is_null() {
+                HeapSetInformation(
+                    heap,
+                    HeapOptimizeResources,
+                    std::ptr::from_ref(&info).cast(),
+                    std::mem::size_of_val(&info),
+                );
+            }
+        }
+        #[cfg(test)]
+        RECLAIMS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// One CPU session for one connected source. Drop graphs before releasing the lease.
 /// The owner checks its workspace generation and cancellation at every checkpoint.
 pub struct PhotoSearch<'a> {
     session: Session,
     sources: &'a MediaSources,
     token: String,
+    #[cfg(windows)]
+    _reclaim: ReclaimAfterSession,
     _lease: Lease,
 }
 impl<'a> PhotoSearch<'a> {
@@ -140,6 +183,8 @@ impl<'a> PhotoSearch<'a> {
             session,
             sources,
             token: token.into(),
+            #[cfg(windows)]
+            _reclaim: ReclaimAfterSession,
             _lease: lease,
         })
     }

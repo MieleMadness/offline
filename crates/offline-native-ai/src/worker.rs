@@ -619,6 +619,8 @@ mod tests {
         };
         let loads = LOADS.load(Ordering::Relaxed);
         let encodes = ENCODED.load(Ordering::Relaxed);
+        #[cfg(windows)]
+        let before = crate::RECLAIMS.load(Ordering::Relaxed);
         let (query, image) = search();
         assert!(crate::Lease::acquire().is_err());
         assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
@@ -629,6 +631,8 @@ mod tests {
             wait();
         }
         println!("released after {:?}", idle.elapsed());
+        #[cfg(windows)]
+        assert_eq!(crate::RECLAIMS.load(Ordering::Relaxed), before + 1);
         sources.check_native(&token).unwrap();
         let (reloaded_query, reloaded_image) = search();
         assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 2);
@@ -642,6 +646,8 @@ mod tests {
         while crate::Lease::acquire().is_err() {
             wait();
         }
+        #[cfg(windows)]
+        assert_eq!(crate::RECLAIMS.load(Ordering::Relaxed), before + 2);
         assert!(worker.query("blue").is_err());
     }
 
