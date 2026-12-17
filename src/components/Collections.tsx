@@ -32,7 +32,7 @@ export function Collections({source,open}:{source:string|null; open:(view:Visit[
   return <details className="dash-collections">
     <summary>Favorites and collections ({items.length})</summary>
     <p>Private to this encrypted profile. Replacing the archive also replaces its favorites.</p>
-    {!source && photos.length>0 && <p>Connect the original ZIP in Photographs to open your saved photos.</p>}
+    {!source && photos.length>0 && <p>Connect the original ZIP in Photos &amp; videos to open your saved photos.</p>}
     <label>Collection <select value={selected} onChange={e=>{setFilter(e.target.value);setEditing(undefined);}}>
       <option value="">All favorites</option>
       {groups.map(name=><option key={name}>{name}</option>)}

@@ -60,6 +60,26 @@ try {
         finally { $padding.Dispose() }
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
+# Keep album metadata separate from the two-page post history fixture.
+$mediaFile=[IO.File]::Open((Join-Path $qaRoot 'media.zip'),[IO.FileMode]::CreateNew)
+try {
+    $zip=[IO.Compression.ZipArchive]::new($mediaFile,[IO.Compression.ZipArchiveMode]::Create,$true)
+    try {
+        $image=$zip.CreateEntry('photos/test.png').Open()
+        try { $image.Write($pixel,0,$pixel.Length) } finally { $image.Dispose() }
+        # Generated 32x24 VP8 WebM of solid colors from a synthetic canvas.
+        $clip=$zip.CreateEntry('videos/colors.webm').Open()
+        try {
+            $frames=[Convert]::FromBase64String('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAJFEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAjPsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDspmaTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh6DWGd8ptDGDgQFV7oEBhoVWX1ZQOOCdsIEguoEYU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAVPngQCg4aG0gQAAAHACAJ0BKiAAGAAABwiFhYiZhIgBJBATp5YzD/AA/v7A5bff++BP/94E//3gT/bYAHWhqKam7oEBpaFQAgCdASogABgAAAcIhYWImYSIASQQADyHnk4A/v+6gwCgyaGogQB7ABECAAAQCSAAwGKKfIbco4G3KAD+/5fx6D4uX8szhXpsWil4AHWhmaaX7oEBpZLRAQAAEAkgAMAAwsF/oABDgAD7gQCg0KGvgQDxAPEBAAAQCSAAwAFSv6BgBKCAAP79bvNaRCD//1Gz//qNn//UbP/UPKGHw8B1oZmml+6BAaWS0QEAABAJIADAAMLBf6AAQ4AA+4F7oM6hrYEBZQARAgAAEAkgAMAA8i//oABuKqgA/v1u81pEIP//UbP/+o2f/9Rs/9QeAHWhmaaX7oEBpZLRAQAAEAkgAMAAwsF/oABDgAD7gfEcU7trjbuLs4EAt4b3gQHxgdQ=')
+            $clip.Write($frames,0,$frames.Length)
+        } finally { $clip.Dispose() }
+        $album=$zip.CreateEntry('photos_and_videos/album/0.json').Open()
+        try {
+            $links=[Text.Encoding]::UTF8.GetBytes('{"name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","missing.mp4"]}')
+            $album.Write($links,0,$links.Length)
+        } finally { $album.Dispose() }
+    } finally { $zip.Dispose() }
+} finally { $mediaFile.Dispose() }
 if ($InProcess) {
     # Three record batches with stable ordinals. Only the temporary QA profile
     # receives the quota override. Never consume free space on the host drive.

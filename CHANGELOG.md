@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.56.1 · Windows image restart verification (unreleased)
+
+- Let the isolated image restart test load components that import stylesheets. The packaged window already loads the styles. The 0.56.0 run passed video playback before the image test bundle failed.
+
+## v0.56.0 · Video playback and album recognition (unreleased)
+
+- Added paged Videos and Albums views to Photos & videos. Find named JSON and HTML albums independently of folders, review missing items, and reopen the last media page from the dashboard during the current session.
+- Added on-demand local playback from the connected ZIP and supported links in newly imported timeline and conversation records. The player checks paths, member identity, size and container structure, then leaves decoding to Windows. Closing the viewer releases the temporary media URL.
+- Added synthetic tests for missing, repeated and unsafe references, oversized and damaged members, mixed albums, binary video playback and closed connections. HEIC and streaming large clips remain open.
+
 ## v0.55.0 · Indexed photo reads (unreleased)
 
 - Reuse ZIP directory metadata for bounded indexed gallery reads on one verified source. Keep per-image name, size, path and type checks. Do not cache decoded photos or extracted files.

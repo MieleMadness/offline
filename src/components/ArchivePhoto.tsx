@@ -1,3 +1,5 @@
+import {VideoButton} from "./Video";
+import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Image as ImageIcon, ImageOff } from "lucide-react";
@@ -73,8 +75,9 @@ export function MediaStrip({ sourceToken, paths, count, compact = false }: {
   if (!paths?.length) return null;
   const items = paths.slice(0, compact ? 2 : 4);
   return <div className={"soc-inline-photos " + (compact ? "soc-inline-photos-compact" : "")}
-    aria-label={items.length + " archived image references"}>
-    {items.map(path => <ArchivePhoto key={path} sourceToken={sourceToken} member={path} compact={compact}/>)}
+    aria-label={items.length + " archived media references"}>
+    {items.map(path => videoPath(path) ? <VideoButton key={path} token={sourceToken} path={path}/> :
+      <ArchivePhoto key={path} sourceToken={sourceToken} member={path} compact={compact}/>)}
     {count > items.length && <p className="soc-photo-unavailable">
       {count - items.length} additional media reference{count - items.length === 1 ? "" : "s"} not previewed
     </p>}

@@ -1,5 +1,7 @@
 //! Bounded on-demand image reads directly from the selected Facebook ZIP.
 //! No extraction, temp files, source HTML execution or network requests.
+#[path = "media_library.rs"]
+pub(crate) mod library;
 use crate::faces::{open_verified_zip, MediaSources};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;

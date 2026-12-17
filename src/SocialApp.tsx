@@ -35,7 +35,6 @@ import { WorkspaceOperations, type WorkspaceOperation } from "./workspace-operat
 import QuickSearch from "./components/QuickSearch";
 import Photos from "./components/Photos";
 import { WorkspaceMedia, legacyMediaHelp, importStages, type ImportProgress } from "./workspace-media";
-import { photoEntries } from "./archive-images";
 import VaultForm from "./components/VaultForm";
 import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
 import { recoveredProfileName, requireSessionPreviewConfirmation, validateRecoveredArchive } from "./backup";
@@ -48,17 +47,17 @@ const navigation: { id: View; name: string; icon: LucideIcon }[] = [
   { id: "dashboard", name: "Dashboard", icon: LayoutDashboard },
   { id: "feed", name: "My timeline", icon: CalendarDays },
   { id: "messages", name: "Messages", icon: MessagesSquare },
-  { id: "photos", name: "Photographs", icon: ImageIcon },
+  { id: "photos", name: "Photos & videos", icon: ImageIcon },
   { id: "data", name: "Your data", icon: ShieldCheck },
   { id: "files", name: "Archive files", icon: FileArchive },
   { id: "search", name: "Search library", icon: Search },
   { id: "history", name: "Saved history", icon: Archive },
 ];
 const labels: Record<View, string> = {
-  dashboard: "Dashboard", feed: "My timeline", messages: "Messages", photos: "Photographs", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
+  dashboard: "Dashboard", feed: "My timeline", messages: "Messages", photos: "Photos & videos", data: "Your data", files: "Archive files", search: "Search library", history: "Saved history",
 };
 const placeholders: Record<View, string> = {
-  dashboard: "Search this profile", feed: "Search posts", messages: "Search people or messages", photos: "Search photographs",
+  dashboard: "Search this profile", feed: "Search posts", messages: "Search people or messages", photos: "Search photos, videos or albums",
   data: "Search collected data", files: "Search filenames", search: "Search this profile", history: "Saved history",
 };
 
@@ -587,7 +586,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     dashboard: 0,
     feed: archive?.social.posts.length ?? 0,
     messages: archive?.social.conversations.length ?? 0,
-    photos: archive ? photoEntries(archive.report).length : 0,
+    photos: 0,
     data: archive?.social.dataCategories.length ?? 0,
     files: archive?.report.totalFiles ?? 0,
     search: archive ? meaningfulCount(archive.social) : 0,
@@ -611,7 +610,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           aria-current={archive && view === id ? "page" : undefined}>
           <Icon size={19} aria-hidden="true"/><span>{name}</span>
           {archive && !(view === "dashboard" && dashboardSaved) && id !== "dashboard" && id !== "history" && !(id === "feed" && savedTimeline) && !(id === "messages" && savedMessages) &&
-            !(id === "search" && savedSearch) && <small>{formatNumber(counts[id])}</small>}
+            id !== "photos" && !(id === "search" && savedSearch) && <small>{formatNumber(counts[id])}</small>}
         </button>)}
       </nav>
       <div className="soc-sidebar-bottom">
@@ -651,7 +650,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             <kbd>Ctrl K</kbd>
           </label>}
           {archive && view !== "history" && view !== "photos" && !sourceZip && !pendingImport && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
-            onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect photos</button>}
+            onClick={connectOriginalZip}><ImageIcon size={16} aria-hidden="true"/> Connect media</button>}
           {unlocked && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
             onClick={exportBackup}><Download size={16} aria-hidden="true"/> Backup</button>}
           {unlocked && view !== "history" && !showingSaved && <button type="button" className="soc-vault-action" disabled={busy || enrolling}
@@ -710,7 +709,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             <div><MessagesSquare size={22} aria-hidden="true"/><strong>Messages</strong><span>People & conversations</span></div>
             <div><ShieldCheck size={22} aria-hidden="true"/><strong>Your data</strong><span>See your export</span></div>
           </div>
-          <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. JPEG, PNG, GIF and WebP previews require connecting the original ZIP. Video playback and more export variants are planned.</p>
+          <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. Connect the original ZIP for photos, videos up to 64 MiB and recognized albums.</p>
         </div></div> : <FavoriteProvider value={snapshot && unlocked && archive.sourceSha256 ? {archive,busy,save:saveFavorites} : null}><RecentContext.Provider value={{initial, record:visit => {
           if (renderedLifetime === workspaceLifetime.current) recent.current = remember(recent.current,visit);
         }}}>

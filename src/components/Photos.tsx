@@ -12,6 +12,8 @@ import PhotoViewer from "./PhotoViewer";
 import { EmptyState } from "./Shared";
 import type { FaceReference } from "../face-data";
 
+import MediaBrowser from "./MediaBrowser";
+
 const FacePanel = lazy(()=>import("./FacePanel"));
 
 function parent(path:string) {
@@ -27,8 +29,7 @@ interface LoadedPage {
   page: NativePhotoPage;
 }
 
-export default function Photos({ report, query, sourceToken, onConnect, busy, sourceSha256,
-  protectedWorkspace, faceReferences, onSaveFaces }: {
+interface Props {
   report: ArchiveReport;
   query: string;
   sourceToken: string | null;
@@ -38,7 +39,37 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   protectedWorkspace: boolean;
   faceReferences: FaceReference[];
   onSaveFaces: (references: FaceReference[]) => Promise<void>;
-}) {
+}
+
+export default function Photos(props: Props) {
+  const {initial} = useContext(RecentContext);
+  const [mode,setMode] = useState<"photos"|"videos"|"albums">(initial?.view==="photos" && initial.mode || "photos");
+  return <div className="soc-content soc-photos-page">
+    <div className="soc-page-heading">
+      <h1>Photos &amp; videos<span>.</span></h1>
+      <p>Browse your original Facebook download without extracting files.</p>
+    </div>
+    <div className="soc-timeline-source media-tabs" role="group" aria-label="Media views">
+      {(["photos","videos","albums"] as const).map(name=>
+        <button type="button" key={name} aria-pressed={mode===name} onClick={()=>setMode(name)}>
+          {name.charAt(0).toUpperCase()+name.slice(1)}
+        </button>)}
+    </div>
+    {mode==="photos" ? <Gallery {...props}/> : props.sourceToken ?
+      <MediaBrowser key={props.sourceToken} token={props.sourceToken} mode={mode} query={props.query}/> :
+      <div className="soc-photo-toolbar">
+        <div><strong>Connect the original ZIP to browse {mode}</strong>
+          <span>{props.sourceSha256 ? "Offline disconnects the ZIP when you lock or switch profiles." : legacyMediaHelp}</span>
+        </div>
+        <button type="button" className="soc-primary" disabled={props.busy} onClick={props.onConnect}>
+          <FolderOpen size={17} aria-hidden="true"/> Connect original ZIP
+        </button>
+      </div>}
+  </div>;
+}
+
+function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
+  protectedWorkspace, faceReferences, onSaveFaces}: Props) {
   const {initial} = useContext(RecentContext);
   const [folder,setFolder] = useState<string | undefined>(initial?.view === "photos" ? initial.folder : undefined);
   const [viewer, setViewer] = useState<{ key: string; index: number } | null>(null);
@@ -83,7 +114,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
     report.totalUncompressedBytes, query.trim().toLocaleLowerCase(),
   ]);
   const [position, setPosition] = useState(() => ({
-    key: galleryKey, page: initial?.view === "photos" ? initial.page : 0,
+    key: galleryKey, page: initial?.view === "photos" && !initial.mode ? initial.page : 0,
   }));
   const viewerIndex = viewer?.key === galleryKey ? viewer.index : null;
   const requestedPage = viewerIndex !== null ? Math.floor(viewerIndex / GALLERY_PAGE_SIZE) :
@@ -165,11 +196,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
     setViewer(null);
   }
 
-  return <div className="soc-content soc-photos-page">
-    <div className="soc-page-heading">
-      <h1>Your photographs<span>.</span></h1>
-      <p>Browse photos from your original Facebook download without extracting them.</p>
-    </div>
+  return <>
     <div className="soc-photo-toolbar">
       <div>
         <strong>{loading && knownTotal === undefined ? "Reading ZIP photo directory…" :
@@ -259,5 +286,5 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
       records, and image bytes are loaded separately. JPEG, PNG, GIF and WebP files up to 4 MiB
       can be previewed. Listing an archive does not cryptographically verify its identity.
     </p>
-  </div>;
+  </>;
 }
