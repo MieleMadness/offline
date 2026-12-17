@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Camera roll (v0.61.0, unreleased).** Revisit HEIC thumbnails from a bounded in-memory cache. Open an image marked **Possible Live Photo** and select **Play matching video** to see the MOV from the same folder. The filename match is a suggestion. Both originals remain visible separately.
+
 **iPhone photo previews (v0.60.0, unreleased).** Connect the original ZIP and open **Photos & videos**. Offline uses Windows HEIF and HEVC support to show compatible HEIC and HEIF stills in the gallery, albums and new post and message links. [Preview limits and compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
 
 **Camera videos and albums (v0.59.0, unreleased).** Reconnect the ZIP to see newly recognized numbered and nested albums, 3GP and 3GPP clips and additional MOV, MP4 and M4V variants. Playback depends on the video tracks and available Windows codecs. Older saved posts and messages keep their original links. [Supported layouts and limits](docs/IMPORT_FORMATS.md#local-video-and-albums).
@@ -132,7 +134,7 @@ The exact Apache 2.0 license text and required model attribution are included in
 | --- | --- |
 | My Timeline | Preview or saved posts, with month groups, year and media filters, saved-post search and source links |
 | Messages | Preview or saved conversations, with date ordering, message search, source links and recognized local images |
-| Photographs | Lazy photo gallery from the selected ZIP (JPEG, PNG, GIF, WebP and compatible HEIC/HEIF stills up to 4 MiB) |
+| Photographs | Lazy photo gallery from the selected ZIP (JPEG, PNG, GIF and WebP up to 4 MiB and compatible HEIC/HEIF stills up to 16 MiB) |
 | Your Data | Categorized previews of account, advertising, searches, devices, locations and other exported activity |
 | Search library | Keyword search across the preview or saved batches with type and year filters, date ordering, concealed account details and source links |
 | Archive Files | Read-only ZIP inventory for original filenames, sizes and metadata |
@@ -175,7 +177,7 @@ Inside a Messenger conversation, search the thread's own messages, choose a year
 
 ## On-demand photo previews (development preview)
 
-Open **Photos & videos** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF, WebP and compatible HEIC/HEIF stills up to 4 MiB each. No photos are extracted to disk or uploaded. Windows HEIF and HEVC support is required for HEIC previews.
+Open **Photos & videos** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF and WebP up to 4 MiB and compatible HEIC/HEIF stills up to 16 MiB each. No photos are extracted to disk or uploaded. Windows HEIF and HEVC support is required for HEIC previews.
 
 ### Reconnecting photos
 

@@ -1,4 +1,4 @@
-import {isPreviewImage} from "./archive-images";
+import {isPreviewImage,previewLimit} from "./archive-images";
 import type {ArchiveEntry} from "./archive";
 
 export const VIDEO_LIMIT = 64 * 1024 * 1024;
@@ -22,7 +22,7 @@ const count = (n:number)=>Number.isSafeInteger(n) && n>=0;
 function validEntry(row:ArchiveEntry) {
   return !!row && safePath(row.path) && count(row.bytes) && typeof row.kind==="string" &&
     row.zipIndex!==undefined && count(row.zipIndex) && row.zipIndex<250_000 &&
-    (row.section==="photos" ? isPreviewImage(row.path) && row.bytes<=4*1024*1024 :
+    (row.section==="photos" ? isPreviewImage(row.path) && row.bytes<=previewLimit(row.path) :
       row.section==="videos" && videoPath(row.path));
 }
 export function validateLibrary(value:MediaLibrary) {

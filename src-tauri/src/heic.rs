@@ -1,5 +1,6 @@
 //! Local HEIF still-image previews. Only a newly encoded JPEG crosses IPC.
 use super::MAX_IMAGE_BYTES;
+pub(super) const MAX_SOURCE: u64 = 16 * 1024 * 1024;
 
 pub(super) fn is_heic(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| {
@@ -23,8 +24,8 @@ fn still_image(bytes: &[u8]) -> bool {
 }
 
 fn preview_dimensions(w: u32, h: u32, thumbnail: bool) -> Result<(u32, u32), String> {
-    if w == 0 || h == 0 || w.max(h) > 16384 || u64::from(w) * u64::from(h) > 25_000_000 {
-        return Err("This image exceeds the dimension or 25-megapixel safety limit.".into());
+    if w == 0 || h == 0 || w.max(h) > 16384 || u64::from(w) * u64::from(h) > 50_000_000 {
+        return Err("This image exceeds the dimension or 50-megapixel safety limit.".into());
     }
     let edge = w.max(h);
     let target = edge.min(if thumbnail { 512 } else { 4096 });
@@ -33,7 +34,7 @@ fn preview_dimensions(w: u32, h: u32, thumbnail: bool) -> Result<(u32, u32), Str
 }
 
 pub(super) fn preview(bytes: &[u8], thumbnail: bool) -> Result<Vec<u8>, String> {
-    if bytes.len() as u64 > MAX_IMAGE_BYTES || !still_image(bytes) {
+    if bytes.len() as u64 > MAX_SOURCE || !still_image(bytes) {
         return Err("Unsupported HEIC still image.".into());
     }
     #[cfg(windows)]
@@ -157,17 +158,17 @@ mod native {
                     .join()
                     .unwrap();
             let mut pixels = Vec::new();
-            for y in 0..4032 {
-                for x in 0..3024 {
-                    pixels.extend_from_slice(&[160, (y / 16) as u8, (x / 12) as u8, 255]);
+            for y in 0..8064 {
+                for x in 0..6048 {
+                    pixels.extend_from_slice(&[160, (y / 32) as u8, (x / 24) as u8, 255]);
                 }
             }
             encoder
                 .SetPixelData(
                     BitmapPixelFormat::Bgra8,
                     BitmapAlphaMode::Ignore,
-                    3024,
-                    4032,
+                    6048,
+                    8064,
                     96.,
                     96.,
                     &pixels,
@@ -176,8 +177,13 @@ mod native {
             encoder.FlushAsync().unwrap().join().unwrap();
             contents(&stream).unwrap()
         };
+        // A legal trailing free box exercises the larger member size without
+        // requiring noisy or personal source pixels.
+        let mut source = source;
+        source.extend_from_slice(&[0, 64, 0, 0, b'f', b'r', b'e', b'e']);
+        source.resize(source.len() + 4 * 1024 * 1024 - 8, 0);
         let mut archive = crate::media::tests::fixture(&[("photos/IMG_0123.HEIC", &source)]);
-        for (thumbnail, expected) in [(true, (384, 512)), (false, (3024, 4032))] {
+        for (thumbnail, expected) in [(true, (384, 512)), (false, (3072, 4096))] {
             use base64::{engine::general_purpose::STANDARD, Engine as _};
             let response = crate::media::read_preview(
                 &mut archive,
@@ -218,7 +224,9 @@ mod tests {
     fn bounds_pixels_before_requesting_a_frame() {
         assert_eq!(preview_dimensions(3024, 4032, true).unwrap(), (384, 512));
         assert_eq!(preview_dimensions(5000, 5000, false).unwrap(), (4096, 4096));
-        for (w, h) in [(0, 1), (1, 65536), (5000, 5001), (u32::MAX, u32::MAX)] {
+        assert_eq!(preview_dimensions(6048, 8064, true).unwrap(), (384, 512));
+        assert_eq!(preview_dimensions(6048, 8064, false).unwrap(), (3072, 4096));
+        for (w, h) in [(0, 1), (1, 65536), (10000, 5001), (u32::MAX, u32::MAX)] {
             assert!(preview_dimensions(w, h, false).is_err());
         }
     }

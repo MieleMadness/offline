@@ -244,7 +244,7 @@ function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
     </div>}
     {!loading && !error && total === 0
       ? <EmptyState icon={Images} title={folder !== undefined || query ? "No photos match these filters" : report.totalFiles ? "No previewable photos found" : "Your photos will appear here"}>
-          {folder !== undefined || query ? "Clear the search or choose All folders." : sourceToken ? "This ZIP has no supported images under the 4 MiB preview limit." :
+          {folder !== undefined || query ? "Clear the search or choose All folders." : sourceToken ? "No photos in this ZIP meet the preview limits." :
             "Only the saved file inventory is visible until you connect the original ZIP."}
         </EmptyState>
       : null}
@@ -283,7 +283,7 @@ function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
       sourceToken={sourceToken} onClose={closeViewer} onNavigate={navigatePhoto}/>}
     <p className="soc-soft-caption"><Info size={15} aria-hidden="true"/>
       Photo filenames are indexed in memory while the gallery is open. Each page shows up to {GALLERY_PAGE_SIZE} photo
-      records, and image bytes are loaded separately. Photo previews support JPEG, PNG, GIF, WebP, HEIC and HEIF up to 4 MiB and 25 megapixels. iPhone photos in HEIC or HEIF need Windows HEIF and HEVC support.
+      records, and image bytes are loaded separately. HEIC and HEIF previews support up to 16 MiB and 50 megapixels with Windows HEIF and HEVC support. JPEG, PNG, GIF and WebP support up to 4 MiB and 25 megapixels. A matching MOV in the same folder marks a possible Live Photo.
       Open a photo to see it at full size or play its animation. Listing an archive does not cryptographically verify its identity.
     </p>
   </>;

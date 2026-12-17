@@ -5,7 +5,7 @@ import {fileName, formatSize} from "../archive";
 import {mediaBlob, STREAM_LIMIT, VIDEO_LIMIT} from "../media-library";
 import "./media.css";
 
-interface VideoProps {token:string|null; path:string; index?:number; bytes?:number}
+interface VideoProps {token:string|null; path:string; index?:number; bytes?:number; onMotion?:()=>void}
 
 export function VideoButton(props:VideoProps) {
   const [opened,setOpened]=useState<string>();
@@ -16,12 +16,16 @@ export function VideoButton(props:VideoProps) {
   const hint=large ? "Over 4 GiB" : !props.token ? "Connect original ZIP" :
     props.bytes!==undefined ? (props.bytes>VIDEO_LIMIT ? "Stream · " : "")+formatSize(props.bytes) : "Play video";
   return <>
-    <button type="button" className="media-video" title={props.path}
+    {props.onMotion ? <button type="button" className="photo-motion" disabled={!props.token}
+      title={"Possible Live Photo · matching video " + name}
+      onClick={()=>{ props.onMotion?.(); setOpened(key); }}>
+      <Play size={16} aria-hidden="true"/>Play matching video
+    </button> : <button type="button" className="media-video" title={props.path}
       disabled={large || !props.token} onClick={()=>setOpened(key)}
       aria-label={(props.token && !large ? "Play "+name : name)+" · "+hint}>
       {large || !props.token ? <Film size={20} aria-hidden="true"/> : <Play size={20} aria-hidden="true"/>}
       <span><strong>{name}</strong><small>{hint}</small></span>
-    </button>
+    </button>}
     {opened===key && props.token && <Player key={key} {...props} token={props.token} close={()=>setOpened(undefined)}/>}
   </>;
 }

@@ -1,6 +1,6 @@
 //! On-demand metadata and video bytes for the current verified ZIP only.
 use super::{
-    preview_extension, safe_zip_member, MediaSources, PhotoMember, MAX_IMAGE_BYTES, MAX_ZIP_ENTRIES,
+    preview_extension, safe_zip_member, MediaSources, PhotoMember, image_limit, MAX_ZIP_ENTRIES,
 };
 use crate::social::media_reference;
 use scraper::{Html, Selector};
@@ -244,7 +244,7 @@ fn add_album<'a, R: Read + Seek>(
         }
         match item(zip, &path) {
             Some(row)
-                if row.section == "photos" && row.bytes <= MAX_IMAGE_BYTES
+                if row.section == "photos" && row.bytes <= image_limit(&row.path)
                     || row.section == "videos" && row.bytes <= stream::MAX_VIDEO_BYTES =>
             {
                 album.items.push(row)

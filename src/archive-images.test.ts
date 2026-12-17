@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imageDataUrl, isPreviewImage, photoEntries, previewFailure } from "./archive-images";
+import { motionFor, previewLimit, imageDataUrl, isPreviewImage, photoEntries, previewFailure } from "./archive-images";
 import type { ArchiveReport } from "./archive";
 
 const report: ArchiveReport = {
@@ -24,6 +24,13 @@ describe("archive photo preview safety", () => {
   expect(()=>imageDataUrl({mime:"image/heic",data:"AAAA"})).toThrow();
   expect(previewFailure("HEIC preview requires Windows")).toContain("HEIF and HEVC");
   expect(previewFailure("sensitive/path.heic")).toBe("Preview unavailable");
+ });
+ it("only expands HEIC input and verifies local motion candidates",()=>{
+  expect(previewLimit("IMG_1.HEIF")).toBe(16*1024*1024);
+  expect(previewLimit("IMG_1.HEIC.jpg")).toBe(4*1024*1024);
+  expect(motionFor("a/i.HEIC","a/i.MoV")).toBe("a/i.MoV");
+  for(const clip of ["b/i.mov","a/I.mov","a/i.mp4","a/i.mov.exe","../a/i.mov","https://a/i.mov"])
+    expect(motionFor("a/i.heic",clip)).toBeUndefined();
  });
  it("constructs data URLs only from allowed MIME and base64", () => {
   expect(imageDataUrl({mime:"image/png",data:"iVBORw0K"})).toBe("data:image/png;base64,iVBORw0K");
