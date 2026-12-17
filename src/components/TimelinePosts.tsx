@@ -54,7 +54,7 @@ export default function TimelinePosts({posts, positions, sourceZip, query, onSou
         {post.mediaCount > 0 && !post.mediaPaths?.length && <div className="soc-media-placeholder">
           <ImageIcon size={27} aria-hidden="true"/>
           <div><strong>{formatNumber(post.mediaCount)} media reference{post.mediaCount === 1 ? "" : "s"}</strong>
-            <span>No supported local image reference was found for this post.</span></div>
+            <span>No supported local media reference was found for this post.</span></div>
         </div>}
         {post.engagement && <ul className="soc-post-counts" aria-label="Engagement reported for this post">
           {metrics.map(key=>{

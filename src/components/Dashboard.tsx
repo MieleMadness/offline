@@ -36,7 +36,7 @@ function describe(visit: Visit) {
   switch (visit.view) {
     case "messages": return [MessageCircle, visit.title || "Conversation", "Messages"] as const;
     case "feed": return [CalendarDays, visit.previewIndex !== undefined ? "Selected post" : visit.mediaOnly ? "Posts with media" : "My timeline", yearName(visit.year)] as const;
-    case "photos": return [Images, "Photographs", "Page " + number(visit.page + 1)] as const;
+    case "photos": return [Images, visit.mode==="albums" ? "Albums" : visit.mode==="videos" ? "Videos" : "Photos", "Page " + number(visit.page + 1)] as const;
     case "search": return [Search, "Last search", yearName(visit.year)] as const;
   }
 }
@@ -238,7 +238,7 @@ function PhotoStrip({report,source,onOpen}: {report: ArchiveReport; source:strin
       {sample.map(i=><button type="button" key={i} aria-label={"Open preview photo " + number(i+1)} onClick={()=>setIndex(i)}>
         <ArchivePhoto sourceToken={source} member={photos[i]!.path} compact/>
       </button>)}
-    </div> : <p>Connect the original ZIP in Photographs to see the images.</p>}
+    </div> : <p>Connect the original ZIP in Photos &amp; videos to see the images.</p>}
     {index !== null && source && <PhotoViewer index={index} total={photos.length} loading={false}
       entry={photos[index]!} sourceToken={source} onNavigate={step=>setIndex(index+step)} onClose={()=>setIndex(null)}/>}
   </section>;

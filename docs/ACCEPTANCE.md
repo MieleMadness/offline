@@ -1,5 +1,11 @@
 # Offline — Family archive acceptance checklist
 
+## Local video playback
+
+The Windows workspace test builds a fictional ZIP with an album, a PNG, a tiny generated VP8 WebM and a missing clip. Check the unavailable count, membership and exact indices. Reject an incorrect index, play the returned binary through WebView2 and confirm 32 × 24 dimensions. Close the connection and reject both discovery and playback with closed or omitted tokens.
+
+For a local UI check, record synthetic 480 × 270 canvas frames as H.264 MP4 and VP8 WebM. Use differently named JSON and HTML albums with three images and one video each. Link the MP4 in a post and add one absent image to the HTML. In a separate test WebView2 profile, confirm album covers, mixed grids, item counts, inline reference, playback and seek to 1.3 seconds in both clips. Close one player and disconnect the other. Verify the video elements are paused with no source, old tokens fail and the ZIP hash is unchanged. These checks do not establish support for every track encoding.
+
 ## Indexed photo reads
 
 Run the locked Windows native tests with fictional files. Check the entry and directory byte thresholds, uncached fallback, interleaved reads on one handle, source revocation, and repeated wrong index, unsafe path and invalid type failures.
@@ -187,7 +193,7 @@ This is a planned checklist, **not evidence the interactive tests have passed**.
 
 ## v0.11.0 — Photo gallery paging and full-size viewer
 
-1. Import a synthetic ZIP with 53 supported small images. Confirm Photographs starts at page 1 with 24 items, page 2 has 24, page 3 has 5. Jump backward and verify the count remains correct. Confirm prior pages do not leave image components mounted.
+1. Import a synthetic ZIP with 53 supported small images. Confirm Photos & videos starts at page 1 with 24 items, page 2 has 24, page 3 has 5. Jump backward and verify the count remains correct. Confirm prior pages do not leave image components mounted.
 2. Open an image with mouse and keyboard. Use Left/Right arrow keys, Previous/Next controls, and Escape. Confirm the first/last image controls are disabled at boundaries, the dialog has accessible labels, focus stays inside while open and returns sensibly when closed.
 3. Search for a filename while on a later gallery page. Confirm navigation resets to the matching first page and the viewer never shows a photo outside the filtered results.
 4. Inspect a corrupted-but-magic-matched JPEG and an unsupported file. The viewer must display Preview unavailable, without attempting a remote fetch or executing active markup.
@@ -198,7 +204,7 @@ This is a planned checklist, **not evidence the interactive tests have passed**.
 
 ## v0.12.0 — Complete archive photo paging and import races
 
-1. Generate the fictional ZIP inventory with at least 10,125 photos using [Synthetic test archives](SYNTHETIC_FIXTURES.md). Import it into a fresh family profile, connect the original ZIP and confirm **Photographs** reports all eligible image paths, not merely the first 5,000.
+1. Generate the fictional ZIP inventory with at least 10,125 photos using [Synthetic test archives](SYNTHETIC_FIXTURES.md). Import it into a fresh family profile, connect the original ZIP and confirm **Photos & videos** reports all eligible image paths, not merely the first 5,000.
 2. Browse to an image beyond index 5,000. Verify it renders through the native ZIP index, then open the viewer, cross a page boundary with arrow keys and close. Confirm the returned page number matches the selected photo and focus is restored appropriately.
 3. Search for a unique filename near the end of the ZIP and confirm the server-side query returns it. Change searches during a slow page request and switch profiles; no stale photos should display in another family profile.
 4. Test an unavailable/moved ZIP, an overlong query, a mismatched native index, unsafe member names, unsupported types and a photo larger than 4 MiB. The app must show a bounded error state without extraction or changing the original ZIP.

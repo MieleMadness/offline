@@ -92,9 +92,15 @@ v0.4.1 accepts a leading UTF-8 BOM in JSON and reads machine-readable HTML time 
 **Initial 0.2.0 status:** JSON preview only. **0.3.0 target:** first HTML post/message/data adapter, common import report, and profile-specific ownership; no claim of universal HTML/JSON compatibility until test matrix passes.
 
 
-## v0.7.0 — Image preview scope
+## Local video and albums
 
-Recognized JSON photo and attachment-media URI fields and HTML image src fields are resolved only to local ZIP member paths. Remote URLs, data URLs, scripts, SVG and paths escaping the ZIP root are never loaded. The dedicated Photographs gallery uses the existing bounded inventory of up to 5,000 ZIP paths and does not require a post association. Supported images are JPEG/PNG/GIF/WebP up to 4 MiB uncompressed. Video/HEIC files, images with unsupported references and members outside the indexed inventory remain unpreviewable. Media is read only when needed in the current profile session, never stored inside an encrypted saved preview or portable backup.
+Open **Photos & videos** with a verified ZIP connection. Video names come from the ZIP directory even beyond the saved 5,000 paths. The decoder receives a temporary local blob only on request. MP4, M4V and MOV need a recognized file type box and movie and data boxes. WebM needs an EBML header identifying WebM and a segment marker. These checks reject obvious mismatches. Windows still has to decode the tracks. The limit is 64 MiB uncompressed per clip with 1 MiB of extra compressed-size allowance. HEIC, AVI, audio-only playback and network URLs are outside this feature.
+
+The album reader checks JSON, HTML and HTM files with an album path segment or filename stem of `album`, `albums`, `photo_albums`, `your_albums` or `your_photo_albums`. For example, `photos_and_videos/album/0.json` may contain a single album with a name and photos. JSON also accepts arrays and `albums` or `albums_v2` arrays. A name or title is required. Photos, videos and media arrays can contain strings, URI objects or nested media URI objects. JSON paths start at the ZIP root unless explicitly relative. HTML uses the first h1 and document-relative image, video and child source references. Offline parses the markup as data. It never opens exported pages.
+
+Each album lists a path once. Matching titles stay separate. Missing, unsafe, unsupported and oversized references contribute to the unavailable count. Preview errors can still occur when opening files. Supported photos are JPEG, PNG, GIF and WebP up to 4 MiB. A folder name alone never creates an album.
+
+Scanning stops at 512 candidate files, 4 MiB per document, 32 MiB combined and 512 recognized albums. Video listing and album parsing each have a budget of 20,000 references and 4 MiB of path data. A partial result is labeled. Media bytes and album listings live only in the active session. Saved records can contain media paths. Older imports need no migration to use the connected gallery, though their inline links remain unchanged.
 
 
 ## v0.10.0 — Import confidence and replacement safety
@@ -113,6 +119,6 @@ Offline tracks a privacy-safe Python standard-library generator and tests for fi
 
 ## v0.12.0 — Full ZIP photograph directory (read-only)
 
-The saved import report still contains at most 5,000 file records, while its section totals reflect the inspected ZIP. With the original ZIP connected, the Photographs page uses a separate on-demand native command to scan **all** eligible ZIP member names, up to the existing 250,000-entry ZIP limit. A bounded response returns at most 24 JPEG/PNG/GIF/WebP candidate image filenames per UI page, including those beyond the saved 5,000-record inventory. Search filters ZIP-contained image paths; it never fetches remote media or writes thumbnails.
+The saved import report still contains at most 5,000 file records, while its section totals reflect the inspected ZIP. With the original ZIP connected, the Photos & videos page uses a separate on-demand native command to scan **all** eligible ZIP member names, up to the existing 250,000-entry ZIP limit. A bounded response returns at most 24 JPEG/PNG/GIF/WebP candidate image filenames per UI page, including those beyond the saved 5,000-record inventory. Search filters ZIP-contained image paths; it never fetches remote media or writes thumbnails.
 
 The page's ZIP-directory index is checked against the selected member name when bytes are opened. Images above 4 MiB and unsupported formats are excluded, while inline post/message images without a directory index use conservative member-name lookup. The scan is metadata-only and repeated for each page request; it is **not** a persisted full-file index or a guarantee of fast performance on very large archives. When no original ZIP is connected, only saved inventory images are shown.

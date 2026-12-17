@@ -228,11 +228,46 @@ async function run() {
   const pair=await Promise.all([invoke('read_archive_image',photo),invoke('read_archive_ai_image',photo)]);
   assert.deepEqual(pair,[inline,inline]);
   checks.push('Reconnect verifies SHA-256 and serves the same image to gallery and AI readers');
+  const mediaPath=path.join(path.dirname(fixture),'media.zip');
+  const hashMedia=async()=>createHash('sha256').update(await fs.readFile(mediaPath)).digest('hex');
+  const mediaHash=await hashMedia();
+  const clips=await invoke('open_media_source',{path:mediaPath,expected:mediaHash});
+  const library=await invoke('discover_media_library',{token:clips});
+  assert.equal(library.videos.length,1);
+  assert.equal(library.albums.length,1);
+  const [album]=library.albums;
+  assert.equal(album.title,'Colors');
+  assert.equal(album.unavailable,1);
+  assert.deepEqual(album.items,[{...page.entries[0],zipIndex:0},library.videos[0]]);
+  const video={token:clips,member:'videos/colors.webm',index:library.videos[0].zipIndex};
+  await assert.rejects(invoke('read_archive_video',{...video,index:0}),/match/);
+  const dimensions=await evaluate(`(async()=>{
+    const bytes=await window.__TAURI_INTERNALS__.invoke('read_archive_video',${JSON.stringify(video)});
+    if (!(bytes instanceof ArrayBuffer)) throw Error('Expected binary video');
+    const url=URL.createObjectURL(new Blob([bytes],{type:'video/webm'}));
+    const clip=document.createElement('video');
+    try {
+      clip.muted=true;
+      clip.src=url;
+      await clip.play();
+      return [clip.videoWidth,clip.videoHeight];
+    } finally {
+      clip.pause();
+      clip.removeAttribute('src');
+      clip.load();
+      URL.revokeObjectURL(url);
+    }
+  })()`);
+  assert.deepEqual(dimensions,[32,24]);
+  await invoke('close_media_source',{token:clips});
+  assert.equal(await hashMedia(),mediaHash);
+  await assert.rejects(invoke('read_archive_video',video),/closed/);
+  checks.push('Mixed album preserves the missing count and its local VP8 clip plays in WebView2');
   await invoke('close_media_source',{token:media});
   assert.equal(await writable(),true);
   await assert.rejects(invoke('page_photo_gallery',{sessionId,...args}),/closed/);
   await invoke('end_photo_gallery',{sessionId});
-  for(const name of ['read_archive_image','read_archive_ai_image','list_archive_photos','ai_image_search']) {
+  for(const name of ['read_archive_image','read_archive_ai_image','list_archive_photos','ai_image_search','discover_media_library','read_archive_video']) {
     await assert.rejects(invoke(name,{...args,...photo,query:'red'}),/closed/);
     await assert.rejects(invoke(name,{...args,member,path:fixture,query:'red'}),/token/);
   }

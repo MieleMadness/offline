@@ -2,9 +2,13 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Videos and albums (v0.56.0, unreleased).** Connect the original ZIP and open **Photos & videos**. Choose **Albums** to find named albums by title or filename, open mixed collections and see missing items. Choose **Videos** to search the entire ZIP for supported filenames. Play clips in a separate viewer with Windows controls, or press Escape to return. New imports also link videos in supported posts and messages. Earlier saved records keep their existing references.
+
+Playback loads one local clip on request, up to 64 MiB. MP4, M4V, MOV and WebM require a [recognized container and a compatible Windows decoder](docs/IMPORT_FORMATS.md#local-video-and-albums). Playable formats vary by device. No transcoding, HEIC preview or internet streaming is included.
+
 **Faster gallery reads (v0.55.0, unreleased).** Indexed photographs reuse the ZIP directory on the verified connection when the archive has up to 16,384 entries and at most 4 MiB from the start of its directory to the end of the file. Larger directories stay on the existing read-on-demand path. The cache holds metadata only and expires with the connection.
 
-**Rediscover your archive (v0.54.0, unreleased).** In **Photographs**, choose a folder from the current page to see matching files throughout the connected ZIP. Open a picture to start a slideshow. Arrow keys step manually and pause playback. Escape closes the viewer. Folder names come from the ZIP and may differ from album titles.
+**Rediscover your archive (v0.54.0, unreleased).** In **Photos & videos**, choose a folder from the current page to see matching files throughout the connected ZIP. Open a picture to start a slideshow. Arrow keys step manually and pause playback. Escape closes the viewer. Folder names come from the ZIP and may differ from album titles.
 
 The **Dashboard** offers past posts by calendar date and year. Choose an activity year to open the first post from a month. The memory calendar selects the latest post per anniversary for up to six previous years. It uses local dates and skips undated posts.
 
@@ -131,15 +135,15 @@ The exact Apache 2.0 license text and required model attribution are included in
 
 ## Complete photo-directory paging (v0.12.0 development)
 
-When you connect the original ZIP, **Photographs** can now browse supported images from anywhere in its directory, including beyond the first **5,000 imported file records**. The gallery requests only 24 filenames at a time, with a count for the currently searched images. Search operates across all eligible ZIP image paths, and Next/Previous can reach photos beyond the saved inventory. The selected photo's exact ZIP entry index is checked when loading its bytes, reducing repeat directory searches.
+When you connect the original ZIP, **Photos & videos** can now browse supported images from anywhere in its directory, including beyond the first **5,000 imported file records**. The gallery requests only 24 filenames at a time, with a count for the currently searched images. Search operates across all eligible ZIP image paths, and Next/Previous can reach photos beyond the saved inventory. The selected photo's exact ZIP entry index is checked when loading its bytes, reducing repeat directory searches.
 
-Without a connection, the gallery lists only the saved inventory (up to 5,000 file records) and withholds image bytes. While connected, the gallery uses a bounded in-memory directory or scans on demand for very large sets. Individual image reads still parse ZIP metadata. The 4 MiB limit remains, and video and HEIC playback are unsupported.
+Without a connection, the gallery lists only the saved inventory (up to 5,000 file records) and withholds image bytes. While connected, the gallery uses a bounded in-memory directory or scans on demand for very large sets. Image previews keep the 4 MiB limit. Indexed reads can reuse the connected ZIP directory.
 
 The import path also restores a missing in-flight operation guard found in code review, preventing overlapping file-picker/import work from proceeding simultaneously.
 
 ## Bounded photograph gallery and full-size viewer (v0.11.0 development)
 
-The **Photographs** gallery now shows **24 images per page**, rather than indefinitely adding mounted images as you browse. Use Previous/Next to move between pages, or use filename search to narrow the selection. Click a photo to open the dedicated full-size viewer. Within the viewer, use the arrow keys or side controls to navigate, **Escape** to close, and the close button to return to the library. The viewer traps keyboard focus until closed, restores focus after closing, and opens one image at a time.
+The **Photos & videos** gallery now shows **24 images per page**, rather than indefinitely adding mounted images as you browse. Use Previous/Next to move between pages, or use filename search to narrow the selection. Click a photo to open the dedicated full-size viewer. Within the viewer, use the arrow keys or side controls to navigate, **Escape** to close, and the close button to return to the library. The viewer traps keyboard focus until closed, restores focus after closing, and opens one image at a time.
 
 Every image continues to be read on demand from the selected original ZIP, not extracted or cached as a persistent copy. Pagination limits how many encoded images are held by the mounted gallery, but this is **not** a thumbnail generator, global memory budget, virtualized index, or 10,000-item performance guarantee. Unsupported or damaged image bytes receive an honest preview-unavailable placeholder.
 
@@ -163,7 +167,7 @@ Inside a Messenger conversation, search the thread's own messages, choose a year
 
 ## On-demand photo previews (development preview)
 
-Open **Photographs** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF and WebP up to 4 MiB each. No photos are extracted to disk or uploaded. Videos, HEIC and some export variations are not supported yet.
+Open **Photos & videos** after importing a Facebook HTML or JSON ZIP to see supported local images. Recognized post photos and Messenger images can also appear inline. Supported previews include JPEG, PNG, GIF and WebP up to 4 MiB each. No photos are extracted to disk or uploaded. HEIC and some export variations remain unsupported.
 
 ### Reconnecting photos
 

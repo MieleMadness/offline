@@ -2,12 +2,12 @@
 
 ## Current plan · December 16, 2026
 
-Work from the [verified 0.54.0 build](https://github.com/MieleMadness/offline/actions/runs/49955794006). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
+Work from the [verified 0.55.0 build](https://github.com/MieleMadness/offline/actions/runs/49958017867). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
 
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
 | 05 | [Import compatibility](IMPORT_FORMATS.md) · [#6](https://github.com/MieleMadness/offline/issues/6), [#10](https://github.com/MieleMadness/offline/issues/10) | Compare HTML and JSON layouts, Unicode, dates and split threads in preview and saved history. Explain skipped records and preserve original sources. Keep separate ZIP reconciliation in 10. |
-| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Browse albums, run a keyboard-friendly slideshow and improve thumbnails. Validate local video and HEIC decoding within resource limits before enabling playback or preview. |
+| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Verify mixed albums and local video playback. Measure thumbnail memory, expand album layouts, and evaluate larger clips and safe HEIC decoding. |
 | 07 | Memories | Rediscover dated posts with On This Day, a memory calendar, life timeline and yearly highlights. Link back to originals and skip uncertain dates. |
 | 08 | Favorites and collections | Save posts, photos and conversations privately. Verify isolation, reopen, backup, restore, removal and named collections without altering the ZIP. |
 | 09 | Advanced search | Combine dates, people, places, media and text. Save searches privately. |
@@ -28,11 +28,13 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 and v0.55.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.56.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
-- [ ] Recognize exported album metadata independently of folder names. Measure thumbnail memory use. Validate video and HEIC support before enabling previews.
+- [x] Recognize [named JSON and HTML albums](IMPORT_FORMATS.md#local-video-and-albums) separately from folders. Search titles and filenames, preserve mixed media, show missing counts and return to the last session page.
+- [x] Add [on-demand video playback](ACCEPTANCE.md#local-video-playback) in the connected gallery, albums and newly imported post and message references. Check generated MP4 and WebM in Windows, including seek, closing and source revocation. Keep the 64 MiB limit.
+- [ ] Measure thumbnail memory across distinct large images. Test more exported layouts, MOV and M4V variants and unsupported decoders. Evaluate bounded playback for larger clips and safe HEIC previews.
 
 ### 07 · Memories · v0.54.0 (unreleased)
 

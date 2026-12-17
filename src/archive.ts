@@ -17,7 +17,7 @@ export interface ArchiveEntry {
   section: SectionId;
   bytes: number;
   kind: string;
-  /** Directory index from a fresh native photo page, not a persisted ZIP reference. */
+  /** Directory index from a fresh native media listing, not a persisted ZIP reference. */
   zipIndex?: number;
 }
 

@@ -1,0 +1,34 @@
+.media-tabs { margin-bottom: 18px; max-width: 100%; flex-wrap: wrap; }
+.media-summary { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:8px 0 12px; }
+.media-summary h2 { font-size:1.2rem; margin:0; overflow-wrap:anywhere; }
+.media-note, .media-summary span, .media-grid small, .media-video small, .media-album > span {
+  color:var(--subtle); font-size:.84rem; line-height:1.55;
+}
+.media-note { overflow-wrap:anywhere; }
+.media-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,218px),1fr)); gap:16px; scroll-margin:20px; }
+.media-video, .media-album, .media-summary button, .media-dialog button {
+  color:var(--ink); background:var(--panel); border:1px solid var(--border); border-radius:12px;
+  display:flex; align-items:center; gap:10px; min-height:42px; padding:8px 12px; font:inherit; text-align:left;
+}
+.media-video:enabled:hover, .media-album:hover, .media-summary button:hover, .media-dialog button:hover {
+  background:var(--accent-soft); border-color:var(--accent);
+}
+.media-clip, .media-video, .media-video span, .media-album { min-width:0; }
+.media-video { width:100%; padding:14px; }
+.media-video:disabled { cursor:default; opacity:1; }
+.media-video svg, .media-cover svg { flex-shrink:0; color:var(--accent); }
+.media-video strong, .media-grid small, .media-dialog strong, .media-dialog footer {
+  display:block; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.media-clip > small { margin:4px 4px 0; }
+.media-album { flex-direction:column; align-items:stretch; padding:10px; gap:3px; overflow-wrap:anywhere; }
+.media-album .soc-photo-frame, .media-cover { width:100%; height:152px; border-radius:6px; margin-bottom:7px; }
+.media-cover { display:grid; place-items:center; background:var(--canvas); }
+.media-grid .soc-photo-open { align-self:start; border-radius:12px; overflow:hidden; }
+.media-dialog { width:min(900px,94vw); padding:0; background:var(--panel); color:var(--ink);
+  border:1px solid var(--border); border-radius:14px; box-shadow:var(--shadow); }
+.media-dialog::backdrop { background:rgb(0 0 0 / 74%); }
+.media-dialog header { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 16px; }
+.media-dialog video:not([hidden]) { display:block; width:100%; max-height:68vh; background:black; }
+.media-dialog p, .media-dialog footer { margin:0; padding:14px 16px; overflow-wrap:anywhere; }
+.media-dialog footer { font-size:.85rem; color:var(--subtle); }

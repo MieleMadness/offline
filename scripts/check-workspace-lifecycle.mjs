@@ -84,7 +84,7 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   checks.push('A fresh unlock after cancellation opens the correct protected workspace');
 
   const section=name=>evaluate(`[...document.querySelectorAll('.soc-nav-item')].find(item=>item.querySelector('span').textContent===${JSON.stringify(name)}).click();true`);
-  await section('Photographs');
+  await section('Photos & videos');
   await wait("document.querySelector('.soc-photo-help')?.textContent.includes('verifies the file')");
   assert.equal(await evaluate("document.querySelector('.soc-photo-open')?.disabled"),true);
   assert.equal(await evaluate("document.querySelector('.soc-photo-open img')===null"),true);

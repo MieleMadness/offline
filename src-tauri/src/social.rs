@@ -191,13 +191,13 @@ fn media_count(value: &Value) -> usize {
 
 /// Resolve references only within the ZIP root; never fetch external or active URLs.
 /// Relative HTML paths use the export document's directory. JSON paths are root-relative.
-fn image_reference(source: &str, uri: &str, relative: bool) -> Option<String> {
+pub(crate) fn media_reference(source: &str, uri: &str, relative: bool) -> Option<String> {
     let raw = uri.trim().replace('\\', "/");
     if raw.is_empty() || raw.len() > 2048 || raw.starts_with('/')
         || raw.starts_with("//") || raw.contains(':') || raw.contains('?') || raw.contains('#')
         || raw.chars().any(char::is_control) { return None; }
     let lower = raw.to_ascii_lowercase();
-    if ![".jpg", ".jpeg", ".png", ".gif", ".webp"].iter().any(|ext| lower.ends_with(ext)) {
+    if ![".jpg", ".jpeg", ".png", ".gif", ".webp", ".mp4", ".mov", ".m4v", ".webm"].iter().any(|ext| lower.ends_with(ext)) {
         return None;
     }
     let mut segments: Vec<&str> = if relative {
@@ -214,27 +214,27 @@ fn image_reference(source: &str, uri: &str, relative: bool) -> Option<String> {
     if safe_name(&canonical) && !canonical.is_empty() { Some(canonical) } else { None }
 }
 
-fn add_image_path(value: &Value, source: &str, out: &mut Vec<String>) {
+fn add_media_path(value: &Value, source: &str, out: &mut Vec<String>) {
     if out.len() >= 8 { return; }
     let uri = value.get("uri").and_then(Value::as_str)
         .or_else(|| value.get("path").and_then(Value::as_str));
-    if let Some(path) = uri.and_then(|raw| image_reference(source, raw, raw.starts_with('.'))) {
+    if let Some(path) = uri.and_then(|raw| media_reference(source, raw, raw.starts_with('.'))) {
         if !out.contains(&path) { out.push(path); }
     }
 }
 
-/// Extract only image members whose references were supplied by the export, never web URLs.
-fn media_image_paths(value: &Value, source: &str) -> Vec<String> {
+/// Extract only image and video members whose references were supplied by the export, never web URLs.
+fn media_paths(value: &Value, source: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for category in ["photos", "gifs", "attachments", "videos"] {
+    for category in ["photos", "videos", "gifs", "attachments"] {
         if let Some(items) = value.get(category).and_then(Value::as_array) {
             for entry in items.iter().take(32) {
-                add_image_path(entry, source, &mut out);
-                if let Some(media) = entry.get("media") { add_image_path(media, source, &mut out); }
+                add_media_path(entry, source, &mut out);
+                if let Some(media) = entry.get("media") { add_media_path(media, source, &mut out); }
                 if let Some(data) = entry.get("data").and_then(Value::as_array) {
                     for item in data.iter().take(16) {
-                        add_image_path(item, source, &mut out);
-                        if let Some(media) = item.get("media") { add_image_path(media, source, &mut out); }
+                        add_media_path(item, source, &mut out);
+                        if let Some(media) = item.get("media") { add_media_path(media, source, &mut out); }
                     }
                 }
                 if out.len() >= 8 { break; }
@@ -283,7 +283,7 @@ fn json_post(entry: &Value, path: &str, index: usize) -> Option<Post> {
             text,
             media_count: media,
             engagement: engagement::counters(entry),
-            media_paths: media_image_paths(entry, path),
+            media_paths: media_paths(entry, path),
             source_path: path.to_owned(),
     })
 }
@@ -294,7 +294,7 @@ fn json_message(entry: &Value, path: &str, index: usize) -> Option<Message> {
     let attachments = media_count(entry);
     if body.trim().is_empty() && attachments == 0 { return None; }
     Some(Message {id: format!("{path}#{index}"), sender: clipped(&sender), timestamp: time_at(entry),
-        text: clipped(&body), attachments, media_paths: media_image_paths(entry, path)})
+        text: clipped(&body), attachments, media_paths: media_paths(entry, path)})
 }
 
 fn is_message_file(lower: &str) -> bool {
@@ -964,24 +964,25 @@ mod tests {
     #[test]
     fn links_only_local_json_photo_references_and_rejects_remote_urls() {
         assert_eq!(
-            image_reference("posts/part_1.json", "photos/synthetic.jpg", false).as_deref(),
+            media_reference("posts/part_1.json", "photos/synthetic.jpg", false).as_deref(),
             Some("photos/synthetic.jpg"),
         );
         assert_eq!(
-            image_reference("messages/inbox/alex/message_1.json", "../photos/image.png", true).as_deref(),
+            media_reference("messages/inbox/alex/message_1.json", "../photos/image.png", true).as_deref(),
             Some("messages/inbox/photos/image.png"),
         );
         for bad in ["https://example.com/image.jpg", "data:image/png;base64,a", "/absolute.png",
             "../../outside.jpg", "photos/evil.svg", "photos/x.jpg?token=abc"] {
-            assert!(image_reference("posts/part_1.json", bad, false).is_none(), "{bad}");
+            assert!(media_reference("posts/part_1.json", bad, false).is_none(), "{bad}");
         }
         let json = serde_json::json!({
+            "videos": [{"uri":"clips/trip.mp4"},{"uri":"https://remote.test/clip.mp4"}],
             "photos": [{"uri": "photos/a.jpg"}, {"uri": "https://remote.test/evil.jpg"}],
             "attachments": [{"data": [{"media": {"uri": "photos/b.webp"}},
                                        {"external_context":{"uri":"https://remote.test/pic.jpg"}}]}]
         });
-        assert_eq!(media_image_paths(&json, "posts/part_1.json"),
-            vec!["photos/a.jpg", "photos/b.webp"]);
+        assert_eq!(media_paths(&json, "posts/part_1.json"),
+            vec!["photos/a.jpg", "clips/trip.mp4", "photos/b.webp"]);
     }
 
     #[test]
