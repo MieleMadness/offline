@@ -83,6 +83,9 @@ export async function verifyImageRestart({mode,evaluate,command,expected,fixture
   const first=mode==='image-start';
   const bundle=await build({
     stdin:{contents:harness,loader:'tsx',resolveDir:root},bundle:true,write:false,format:'iife',
+    // The packaged window already supplies the styles. This isolated test
+    // mounts just the JavaScript bundle, like the history restart check.
+    loader:{'.css':'empty'},
     globalName:'OfflineImageQA',platform:'browser',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},
     plugins:[{name:'fictional-model',setup(api){
       api.onResolve({filter:/\/embedded-ai$/},()=>({path:'synthetic',namespace:'test-model'}));

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.56.1 · Windows image restart verification (unreleased)
+
+- Let the isolated image restart test load components that import stylesheets. The packaged window already loads the styles. The 0.56.0 run passed video playback before the image test bundle failed.
+
 ## v0.56.0 · Video playback and album recognition (unreleased)
 
 - Added paged Videos and Albums views to Photos & videos. Find named JSON and HTML albums independently of folders, review missing items, and reopen the last media page from the dashboard during the current session.
