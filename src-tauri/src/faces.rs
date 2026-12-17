@@ -134,8 +134,38 @@ pub struct MediaSources {
 }
 
 pub(crate) struct VerifiedSource {
-    file: Mutex<File>,
+    // The cloned ZIP reader shares the same seek position as the verified
+    // file. Both live under this lock and expire with this source token.
+    file: Mutex<MediaFile>,
     closed: AtomicBool,
+}
+
+struct MediaFile {
+    file: File,
+    directory: Option<zip::ZipArchive<File>>,
+}
+
+const MAX_REUSED_ENTRIES: usize = 16_384;
+const MAX_REUSED_DIRECTORY: u64 = 4 * 1024 * 1024;
+
+fn reusable_directory(entries: usize, start: u64, length: u64) -> bool {
+    entries <= MAX_REUSED_ENTRIES && length.checked_sub(start)
+        .is_some_and(|bytes| bytes <= MAX_REUSED_DIRECTORY)
+}
+
+impl MediaFile {
+    fn with_directory<T>(
+        &mut self, read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if let Some(zip) = &mut self.directory { return read(zip); }
+        let file = self.file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
+        let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
+        let mut zip = zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.")?;
+        let keep = reusable_directory(zip.len(), zip.central_directory_start(), length);
+        let result = read(&mut zip);
+        if keep && result.is_ok() { self.directory = Some(zip); }
+        result
+    }
 }
 
 impl VerifiedSource {
@@ -150,6 +180,20 @@ impl VerifiedSource {
     pub(crate) async fn read<T: Send + 'static>(
         self: &Arc<Self>,
         read: impl FnOnce(&mut File) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        self.access(move |state| read(&mut state.file)).await
+    }
+
+    pub(crate) async fn read_directory<T: Send + 'static>(
+        self: &Arc<Self>,
+        read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        self.access(move |state| state.with_directory(read)).await
+    }
+
+    async fn access<T: Send + 'static>(
+        self: &Arc<Self>,
+        read: impl FnOnce(&mut MediaFile) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         let source = Arc::clone(self);
         let result = tauri::async_runtime::spawn_blocking(move || {
@@ -188,7 +232,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            file: Mutex::new(file), closed: AtomicBool::new(false),
+            file: Mutex::new(MediaFile {file, directory: None}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -389,6 +433,53 @@ mod tests {
         zip.finish().unwrap();
         path
     }
+    #[test]
+    fn directory_budget_skips_large_metadata_without_rejecting_reads() {
+        assert!(reusable_directory(16_384, 10, 10 + 4 * 1024 * 1024));
+        assert!(!reusable_directory(16_385, 0, 512));
+        assert!(!reusable_directory(1, 0, 4 * 1024 * 1024 + 1));
+        assert!(!reusable_directory(1, 100, 99));
+        let path = std::env::temp_dir().join(format!("offline-large-directory-{}.zip", uuid::Uuid::new_v4()));
+        let mut writer = zip::ZipWriter::new(File::create(&path).unwrap());
+        for i in 0..=MAX_REUSED_ENTRIES {
+            writer.start_file(format!("photos/{i}.png"), zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)).unwrap();
+        }
+        drop(writer.finish().unwrap());
+        let mut state = MediaFile {file:File::open(&path).unwrap(), directory:None};
+        assert_eq!(state.with_directory(|zip| Ok(zip.len())).unwrap(), MAX_REUSED_ENTRIES+1);
+        assert!(state.directory.is_none());
+        drop(state);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn directory_reuse_is_bound_to_one_live_source_and_survives_interleaved_seeks() {
+        let path = fixture("one verified source");
+        let sources = MediaSources::default();
+        let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+        let source = sources.source(&token).unwrap();
+        assert!(tauri::async_runtime::block_on(source.read_directory::<()>(|_| Err("Rejected".into()))).is_err());
+        assert!(source.file.lock().unwrap().directory.is_none());
+        for _ in 0..3 {
+            let body = tauri::async_runtime::block_on(source.read_directory(|zip| {
+                let mut text = String::new();
+                zip.by_index(0).unwrap().read_to_string(&mut text).unwrap();
+                Ok(text)
+            })).unwrap();
+            assert_eq!(body, "one verified source");
+            assert!(source.file.lock().unwrap().directory.is_some());
+            tauri::async_runtime::block_on(source.read(|file| {
+                open_verified_zip(file)?;
+                Ok(())
+            })).unwrap();
+        }
+        sources.close(&token);
+        assert!(tauri::async_runtime::block_on(source.read_directory::<()>(|_| panic!("closed"))).is_err());
+        drop(source);
+        fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn renderer_reload_drops_live_sources_and_rejects_late_verification() {
         let path = fixture("synthetic");

@@ -275,6 +275,12 @@ fn safe_zip_member(name: &str) -> bool {
 }
 
 fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ArchiveImage, String> {
+    read_from_directory(&mut zip, path, preferred_index)
+}
+
+fn read_from_directory<R: Read + Seek>(
+    zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>,
+) -> Result<ArchiveImage, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
     let index = if let Some(index) = preferred_index {
@@ -335,7 +341,12 @@ fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_inde
 pub async fn read_archive_image(
     sources: tauri::State<'_, MediaSources>, token: String, member: String, index: Option<usize>
 ) -> Result<ArchiveImage, String> {
-    sources.source(&token)?.read(move |file| read_image(open_verified_zip(file)?, &member, index)).await
+    let source = sources.source(&token)?;
+    if index.is_some() {
+        source.read_directory(move |zip| read_from_directory(zip, &member, index)).await
+    } else {
+        source.read(move |file| read_image(open_verified_zip(file)?, &member, None)).await
+    }
 }
 
 /// A separate, strictly bounded decode gate for local embedding inference.
@@ -407,6 +418,17 @@ mod tests {
         let oversize_zip = fixture(&[("photos/too-large.png", &enormous)]);
         assert!(read_ai_image(oversize_zip, "photos/too-large.png", Some(0))
             .unwrap_err().contains("25-megapixel"));
+    }
+
+    #[test]
+    fn repeated_indexed_reads_check_member_identity_and_type_every_time() {
+        let mut directory = fixture(&[("photos/one.png", PNG), ("photos/two.png", b"not a png")]);
+        for _ in 0..3 {
+            assert_eq!(read_from_directory(&mut directory, "photos/one.png", Some(0)).unwrap().mime, "image/png");
+            assert!(read_from_directory(&mut directory, "photos/one.png", Some(1)).is_err());
+            assert!(read_from_directory(&mut directory, "photos/two.png", Some(1)).is_err());
+            assert!(read_from_directory(&mut directory, "../one.png", Some(0)).is_err());
+        }
     }
 
     #[test]

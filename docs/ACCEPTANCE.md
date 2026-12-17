@@ -1,5 +1,13 @@
 # Offline — Family archive acceptance checklist
 
+## Indexed photo reads
+
+Run the locked Windows native tests with fictional files. Check the entry and directory byte thresholds, uncached fallback, interleaved reads on one handle, source revocation, and repeated wrong index, unsafe path and invalid type failures.
+
+For the local timing comparison, use two folders named `Lake` and `Lakes` with alternating filenames and 10,012 copies of an 800 × 500 synthetic PNG. In a fresh isolated debug WebView2 instance, verify the import, the last four gallery items, the exact folder count (5,006), and a single filtered match at ZIP index 10,010. Then time 24 concurrent indexed photo requests through browser image decode. Check all dimensions and verify the input SHA-256 again.
+
+One local run took 3,048 ms for the page before directory reuse and 141 ms with reuse. Import and initial gallery indexing are outside those timings. Repeated image data, a warm filesystem and a debug build limit what this comparison can predict. Use this as a functional regression check. Timing varies by machine.
+
 ## v0.52.2 — Constrained recovery
 
 Run [the constrained rehearsal](HISTORY_BACKUPS.md#constrained-memory-checks). Confirm the renderer reports the requested bound, the streamed file exceeds 490 MiB, the restored profile reopens after catalog loss and 90,000 source positions and IDs match. The hosted pressure step must fail safely after eight staged pages, release reserved space and recover the same fictional backup. Check the native and frontend file boundaries and older checkpoint counter reconstruction.

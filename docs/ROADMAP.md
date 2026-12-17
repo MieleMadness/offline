@@ -2,7 +2,7 @@
 
 ## Current plan · December 16, 2026
 
-Work from the [verified 0.53.0 build](https://github.com/MieleMadness/offline/actions/runs/49951824951). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
+Work from the [verified 0.54.0 build](https://github.com/MieleMadness/offline/actions/runs/49955794006). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
 
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
@@ -28,9 +28,10 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 and v0.55.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
+- [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
 - [ ] Recognize exported album metadata independently of folder names. Measure thumbnail memory use. Validate video and HEIC support before enabling previews.
 
 ### 07 · Memories · v0.54.0 (unreleased)
