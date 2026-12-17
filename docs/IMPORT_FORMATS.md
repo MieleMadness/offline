@@ -10,6 +10,8 @@ The 0.53.0 preview and new saved imports share these rules. Coverage is based on
 | Messenger | `message.json` or `messages.json` under a messages directory, alongside numbered parts | The folder identifies the thread. Accept `messages_v2` as a fallback and string or named participants. |
 | JSON dates | RFC 3339 with T and explicit offset or Z in `timestamp` or `creation_timestamp` | Keep ambiguous dates unknown. Numeric seconds and milliseconds remain supported. |
 
+Version 0.54.0 also reads section or list-item cards marked `_a6-g` in documents with no original div/article cards. Day-first English month names, minute-precision ISO times and numeric Unix seconds in `data-utime` on recognized time elements are accepted. Dates without a time zone remain approximate. Files with no readable post or message entries are counted separately from files that could not be opened. Empty exports can trigger the same warning as an unfamiliar structure.
+
 Version 3 cursors select the expanded layouts. Version 2 checkpoints retain their file order, document mapping and array selection. Both use the same record identity contract. Older apps cannot resume version 3 checkpoints. Already saved pages are never reinterpreted. Use a fresh profile to compare an earlier import. Combining separate ZIPs is still planned.
 
 ## Post engagement and account activity

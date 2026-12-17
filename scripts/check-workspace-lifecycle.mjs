@@ -143,10 +143,31 @@ export async function checkWorkspaceLifecycle({evaluate,command,checks,bundleTex
   await section('My timeline');await wait(visible);
   checks.push('Successful PIN rotation locks the workspace and the new PIN unlocks it');
 
+  const bookmark=".soc-post .favorite-button";
+  await wait(`!!document.querySelector('${bookmark}:enabled')`);
+  await evaluate(`document.querySelector('${bookmark}').click();true`);
+  await wait(`document.querySelector('${bookmark}:enabled')?.getAttribute('aria-pressed')==='true'`);
+  await click('Dashboard');
+  await wait("!!document.querySelector('.dash-collections')");
+  await evaluate("document.querySelector('.dash-collections summary').click();true");
+  await click('Organize');
+  await wait("!!document.querySelector('.favorite-row input')");
+  await evaluate("document.querySelector('.favorite-row input').value='Fictional outings';document.querySelector('.favorite-row form').requestSubmit();true");
+  await wait("document.querySelector('.favorite-row')?.textContent.includes('Fictional outings') && !document.querySelector('.favorite-row input')");
+
   await evaluate(`(()=>{const select=document.querySelector('[aria-label="Current family profile"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(other)});select.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
   await wait("document.body.textContent.includes('Every memory has a place')");assert.equal(await evaluate(visible),false);
   await evaluate(`(()=>{const select=document.querySelector('[aria-label="Current family profile"]');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${JSON.stringify(owner)});select.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
   await locked();assert.equal(await evaluate(visible),false);
   checks.push('Switching family members hides records and returning requires another unlock');
+  assert.equal(await evaluate("document.body.textContent.includes('Fictional outings')"),false);
+  await fill(['87654321']);await submit();await wait(dashboard);
+  await wait("document.querySelector('.favorite-row')?.textContent.includes('Fictional outings')");
+  await evaluate("document.querySelector('.dash-collections summary').click();document.querySelector('.favorite-row button').click();true");
+  await wait(`document.querySelector('${bookmark}')?.getAttribute('aria-pressed')==='true'`);
+  await evaluate(`document.querySelector('${bookmark}').click();true`);
+  await wait(`document.querySelector('${bookmark}:enabled')?.getAttribute('aria-pressed')==='false'`);
+  await click('Lock preview');await locked();
+  checks.push('Favorite survives profile switching and unlock, reopens the post and can be removed');
   return {owner,other,secret,button,wait,click,fill,submit,locked,visible};
 }

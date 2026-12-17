@@ -11,6 +11,8 @@ import {
 import { formatNumber, formatSize } from "./archive";
 import { meaningfulCount, type ImportedArchive } from "./social-model";
 import { validateFaceReferences, type FaceReference } from "./face-data";
+import {FavoriteProvider} from "./components/Favorites";
+import {validateFavorites, type Favorite} from "./favorites";
 import Dashboard from "./components/Dashboard";
 import { RecentContext, remember, type Visit } from "./recent";
 import Feed from "./components/Feed";
@@ -536,6 +538,31 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     };
   }
 
+  async function saveFavorites(items:Favorite[]) {
+    if (!archive?.sourceSha256 || !snapshot || !unlocked || locked || enrolling || pendingImport) return;
+    const operation = begin();
+    if (!operation) return;
+    try {
+      if (items.length > 500) throw new Error("This profile has 500 favorites. Remove one before adding another.");
+      const favorites = {sourceSha256:archive.sourceSha256, items};
+      validateFavorites(favorites,archive);
+      const nextArchive = {...archive,favorites};
+      const next = {...await seal(activeProfileId,nextArchive,unlocked.key,snapshot.salt,snapshot.epoch),
+        credential:snapshot.credential};
+      operation.check();
+      await saveSnapshot(activeProfileId,next,snapshot.revision,operation.signal);
+      operation.check();
+      // A new vault revision remounts the authenticated history reader.
+      const current = recent.current[0];
+      if (current && current.view === view && (current.view === "feed" || current.view === "messages")
+        && current.saved && current.query === query) setHistoryTarget(current.saved);
+      setSnapshot(next);
+      setUnlocked({key:unlocked.key,archive:nextArchive});
+    } catch (cause) {
+      if (!operation.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not update favorites. Try again.");
+    } finally { finish(operation); }
+  }
+
   async function saveFaceReferences(references: FaceReference[]) {
     if (!archive || !snapshot || !unlocked || locked || enrolling) {
       throw new Error("Unlock this workspace before saving a face reference.");
@@ -684,7 +711,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
             <div><ShieldCheck size={22} aria-hidden="true"/><strong>Your data</strong><span>See your export</span></div>
           </div>
           <p className="soc-preview-limit">Preview supports recognized Facebook HTML and JSON post, message and selected account-data layouts. Use Save encrypted copy after importing to keep a passphrase-protected preview. JPEG, PNG, GIF and WebP previews require connecting the original ZIP. Video playback and more export variants are planned.</p>
-        </div></div> : <RecentContext.Provider value={{initial, record:visit => {
+        </div></div> : <FavoriteProvider value={snapshot && unlocked && archive.sourceSha256 ? {archive,busy,save:saveFavorites} : null}><RecentContext.Provider value={{initial, record:visit => {
           if (renderedLifetime === workspaceLifetime.current) recent.current = remember(recent.current,visit);
         }}}>
           {view === "dashboard" && activeProfile && <Dashboard archive={archive} profile={activeProfile}
@@ -735,7 +762,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           <footer className="soc-bottom-status"><span><LockKeyhole size={13} aria-hidden="true"/> Files stay on this device</span>
             {view !== "dashboard" && !showingSaved && <span>{formatNumber(archive.social.filesRead)} HTML/JSON files · {formatNumber(meaningfulCount(archive.social))} preview records</span>}
           </footer>
-        </RecentContext.Provider>}
+        </RecentContext.Provider></FavoriteProvider>}
       </main>
     </div>
     {showLicenses && <Suspense fallback={<div role="status">Opening offline license details…</div>}>

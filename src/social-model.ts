@@ -77,6 +77,7 @@ export function filterDataRecords(
 
 export interface ImportedArchive {
   sourceSha256?: string;
+  favorites?: import("./favorites").Favorites;
   faceReferences?: import("./face-data").FaceReference[];
   report: ArchiveReport;
   social: SocialArchive;

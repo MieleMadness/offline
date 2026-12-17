@@ -293,6 +293,22 @@ mod tests {
     }
 
     #[test]
+    fn section_cards_and_machine_dates_agree_across_readers() {
+        let bytes = fixture(vec![("posts/your_posts.html".into(),
+            br#"<section class="_a6-g"><div class="_a6-p">Lake</div><abbr data-utime="1609459200">ambiguous</abbr></section>
+                <section class="_a6-g"><div class="_a6-p">Town</div><abbr data-utime="-10">01/02/03</abbr></section>"#.to_vec())]);
+        let preview = scan(ZipArchive::new(Memory::new(&bytes)).unwrap()).unwrap();
+        assert_eq!(preview.posts.len(), 2);
+        assert_eq!(preview.posts[0].timestamp, Some(1609459200));
+        assert_eq!(preview.posts[1].timestamp, None);
+        let (records, _, _) = collect(&bytes);
+        assert_eq!(records.len(), 2);
+        for (record,post) in records.iter().zip(&preview.posts) {
+            assert_eq!(record.value, serde_json::json!(post));
+        }
+    }
+
+    #[test]
     fn old_and_new_checkpoints_keep_their_own_layout_across_pages() {
         let rows = vec![serde_json::json!({"text":"fiction"}); 501];
         let bytes = fixture(vec![("your_posts.json".into(), serde_json::to_vec(&rows).unwrap())]);

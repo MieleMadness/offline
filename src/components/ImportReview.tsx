@@ -53,7 +53,7 @@ export default function ImportReview({ candidate, assessment, previous, hasSaved
       <div>
         <strong>{hasSavedCopy ? "This will overwrite the encrypted saved preview" :
           "This will replace the current session preview"}</strong>
-        <p>Any content that only exists in the current preview will disappear from this library.
+        <p>Replacing this archive removes its favorites, collections and any content saved only in this library.
           The original ZIPs remain unchanged. {hasSavedCopy ?
             "Create an encrypted backup of the current preview before replacing it if you may need to recover these memories." :
             "You can cancel to keep browsing your current session."}</p>

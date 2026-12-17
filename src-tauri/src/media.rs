@@ -95,14 +95,24 @@ impl PhotoPage {
     }
 }
 
+fn photo_folder_matches(path: &str, folder: Option<&str>) -> bool {
+    folder.is_none_or(|name| path.rsplit_once('/').map_or("", |(parent, _)| parent) == name)
+}
+
 fn list_photo_members<R: Read + Seek>(
     zip: ZipArchive<R>, offset: usize, limit: usize, query: &str,
+) -> Result<PhotoPage, String> {
+    list_photo_folder(zip, offset, limit, query, None)
+}
+
+fn list_photo_folder<R: Read + Seek>(
+    zip: ZipArchive<R>, offset: usize, limit: usize, query: &str, folder: Option<&str>,
 ) -> Result<PhotoPage, String> {
     validate_photo_page(offset, limit, query)?;
     let needle = query.trim().to_lowercase();
     let mut page = PhotoPage::new(offset, limit);
     scan_photo_members(zip, |path, bytes, kind, index| {
-        if needle.is_empty() || path.to_lowercase().contains(&needle) {
+        if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
             page.add(limit, path, bytes, kind, index);
         }
         true
@@ -137,9 +147,9 @@ impl PhotoDirectory {
         Ok(fits.then_some(Self(photos)))
     }
 
-    fn page(&self, offset: usize, limit: usize, query: &str) -> PhotoPage {
+    fn page(&self, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> PhotoPage {
         let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
+        if needle.is_empty() && folder.is_none() {
             let mut page = PhotoPage::new(offset, limit);
             page.total = self.0.len();
             page.entries.extend(self.0.iter().skip(offset).take(limit).map(|photo| PhotoMember {
@@ -150,7 +160,7 @@ impl PhotoDirectory {
         }
         let mut page = PhotoPage::new(offset, limit);
         for photo in &self.0 {
-            if photo.search_path.contains(&needle) {
+            if photo_folder_matches(&photo.path, folder) && photo.search_path.contains(&needle) {
                 page.add(limit, &photo.path, photo.bytes, photo.kind, photo.index);
             }
         }
@@ -170,7 +180,7 @@ struct GallerySession {
 }
 
 impl GallerySession {
-    fn page(&self, file: &mut File, offset: usize, limit: usize, query: &str) -> Result<PhotoPage, String> {
+    fn page(&self, file: &mut File, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> Result<PhotoPage, String> {
         validate_photo_page(offset, limit, query)?;
         let mut cache = self.cache.lock().map_err(|_| "The photo directory is unavailable.".to_string())?;
         if cache.is_none() {
@@ -178,9 +188,9 @@ impl GallerySession {
             *cache = Some(CachedDirectory { directory });
         }
         if let Some(directory) = cache.as_ref().and_then(|cached| cached.directory.as_ref()) {
-            return Ok(directory.page(offset, limit, query));
+            return Ok(directory.page(offset, limit, query, folder));
         }
-        list_photo_members(open_verified_zip(file)?, offset, limit, query)
+        list_photo_folder(open_verified_zip(file)?, offset, limit, query, folder)
     }
 }
 
@@ -218,14 +228,17 @@ pub fn end_photo_gallery(state: tauri::State<'_, PhotoGalleryState>, session_id:
 #[tauri::command]
 pub async fn page_photo_gallery(
     sources: tauri::State<'_, MediaSources>,
-    state: tauri::State<'_, PhotoGalleryState>, session_id: String, offset: usize, limit: usize, query: String,
+    state: tauri::State<'_, PhotoGalleryState>, session_id: String, offset: usize, limit: usize, query: String, folder: Option<String>,
 ) -> Result<PhotoPage, String> {
+    if folder.as_ref().is_some_and(|name| name.len() > 16384 || name.chars().any(char::is_control)) {
+        return Err("The photo folder is invalid.".into());
+    }
     let session = state.0.lock()
         .map_err(|_| "The photo gallery is unavailable.".to_string())?
         .as_ref().filter(|session| session.id == session_id).cloned()
         .ok_or_else(|| "This photo gallery is no longer open.".to_string())?;
     let source = sources.source(&session.token)?;
-    source.read(move |file| session.page(file, offset, limit, &query)).await
+    source.read(move |file| session.page(file, offset, limit, &query, folder.as_deref())).await
 }
 
 #[tauri::command]
@@ -418,7 +431,7 @@ mod tests {
         // The first ZIP member is index.html; member 5,101 is photo #5,100.
         // Exercise the session index against a generated ZIP on disk.
         let mut file = File::open(&path).unwrap();
-        let page = gallery.page(&mut file, 5_100, 24, "synthetic")
+        let page = gallery.page(&mut file, 5_100, 24, "synthetic", None)
             .expect("list images past the old 5,000-path inventory cutoff");
         assert_eq!(page.total, 5_125);
         assert_eq!(page.offset, 5_100);
@@ -435,7 +448,7 @@ mod tests {
         assert!(bytes.windows(4).any(|part| part == b"IDAT".as_slice()));
 
         assert!(gallery.cache.lock().unwrap().as_ref().unwrap().directory.is_some());
-        let last_page = gallery.page(&mut file, 5_124, 24, "").unwrap();
+        let last_page = gallery.page(&mut file, 5_124, 24, "", None).unwrap();
         assert_eq!(last_page.total, 5_125);
         assert_eq!(last_page.entries.len(), 1);
         assert_eq!(last_page.entries[0].path, "photos/synthetic_005124.png");
@@ -487,16 +500,30 @@ mod tests {
     }
 
     #[test]
+    fn exact_photo_folders_work_with_or_without_the_cache() {
+        let files = [("photos/lake/one.png", PNG), ("photos/lakes/not.png", PNG),
+            ("photos/lake/sub/not.png", PNG), ("photos/lake/two.png", PNG), ("root.png", PNG)];
+        let directory = PhotoDirectory::build(fixture(&files), MAX_INDEX_PATH_BYTES).unwrap().unwrap();
+        for page in [directory.page(1, 1, "", Some("photos/lake")),
+            list_photo_folder(fixture(&files), 1, 1, "", Some("photos/lake")).unwrap()] {
+            assert_eq!(page.total, 2);
+            assert_eq!(page.entries[0].zip_index, 3);
+        }
+        assert_eq!(directory.page(0, 24, "TWO", Some("photos/lake")).total, 1);
+        assert_eq!(directory.page(0, 24, "", Some("")).total, 1);
+    }
+
+    #[test]
     fn reuses_an_index_for_search_and_pagination() {
         let files = [("index.html", PNG), ("photos/Fleur.PNG", PNG), ("photos/Blue.png", PNG),
             ("photos/fleur_2.gif", PNG)];
         let directory = PhotoDirectory::build(fixture(&files), MAX_INDEX_PATH_BYTES)
             .expect("valid directory").expect("small directory fits");
-        let filtered = directory.page(1, 1, " FLEUR ");
+        let filtered = directory.page(1, 1, " FLEUR ", None);
         assert_eq!(filtered.total, 2);
         assert_eq!(filtered.entries[0].path, "photos/fleur_2.gif");
         assert_eq!(filtered.entries[0].zip_index, 3);
-        let unfiltered = directory.page(1, 1, "");
+        let unfiltered = directory.page(1, 1, "", None);
         assert_eq!(unfiltered.total, 3);
         assert_eq!(unfiltered.entries[0].path, "photos/Blue.png");
         let streamed = list_photo_members(fixture(&files), 1, 1, " FLEUR ").unwrap();

@@ -1,3 +1,4 @@
+import {FavoriteButton} from "./Favorites";
 import {useContext, useEffect, useMemo, useRef, useState} from "react";
 import {ChevronLeft, ChevronRight, Paperclip} from "lucide-react";
 import {formatNumber} from "../archive";
@@ -132,6 +133,7 @@ function Thread(props: ThreadProps) {
       <div><strong title={thread.title}>{thread.title}</strong>
         <span title={thread.id}>{thread.participants.length ? thread.participants.join(", ")+" · " : ""}{thread.id}</span>
       </div>
+      <FavoriteButton target={{kind:"savedChat",key:thread.id,label:thread.title || "Conversation"}}/>
     </header>
     <div className="soc-feed-filters">
       <label className="soc-select-wrap">

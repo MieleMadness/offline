@@ -124,7 +124,7 @@ function TimelinePages({store, index, year, mediaOnly, oldest, query, sourceZip,
   return <>
     <SavedPages label="Saved timeline pages" top={top} page={page} length={ordered.length} onPage={jump}/>
     {rows ? <div key={page} className="soc-feed-list">
-      <TimelinePosts posts={rows.map(row=>row.post)} query={query} sourceZip={sourceZip}
+      <TimelinePosts positions={rows.map(row=>row.batch+"/"+row.row)} posts={rows.map(row=>row.post)} query={query} sourceZip={sourceZip}
         sourceIndex={start-first} sourceRef={sourceButton}
         onSource={i=>onHistory({batch:rows[i]!.batch,row:rows[i]!.row,year,mediaOnly,oldest,query})}/>
       <SavedPages label="Continue saved timeline" page={page} length={ordered.length} onPage={jump} compact/>

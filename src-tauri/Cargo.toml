@@ -1,6 +1,6 @@
 [package]
 name = "offline"
-version = "0.53.0"
+version = "0.54.0"
 description = "Private desktop explorer for personal data exports"
 authors = ["Offline contributors"]
 edition = "2021"

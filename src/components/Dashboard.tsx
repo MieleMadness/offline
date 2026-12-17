@@ -7,6 +7,9 @@ import type { HistoryWorkspace } from "../history-run";
 import type { FamilyProfile } from "../profiles";
 import type { Visit } from "../recent";
 import { dateLabel, type ImportedArchive } from "../social-model";
+import {Collections} from "./Collections";
+import Memories from "./Memories";
+import type {PostLocation} from "../engagement";
 import EngagementPanel from "./Engagement";
 import { ArchivePhoto } from "./ArchivePhoto";
 import ImportSummary from "./ImportSummary";
@@ -75,6 +78,7 @@ export default function Dashboard(props: Props) {
       </div>}
     </header>
     <Recent {...props}/>
+    <Collections source={props.sourceZip} open={onOpen}/>
     {workspace && saved ? <SavedStats workspace={workspace} source={archive.sourceSha256} onOpen={onOpen}/> :
       <Overview stats={preview} saved={false} onOpen={onOpen} approximate={archive.social.htmlFilesRead > 0}/>}
     <PhotoStrip report={archive.report} source={props.sourceZip} onOpen={onOpen}/>
@@ -103,6 +107,12 @@ function SavedStats({workspace, source, onOpen}: {workspace:HistoryWorkspace; so
 interface OverviewProps {stats:ProfileStats; saved:boolean; onOpen:Open; approximate:boolean}
 function Overview({stats, saved, onOpen, approximate}: OverviewProps) {
   const {total, top, conversations, records, ungrouped} = stats;
+  function openPost(location?:PostLocation) {
+    if (location === undefined) return onOpen("feed",saved);
+    const filters = {year:"all", mediaOnly:false, query:""};
+    onOpen("feed",saved,{view:"feed", ...filters, ...(typeof location === "number"
+      ? {previewIndex:location} : {saved:{...location,...filters,oldest:false}})});
+  }
   const metrics = [
     [CalendarDays, "Posts", total.posts, "feed"],
     [MessageCircle, "Messages", total.messages, "messages"],
@@ -116,8 +126,9 @@ function Overview({stats, saved, onOpen, approximate}: OverviewProps) {
           <span><Icon size={17} aria-hidden="true"/>{label}</span><strong>{number(count)}</strong>
         </button>)}
     </div>
+    <Memories calendar={stats.calendar} open={openPost}/>
     <div className="dash-columns">
-      <Activity stats={stats} saved={saved} onOpen={onOpen} approximate={approximate}/>
+      <Activity openPost={openPost} stats={stats} saved={saved} onOpen={onOpen} approximate={approximate}/>
       {!!top.length && <section className="dash-chats">
         <h2>Most active chats</h2>
         <p>By message count</p>
@@ -131,17 +142,12 @@ function Overview({stats, saved, onOpen, approximate}: OverviewProps) {
           </button>)}
       </section>}
     </div>
-    <EngagementPanel stats={stats.engagement} posts={total.posts} onPosts={location=>{
-      if (location === undefined) return onOpen("feed",saved);
-      const filters = {year:"all", mediaOnly:false, query:""};
-      onOpen("feed",saved,{view:"feed", ...filters, ...(typeof location === "number"
-        ? {previewIndex:location} : {saved:{...location,...filters,oldest:false}})});
-    }}/>
+    <EngagementPanel stats={stats.engagement} posts={total.posts} onPosts={openPost}/>
     {!!ungrouped && <p>{number(ungrouped)} messages without a verified folder count toward messages only.</p>}
   </>;
 }
 
-function Activity({stats, saved, onOpen, approximate}: OverviewProps) {
+function Activity({stats, saved, onOpen, approximate, openPost}: OverviewProps & {openPost:(location:PostLocation)=>void}) {
   const {years, first, last, undated} = stats;
   const [selection,setSelection] = useState("all");
   const year = years.find(y=>y.year === selection);
@@ -179,7 +185,7 @@ function Activity({stats, saved, onOpen, approximate}: OverviewProps) {
             {key === "both" ? "Both" : key === "posts" ? "Posts" : "Messages"}
           </button>)}
       </div>
-      <div className="dash-bars" key={selection} role="group" aria-label={year ? "Monthly counts in "+selection : "Annual counts"}>
+      <div className={year ? "dash-bars monthly" : "dash-bars"} key={selection} role="group" aria-label={year ? "Monthly counts in "+selection : "Annual counts"}>
         {bars.map((bar,i)=>{
           const label = bar.label + " · " + [
             metric !== "messages" && number(bar.posts)+" posts",
@@ -193,11 +199,18 @@ function Activity({stats, saved, onOpen, approximate}: OverviewProps) {
             </span>
             <span>{bar.label}</span>
           </>;
+          const memory = year?.highlights[i];
+          if (memory && metric !== "messages") return <button key={i} type="button"
+            aria-label={"Open first post · "+label} title={"Open first post · "+label}
+            onClick={()=>openPost(memory.location)}>{content}</button>;
           return year ? <div key={i} role="img" title={label} aria-label={label}>{content}</div> :
             <button key={i} type="button" aria-label={"Explore " + label} title={label} onClick={()=>{setSelection(bar.label); yearSelect.current?.focus({preventScroll:true});}}>{content}</button>;
         })}
       </div>
     </>}
+    {year && year.posts > 0 && metric !== "messages" && <p>
+      {year.highlights.filter(Boolean).length} of 12 months have posts. Choose a month with posts to revisit its first one.
+    </p>}
     {busiest && <p className="dash-peak">Busiest month <strong>{busiest.label}</strong> · {number(busiest.count)} {metric === "both" ? "posts and messages" : metric}</p>}
     {year && year.posts > 0 && <button type="button" className="dash-link" onClick={()=>onOpen("feed",saved,
       {view:"feed",year:selection,mediaOnly:false,query:""})}>View posts from {selection} <ArrowRight size={16} aria-hidden="true"/></button>}

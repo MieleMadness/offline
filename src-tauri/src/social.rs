@@ -324,12 +324,12 @@ fn message_document(lower: &str, expanded: bool) -> bool {
         && matches!(lower.rsplit('/').next(), Some("message.json" | "messages.json"))
 }
 
-fn text_group(lower: &str) -> usize {
+fn text_group(lower: &str, expanded: bool) -> usize {
     let basename = lower.rsplit('/').next().unwrap_or("");
-    if is_message_file(lower)
+    if message_document(lower, expanded)
         || (!lower.ends_with(".json") && lower.contains("messages/") && basename.starts_with("message")) {
         1
-    } else if is_post_file(lower) { 0 } else { 2 }
+    } else if post_document(lower, expanded) { 0 } else { 2 }
 }
 
 fn message_part(lower: &str) -> u64 {
@@ -348,7 +348,13 @@ fn balanced_text_order<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<Ve
     balanced_text_order_checked(archive, || Ok(()))
 }
 
-fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, mut check: impl FnMut() -> Result<(), String>) -> Result<Vec<usize>, String> {
+fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, check: impl FnMut() -> Result<(), String>) -> Result<Vec<usize>, String> {
+    // Never reorder the documents addressed by saved history cursors.
+    ordered_documents(archive, false, check)
+}
+
+fn ordered_documents<R: Read + Seek>(archive: &mut ZipArchive<R>, preview: bool,
+    mut check: impl FnMut() -> Result<(), String>) -> Result<Vec<usize>, String> {
     let mut groups: [VecDeque<usize>; 3] = Default::default();
     let mut message_pages = Vec::new();
     for index in 0..archive.len() {
@@ -364,7 +370,7 @@ fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, mut 
         if !(lower.ends_with(".json") || lower.ends_with(".html") || lower.ends_with(".htm")) {
             continue;
         }
-        let group = text_group(&lower);
+        let group = text_group(&lower, preview);
         if group == 1 { message_pages.push((message_part(&lower), index)); }
         else { groups[group].push_back(index); }
     }
@@ -538,7 +544,8 @@ pub(crate) fn scan_checked<R: Read + Seek>(
     let mut capped_files = [0_usize; 3];
     let (mut oversized_files, mut file_budget_files, mut byte_budget_files, mut invalid_files) = (0, 0, 0, 0);
 
-    let order = balanced_text_order_checked(&mut archive, || check(0, 0))?;
+    let mut unreadable = [0usize; 2];
+    let order = ordered_documents(&mut archive, true, || check(0, 0))?;
     for (position, &i) in order.iter().enumerate() {
         check(position, order.len())?;
         let mut file = archive.by_index(i)
@@ -552,7 +559,7 @@ pub(crate) fn scan_checked<R: Read + Seek>(
         let is_json = lower.ends_with(".json");
         let is_html = lower.ends_with(".html") || lower.ends_with(".htm");
         if !is_json && !is_html { continue; }
-        let group = text_group(&lower);
+        let group = text_group(&lower, true);
         let folder = path.rsplit_once('/').map_or(path.as_str(), |(parent, _)| parent);
         let capped = match group {
             0 => posts.len() >= MAX_POSTS,
@@ -591,6 +598,7 @@ pub(crate) fn scan_checked<R: Read + Seek>(
             continue;
         }
         bytes_read += bytes.len() as u64;
+        let before = posts.len() + message_total;
         if is_html {
             let html_text = match std::str::from_utf8(&bytes) {
                 Ok(value) => value,
@@ -605,6 +613,10 @@ pub(crate) fn scan_checked<R: Read + Seek>(
             };
             html::ingest_html(&path, html_text, &mut posts, &mut conversations,
                 &mut categories, &mut message_total, &mut record_total);
+            if group < 2 && before == posts.len() + message_total &&
+                !matches!(lower.rsplit('/').next(), Some("index.html" | "index.htm")) {
+                unreadable[group] += 1;
+            }
             html_files_read += 1;
             files_read += 1;
             continue;
@@ -628,6 +640,14 @@ pub(crate) fn scan_checked<R: Read + Seek>(
             ingest_posts(&value, &path, &mut posts);
         } else {
             collect_data(&value, &path, &mut categories, &mut record_total);
+        }
+        if group < 2 && before == posts.len() + message_total {
+            unreadable[group] += 1;
+        }
+    }
+    for (count, kind) in unreadable.into_iter().zip(["post", "message"]) {
+        if count > 0 {
+            warnings.push(format!("No readable entries in {count} {kind} file(s). These files may be empty or use an unsupported layout. Check Archive files for the originals."));
         }
     }
 
@@ -686,6 +706,22 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+    #[test]
+    fn account_limit_cannot_hide_alternate_posts_and_message_parts() {
+        let accounts = serde_json::to_string(&vec![serde_json::json!({"title":"fictional"}); MAX_DATA_RECORDS]).unwrap();
+        let result = scan(fixture(&[
+            ("data.json", &accounts),
+            ("your_posts_2.json", r#"{"posts_v1":[{"text":"snow"}]}"#),
+            ("messages/inbox/example/message.json", r#"{"messages":[{"text":"rain"}]}"#),
+            ("your_posts_3.json", r#"{"unknown":[]}"#),
+            ("messages/inbox/empty/message.htm", "<article>Unsupported</article>"),
+        ])).unwrap();
+        assert_eq!(result.posts.len(), 1);
+        assert_eq!(result.conversations.len(), 1);
+        assert_eq!(result.files_skipped, 0);
+        assert_eq!(result.warnings.iter().filter(|w| w.contains("unsupported layout")).count(), 2);
+    }
 
     fn fixture(files: &[(&str, &str)]) -> ZipArchive<Cursor<Vec<u8>>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));

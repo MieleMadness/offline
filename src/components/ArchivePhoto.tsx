@@ -7,7 +7,7 @@ import { fileName } from "../archive";
 /** The active Library owns the verified ZIP token. Source paths and decoded images never persist. */
 interface PhotoProps {
   sourceToken: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean;
-  zipIndex?: number;
+  zipIndex?: number; onSettled?: () => void;
 }
 
 export function ArchivePhoto(props: PhotoProps) {
@@ -15,7 +15,7 @@ export function ArchivePhoto(props: PhotoProps) {
   return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex])} {...props}/>;
 }
 
-function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex }: PhotoProps) {
+function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex, onSettled }: PhotoProps) {
   const node = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
@@ -50,10 +50,14 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
     return () => { active = false; observer.disconnect(); };
   }, [sourceToken, member, zipIndex]);
 
+  useEffect(() => {
+    if (status === "failed") onSettled?.();
+  }, [status, onSettled]);
+
   return <div ref={node} className={"soc-photo-frame " + (compact ? "soc-photo-compact " : "") + (fullSize ? "soc-photo-full" : "")}>
     {status === "ready" && url
       ? <img src={url} alt={caption ?? "Archived photo: " + fileName(member)}
-          loading="lazy" decoding="async" onError={() => { setUrl(""); setStatus("failed"); }}/>
+          loading="lazy" decoding="async" onLoad={onSettled} onError={() => { setUrl(""); setStatus("failed"); }}/>
       : <div className="soc-photo-empty" role="status">
           {status === "failed" ? <ImageOff size={24} aria-hidden="true"/> : <ImageIcon size={24} aria-hidden="true"/>}
           <span>{!sourceToken ? "Connect original ZIP to view" : status === "failed" ? "Preview unavailable" :

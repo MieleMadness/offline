@@ -1,5 +1,5 @@
 import { legacyMediaHelp } from "../workspace-media";
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronLeft, ChevronRight, FolderOpen, Images, Info, LockKeyhole, RefreshCw } from "lucide-react";
 import { RecentContext, useVisit } from "../recent";
@@ -10,8 +10,14 @@ import { validateNativePhotoPage, type NativePhotoPage } from "../native-photo-p
 import { ArchivePhoto } from "./ArchivePhoto";
 import PhotoViewer from "./PhotoViewer";
 import { EmptyState } from "./Shared";
-import FacePanel from "./FacePanel";
 import type { FaceReference } from "../face-data";
+
+const FacePanel = lazy(()=>import("./FacePanel"));
+
+function parent(path:string) {
+  const pos = path.lastIndexOf("/");
+  return pos < 0 ? "" : path.slice(0,pos);
+}
 
 const PHOTO_SEARCH_DELAY_MS = 200;
 
@@ -34,6 +40,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   onSaveFaces: (references: FaceReference[]) => Promise<void>;
 }) {
   const {initial} = useContext(RecentContext);
+  const [folder,setFolder] = useState<string | undefined>(initial?.view === "photos" ? initial.folder : undefined);
   const [viewer, setViewer] = useState<{ key: string; index: number } | null>(null);
   const [loaded, setLoaded] = useState<LoadedPage | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
@@ -66,13 +73,13 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   const foundInSavedInventory = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     return photoEntries(report).filter(entry =>
-      !needle || entry.path.toLocaleLowerCase().includes(needle));
-  }, [report, query]);
+      (folder === undefined || parent(entry.path) === folder) && (!needle || entry.path.toLocaleLowerCase().includes(needle)));
+  }, [report, query, folder]);
 
   // A source token is session-only. The gallery key also protects against a
   // response from another profile, ZIP selection or search arriving too late.
   const galleryKey = JSON.stringify([
-    sourceToken, report.archiveName, report.totalFiles,
+    sourceToken, folder, report.archiveName, report.totalFiles,
     report.totalUncompressedBytes, query.trim().toLocaleLowerCase(),
   ]);
   const [position, setPosition] = useState(() => ({
@@ -96,7 +103,7 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
     void ready.then(async sessionId => {
       if (cancelled) return;
       const value = await invoke<NativePhotoPage>("page_photo_gallery", {
-        sessionId, offset, limit: GALLERY_PAGE_SIZE, query: requestedQuery,
+        sessionId, folder:folder ?? null, offset, limit: GALLERY_PAGE_SIZE, query: requestedQuery,
       });
       if (cancelled) return;
       const page = validateNativePhotoPage(value, offset, GALLERY_PAGE_SIZE);
@@ -111,13 +118,13 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
     });
 
     return () => { cancelled = true; };
-  }, [sourceToken, report, galleryKey, requestedPage, requestKey, requestedQuery, waitingForQuery]);
+  }, [sourceToken, report, galleryKey, requestedPage, requestKey, requestedQuery, waitingForQuery, folder]);
 
   useEffect(() => {
     // Changing source or query must close the old photo even if its filename
     // happens to exist in a different family member's download.
     setViewer(null);
-  }, [sourceToken, report, query]);
+  }, [sourceToken, report, query, folder]);
 
   const current = loaded?.requestKey === requestKey ? loaded.page : null;
   const knownTotal = loaded?.galleryKey === galleryKey ? loaded.page.total : undefined;
@@ -127,9 +134,11 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
   const total = sourceToken ? (current?.total ?? knownTotal ?? 0) : savedPage.total;
   const totalPages = Math.max(1, Math.ceil(total / GALLERY_PAGE_SIZE));
   const rows: readonly ArchiveEntry[] = sourceToken ? (current?.entries ?? []) : savedPage.items;
-  useVisit(rows.length && !waitingForQuery ? {view:"photos", page:requestedPage, query} : undefined);
+  useVisit(rows.length && !waitingForQuery ? {view:"photos", page:requestedPage, query, ...(folder===undefined ? {} : {folder})} : undefined);
   const selected = viewerIndex === null || !current ? null :
     current.entries[viewerIndex % GALLERY_PAGE_SIZE] ?? null;
+
+  const folders = folder === undefined ? [...new Set(rows.map(row=>parent(row.path)))].sort() : [folder];
 
   function changePage(next: number) {
     if (loading || error) return;
@@ -173,9 +182,22 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
         <FolderOpen size={17} aria-hidden="true"/> Connect original ZIP
       </button>}
     </div>
+    {folders.length>0 && <label className="photo-folders">
+      <FolderOpen size={17} aria-hidden="true"/> Folder
+      <select value={folder===undefined ? "" : "/"+folder} onChange={e=>{
+        setPosition({key:"",page:0});
+        setFolder(e.target.value ? e.target.value.slice(1) : undefined);
+      }}>
+        <option value="">All folders</option>
+        {folders.map(path=><option key={path} value={"/"+path}>{path || "Top level"}</option>)}
+      </select>
+      <span>{folder===undefined ? "Choose a folder from this page" : "Showing this folder only"}</span>
+    </label>}
+    <Suspense fallback={<p role="status">Opening people tools…</p>}>
     <FacePanel key={requestKey + ":" + protectedWorkspace + ":" + sourceSha256}
       photos={rows} sourceToken={sourceToken} sourceSha256={sourceSha256} protectedWorkspace={protectedWorkspace}
       references={faceReferences} onSave={onSaveFaces} disabled={busy || loading || !!error}/>
+    </Suspense>
     {!sourceToken && <div className="soc-photo-help" role="status">
       <LockKeyhole size={18} aria-hidden="true"/>
       <p>{sourceSha256
@@ -194,8 +216,8 @@ export default function Photos({ report, query, sourceToken, onConnect, busy, so
       Reading this page's image filenames from the local ZIP…
     </div>}
     {!loading && !error && total === 0
-      ? <EmptyState icon={Images} title={report.totalFiles ? "No previewable photos found" : "Your photos will appear here"}>
-          {sourceToken ? "This ZIP has no supported images under the 4 MiB preview limit." :
+      ? <EmptyState icon={Images} title={folder !== undefined || query ? "No photos match these filters" : report.totalFiles ? "No previewable photos found" : "Your photos will appear here"}>
+          {folder !== undefined || query ? "Clear the search or choose All folders." : sourceToken ? "This ZIP has no supported images under the 4 MiB preview limit." :
             "Only the saved file inventory is visible until you connect the original ZIP."}
         </EmptyState>
       : null}
