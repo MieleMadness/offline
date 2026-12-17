@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.55.0 · Indexed photo reads (unreleased)
+
+- Reuse ZIP directory metadata for bounded indexed gallery reads on one verified source. Keep per-image name, size, path and type checks. Do not cache decoded photos or extracted files.
+- Test reuse, oversized directory fallback, interleaved seeks and closed sources. Record a fictional 10,012-photo comparison in the acceptance checklist.
+
 ## v0.54.0 · Rediscover your archive (unreleased)
 
 - Count unreadable post and Messenger files in preview warnings. Apply the correct preview limits to alternate layouts. Support additional HTML cards, day-first English dates and machine timestamps.

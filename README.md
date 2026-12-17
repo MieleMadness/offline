@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Faster gallery reads (v0.55.0, unreleased).** Indexed photographs reuse the ZIP directory on the verified connection when the archive has up to 16,384 entries and at most 4 MiB from the start of its directory to the end of the file. Larger directories stay on the existing read-on-demand path. The cache holds metadata only and expires with the connection.
+
 **Rediscover your archive (v0.54.0, unreleased).** In **Photographs**, choose a folder from the current page to see matching files throughout the connected ZIP. Open a picture to start a slideshow. Arrow keys step manually and pause playback. Escape closes the viewer. Folder names come from the ZIP and may differ from album titles.
 
 The **Dashboard** offers past posts by calendar date and year. Choose an activity year to open the first post from a month. The memory calendar selects the latest post per anniversary for up to six previous years. It uses local dates and skips undated posts.
