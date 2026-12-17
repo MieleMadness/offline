@@ -6,6 +6,16 @@ The Windows workspace test builds a fictional ZIP with an album, a PNG, a tiny g
 
 For a local UI check, record synthetic 480 × 270 canvas frames as H.264 MP4 and VP8 WebM. Use differently named JSON and HTML albums with three images and one video each. Link the MP4 in a post and add one absent image to the HTML. In a separate test WebView2 profile, confirm album covers, mixed grids, item counts, inline reference, playback and seek to 1.3 seconds in both clips. Close one player and disconnect the other. Verify the video elements are paused with no source, old tokens fail and the ZIP hash is unchanged. These checks do not establish support for every track encoding.
 
+## Large video streaming
+
+The isolated Windows workspace check uses two generated WebM clips with the second frame cluster beyond a 65 MiB gap. Both are in the Colors album. One is stored directly in the ZIP and the other uses DEFLATE. Confirm the small-clip command refuses both, then play them with the actual album controls. Check for a private address without a member path, seek to 2.55 seconds, rewind to 0.06 seconds and confirm decoded data is ready each time. Close the viewer and check the original ZIP hash.
+
+The locked Rust tests check open-ended, suffix, overlapping, malformed and out-of-range requests, member and index mismatches, the 1 MiB response bound, damaged container headers, checksum failure, stream replacement and revocation after reset. They also check range arithmetic at 4 GiB. The playback fixtures do not exercise a four-hour recording or a 4 GiB decode.
+
+For an additional local check, insert a 96 MiB free-space box before the first fragment of a synthetic 480 × 270 H.264 MP4, updating the fragment’s random-access offset. Connect the ZIP in a fresh debug WebView2 profile. Open a stored copy in a post and a compressed copy in a message. Seek forward to 2.25 seconds and back to 0.2 seconds. Disconnect during an album open and check the source fingerprint again.
+
+In a local run the native test process peaked at 38.2 MiB sampled every 120 ms. Its separate WebView2 processes, browser buffering and system file cache are excluded. The short padded clips test offsets and memory handling. Longer and higher-bitrate recordings may behave differently.
+
 ## Thumbnail memory
 
 In separate, fresh debug WebView2 profiles, connect a synthetic ZIP with 72 distinct 1,920 × 1,280 JPEGs containing numbered frames. Disable GPU acceleration for the comparison. Use a 1,600 × 1,840 viewport so every photo on a 24-item page can load. Wait for actual image decode or all 24 thumbnail canvases to finish, pause 900 ms and advance twice. Disconnect and check the ZIP fingerprint. Sample the working sets of the test host’s WebView2 browser and its immediate subprocesses approximately every 180 ms. Exclude the native host.

@@ -12,6 +12,9 @@ use std::{
 };
 use zip::ZipArchive;
 
+#[path = "video_stream.rs"]
+pub(crate) mod stream;
+
 const VIDEO_LIMIT: u64 = 64 * 1024 * 1024;
 const DOCUMENT_LIMIT: u64 = 4 * 1024 * 1024;
 const METADATA_LIMIT: u64 = 32 * 1024 * 1024;
@@ -30,6 +33,11 @@ fn video_kind(path: &str) -> Option<&'static str> {
     }
 }
 
+fn supported_brand(brand: &[u8]) -> bool {
+    matches!(brand, b"isom" | b"iso2" | b"iso3" | b"iso4" | b"iso5" | b"iso6" | b"mp41" |
+        b"mp42" | b"avc1" | b"M4V " | b"qt  " | b"dash" | b"MSNV")
+}
+
 // A container check before passing bytes to the browser decoder. Never choose
 // the decoder from an exported MIME string or load a URL from a media record.
 fn valid_container(kind: &str, bytes: &[u8]) -> bool {
@@ -42,25 +50,7 @@ fn valid_container(kind: &str, bytes: &[u8]) -> bool {
     if bytes.len() < 16 || &bytes[4..8] != b"ftyp" {
         return false;
     }
-    let brand = &bytes[8..12];
-    if !matches!(
-        brand,
-        b"isom"
-            | b"iso2"
-            | b"iso3"
-            | b"iso4"
-            | b"iso5"
-            | b"iso6"
-            | b"mp41"
-            | b"mp42"
-            | b"avc1"
-            | b"M4V "
-            | b"qt  "
-            | b"dash"
-            | b"MSNV"
-    ) {
-        return false;
-    }
+    if !supported_brand(&bytes[8..12]) {return false;}
     let (mut rest, mut movie, mut data) = (bytes, false, false);
     for _ in 0..65_536 {
         if rest.is_empty() {
@@ -248,7 +238,7 @@ fn add_album<'a, R: Read + Seek>(
         match item(zip, &path) {
             Some(row)
                 if row.section == "photos" && row.bytes <= MAX_IMAGE_BYTES
-                    || row.section == "videos" && row.bytes <= VIDEO_LIMIT =>
+                    || row.section == "videos" && row.bytes <= stream::MAX_VIDEO_BYTES =>
             {
                 album.items.push(row)
             }

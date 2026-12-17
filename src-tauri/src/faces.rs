@@ -1,4 +1,5 @@
 //! Opt-in public-model downloads and SHA-bound, read-locked original ZIPs.
+use crate::media::library::stream::VideoStream;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -137,6 +138,7 @@ pub(crate) struct VerifiedSource {
     // The cloned ZIP reader shares the same seek position as the verified
     // file. Both live under this lock and expire with this source token.
     file: Mutex<MediaFile>,
+    pub(crate) video: Mutex<Option<Arc<VideoStream>>>,
     closed: AtomicBool,
 }
 
@@ -169,11 +171,20 @@ impl MediaFile {
 }
 
 impl VerifiedSource {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("The verified ZIP connection is closed.".into());
         }
         Ok(())
+    }
+
+    // The ZIP reader and this handle share a cursor. Keep individual disk
+    // reads short and release the lock before inflating or returning a range.
+    pub(crate) fn read_video_at(&self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        let mut file = self.file.lock().map_err(|_| std::io::Error::other("Source unavailable"))?;
+        self.check().map_err(std::io::Error::other)?;
+        file.file.seek(SeekFrom::Start(offset))?;
+        file.file.read(out)
     }
 
     // Serialize seeks on this handle only. Close never waits on decompression.
@@ -232,9 +243,16 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            file: Mutex::new(MediaFile {file, directory: None}), closed: AtomicBool::new(false),
+            video: Mutex::new(None), file: Mutex::new(MediaFile {file, directory: None}), closed: AtomicBool::new(false),
         }));
         Ok(token)
+    }
+
+    pub(crate) fn video_stream(&self, id: &str) -> Option<Arc<VideoStream>> {
+        self.active.lock().ok()?.values().find_map(|source| {
+            let current = source.video.lock().ok()?;
+            current.as_ref().filter(|s| s.id == id).cloned()
+        })
     }
 
     pub(crate) fn source(&self, token: &str) -> Result<Arc<VerifiedSource>, String> {

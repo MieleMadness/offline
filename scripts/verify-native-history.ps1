@@ -73,9 +73,40 @@ try {
             $frames=[Convert]::FromBase64String('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAJFEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAjPsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYRDspmaTYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh6DWGd8ptDGDgQFV7oEBhoVWX1ZQOOCdsIEguoEYU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAVPngQCg4aG0gQAAAHACAJ0BKiAAGAAABwiFhYiZhIgBJBATp5YzD/AA/v7A5bff++BP/94E//3gT/bYAHWhqKam7oEBpaFQAgCdASogABgAAAcIhYWImYSIASQQADyHnk4A/v+6gwCgyaGogQB7ABECAAAQCSAAwGKKfIbco4G3KAD+/5fx6D4uX8szhXpsWil4AHWhmaaX7oEBpZLRAQAAEAkgAMAAwsF/oABDgAD7gQCg0KGvgQDxAPEBAAAQCSAAwAFSv6BgBKCAAP79bvNaRCD//1Gz//qNn//UbP/UPKGHw8B1oZmml+6BAaWS0QEAABAJIADAAMLBf6AAQ4AA+4F7oM6hrYEBZQARAgAAEAkgAMAA8i//oABuKqgA/v1u81pEIP//UbP/+o2f/9Rs/9QeAHWhmaaX7oEBpZLRAQAAEAkgAMAAwsF/oABDgAD7gfEcU7trjbuLs4EAt4b3gQHxgdQ=')
             $clip.Write($frames,0,$frames.Length)
         } finally { $clip.Dispose() }
+        if (!$LargeOnly -and !$RecoveryOnly) {
+            # Duplicate the VP8 cluster at 2.5 s, separated by a 65 MiB EBML Void.
+            # Offsets are relative to the Segment payload. Update SeekHead, Duration,
+            # Segment length and both cue points without allocating a large buffer.
+            if ($frames.Length -ne 629 -or $frames[260] -ne 0x1f -or $frames[611] -ne 0x1c) { throw 'Unexpected VP8 fixture' }
+            $prefix=[byte[]]$frames[0..610]
+            ([byte[]](0x04,0x10,0x03,0xb6)).CopyTo($prefix,44)
+            $prefix[52]=0xbb
+            $prefix[97]=0x8e
+            ([byte[]](0x84,0x04,0x10,0x03,0x93,0xec,0xac)).CopyTo($prefix,107)
+            $duration=[BitConverter]::GetBytes([single]2857)
+            [Array]::Reverse($duration)
+            $duration.CopyTo($prefix,173)
+            $last=[byte[]]($frames[260..272]+@(0x82,0x09,0xc4)+$frames[275..610])
+            $last[11]=0x54
+            $cues=[byte[]]($frames[611..628]+@(0xbb,0x8f,0xb3,0x82,0x09,0xc4,0xb7,0x89,0xf7,0x81,1,0xf1,0x84,4,0x10,2,0x33))
+            $cues[4]=0x9e
+            $zeros=New-Object byte[] (1024*1024)
+            foreach ($mode in 'stored','deflated') {
+                $compression=if ($mode -eq 'stored') {[IO.Compression.CompressionLevel]::NoCompression} else {[IO.Compression.CompressionLevel]::Fastest}
+                $long=$zip.CreateEntry("videos/$mode.webm",$compression).Open()
+                try {
+                    $long.Write($prefix,0,$prefix.Length)
+                    $long.Write([byte[]](0xec,0x14,0x0f,0xff,0xfb),0,5)
+                    $long.Write($zeros,0,$zeros.Length-5)
+                    for ($j=0;$j -lt 64;$j++) { $long.Write($zeros,0,$zeros.Length) }
+                    $long.Write($last,0,$last.Length)
+                    $long.Write($cues,0,$cues.Length)
+                } finally { $long.Dispose() }
+            }
+        }
         $album=$zip.CreateEntry('photos_and_videos/album/0.json').Open()
         try {
-            $links=[Text.Encoding]::UTF8.GetBytes('{"name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","missing.mp4"]}')
+            $links=[Text.Encoding]::UTF8.GetBytes('{"name":"Colors","photos":[{"uri":"photos/test.png"}],"videos":["videos/colors.webm","videos/stored.webm","videos/deflated.webm","missing.mp4"]}')
             $album.Write($links,0,$links.Length)
         } finally { $album.Dispose() }
     } finally { $zip.Dispose() }

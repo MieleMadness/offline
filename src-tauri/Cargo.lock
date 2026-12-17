@@ -2306,10 +2306,11 @@ dependencies = [
 
 [[package]]
 name = "offline"
-version = "0.57.0"
+version = "0.58.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "flate2",
  "imagesize",
  "local-ai-contract",
  "reqwest 0.12.28",
