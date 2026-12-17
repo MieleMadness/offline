@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Graphics processor comparison for image recognition
+
+- Add Windows test coverage for the private 0.1.6 image encoder. Measure first searches, CPU use, memory, ranking, interruption and restart with synthetic photos. Keep the desktop launcher on CPU.
+
 ## Unreleased · Active CPU use in desktop photo search
 
 - Use three threads for text when the optional worker uses four for vision. Keep smaller configurations unchanged. Look for ready search results at 450 ms in addition to the existing early checks.

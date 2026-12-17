@@ -121,10 +121,21 @@ impl<'a> PhotoSearch<'a> {
     ) -> Result<Self, String> {
         sources.check_native(token)?;
         let lease = Lease::acquire()?;
+        // Synthetic test processes only. Never report CPU fallback as a GPU trial.
+        #[cfg(all(windows, test))]
+        let probe = std::env::var("OFFLINE_TEST_DIRECTML").as_deref() == Ok("1");
+        #[cfg(all(windows, test))]
+        let options = if probe {
+            options.with_directml_vision_probe(0)
+        } else {
+            options
+        };
         let session = Session::load_checked(bundle, options, environment, |point| {
             check(point)?;
             sources.check_native(token)
         })?;
+        #[cfg(all(windows, test))]
+        assert_eq!(session.has_directml_vision(), probe);
         Ok(Self {
             session,
             sources,

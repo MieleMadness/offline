@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 16, 2026 · [Windows vision experiment](NATIVE_PHOTO_ADAPTER.md)
+
+The Windows diagnostic moved the image calculation to DirectML. Across four eight-photo batches per setting, recognition used 0.62 active logical processors on average compared with 3.01 on CPU. With two other CPU tasks, first searches averaged 17.08 s compared with 50.34 s. Repeat queries under that load averaged 366 ms compared with 334 ms. Rankings matched. GPU memory, private commit and restart delays need further assessment. Both applications continue using CPU for Gemma.
+
 ## December 16, 2026 · Active CPU use
 
 [Local scheduling and result collection tests](NATIVE_PHOTO_ADAPTER.md) measured lower active CPU use during text calculations with similar overall first-search times. Repeat queries took longer inside the worker. An earlier result check targets that delay. Keep installed responsiveness and representative CPU budgets open.
