@@ -1,0 +1,88 @@
+# Measure one generated eight-image search or four passes across two archives.
+# Requires the verified local bundle, fixture and Windows GPU performance counters.
+[CmdletBinding()]
+param(
+    # Optional trusted local release test executable for before/after comparisons.
+    [string]$TestBinary,
+    # Exercise 20 uncached image calculations on a single model using the four-thread policy.
+    [switch]$SwitchArchives
+)
+$ErrorActionPreference = 'Stop'
+if (!$env:OP_VARIETY_DIR -or !$env:OFFLINE_TEST_GEMMA) {
+    throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated fixture and verified bundle.'
+}
+if ($env:OFFLINE_TEST_INTRA_THREADS -or $env:OFFLINE_TEST_PADDED -or
+    $env:OFFLINE_TEST_UNIFORM -or $env:OFFLINE_TEST_USE_ARENA) {
+    throw 'Clear the CPU policy overrides for this comparison.'
+}
+if (!$TestBinary) {
+    $manifest = Join-Path $PSScriptRoot '../crates/offline-native-ai/Cargo.toml'
+    $messages = cargo test --release --locked --manifest-path $manifest --lib --no-run --message-format=json-render-diagnostics
+    if ($LASTEXITCODE) { throw 'Test build failed.' }
+    $tests = @($messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+        $_.target.name -eq 'offline_native_ai' -and $_.profile.test -and $_.executable
+    })
+    if ($tests.Count -ne 1) { throw 'Expected one native test executable.' }
+    $TestBinary = $tests[0].executable
+}
+
+$category = [Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory')
+$worker = [Diagnostics.Process]::new()
+$worker.StartInfo.FileName = (Resolve-Path -LiteralPath $TestBinary).Path
+$worker.StartInfo.UseShellExecute = $false
+$test = 'full_batch_archive_parity'
+if ($SwitchArchives) {
+    $test = 'uncached_archive_switches'
+    # This fixture otherwise forces one thread even on larger machines.
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_INTRA_THREADS'] = '4'
+}
+$worker.StartInfo.Arguments = "worker::batch_tests::${test} --exact --ignored --test-threads=1 --nocapture"
+$worker.StartInfo.CreateNoWindow = $true
+$worker.StartInfo.RedirectStandardOutput = $true
+$worker.StartInfo.RedirectStandardError = $true
+$worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+try {
+    [void]$worker.Start()
+    $stdout = $worker.StandardOutput.ReadToEndAsync()
+    $stderr = $worker.StandardError.ReadToEndAsync()
+    $instance = "pid_$($worker.Id)_*"
+    $samples = 0
+    [long]$peakPrivate = 0
+    [long]$peakDedicated = 0
+    [long]$peakShared = 0
+    while (!$worker.HasExited) {
+        $worker.Refresh()
+        try {
+            $peakPrivate = [Math]::Max($peakPrivate, $worker.PrivateMemorySize64)
+        } catch {
+            if ($worker.HasExited) { break }
+            throw
+        }
+        $counters = $category.ReadCategory()
+        [long]$dedicated = 0
+        [long]$shared = 0
+        foreach ($key in $counters['Dedicated Usage'].Keys) {
+            if ($key -like $instance) {
+                $dedicated += $counters['Dedicated Usage'][$key].Sample.RawValue
+                $shared += $counters['Shared Usage'][$key].Sample.RawValue
+            }
+        }
+        if ($dedicated -or $shared) {
+            $samples++
+            $peakDedicated = [Math]::Max($peakDedicated, $dedicated)
+            $peakShared = [Math]::Max($peakShared, $shared)
+        }
+        if ($worker.WaitForExit(100)) { break }
+    }
+    $worker.WaitForExit()
+    $log = $stdout.GetAwaiter().GetResult()
+    $log
+    $errors = $stderr.GetAwaiter().GetResult()
+    if ($errors) { Write-Warning $errors }
+    if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed' -or !$samples) {
+        throw 'Expected one passing DirectML search and nonzero GPU memory samples.'
+    }
+    "GPU samples $samples peak dedicated $peakDedicated shared $peakShared private $peakPrivate bytes"
+} finally {
+    $worker.Dispose()
+}

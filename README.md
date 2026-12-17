@@ -1,6 +1,6 @@
 # Offline
 
-A [Windows comparison test](docs/NATIVE_PHOTO_ADAPTER.md) can measure image recognition on the graphics processor using synthetic photos. The launcher continues to use the CPU.
+A [Windows comparison test](docs/NATIVE_PHOTO_ADAPTER.md) can measure graphics memory and recognition speed with synthetic photos. The test splits the calculation into smaller groups while preserving the original image detail. The launcher continues to use the CPU.
 
 The [optional desktop launcher](docs/NATIVE_PHOTO_ADAPTER.md) releases full-size photos after preparing them for search and returns temporary model memory between calculations. Each time it loads the model, the search worker chooses one CPU thread on systems with fewer than eight available logical processors and two on larger systems. On Windows with at least twelve available logical processors, it uses four for vision and three for text when plugged in with energy saver off. The larger pool speeds up distinct photos at the cost of more total CPU time. To reduce that cost the worker skips empty padding at the end of each image input, keeping every real patch at the original model resolution.
 

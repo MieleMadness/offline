@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · Graphics memory during image recognition
+
+- Pin the test adapter to private library 0.1.7. Compare graphics and process memory for one photo batch or repeated archive switches with the new Windows measurement script. The normal launcher keeps its CPU settings.
+
 ## Unreleased · Graphics processor comparison for image recognition
 
 - Add Windows test coverage for the private 0.1.6 image encoder. Measure first searches, CPU use, memory, ranking, interruption and restart with synthetic photos. Keep the desktop launcher on CPU.
