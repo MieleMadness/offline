@@ -1,5 +1,17 @@
 # Importing Facebook HTML and JSON exports
 
+## Additional layouts
+
+The 0.53.0 preview and new saved imports share these rules. Coverage is based on fictional ZIPs.
+
+| Source | Recognized variation | Limits |
+| --- | --- | --- |
+| Posts | Top-level `posts` and `your_posts` files, including numeric suffixes, in JSON, HTML or HTM | HTML still requires recognized cards. JSON adds `posts_v1`, `your_posts_v2` and `status_updates_v2` arrays. Earlier keys take priority. |
+| Messenger | `message.json` or `messages.json` under a messages directory, alongside numbered parts | The folder identifies the thread. Accept `messages_v2` as a fallback and string or named participants. |
+| JSON dates | RFC 3339 with T and explicit offset or Z in `timestamp` or `creation_timestamp` | Keep ambiguous dates unknown. Numeric seconds and milliseconds remain supported. |
+
+Version 3 cursors select the expanded layouts. Version 2 checkpoints retain their file order, document mapping and array selection. Both use the same record identity contract. Older apps cannot resume version 3 checkpoints. Already saved pages are never reinterpreted. Use a fresh profile to compare an earlier import. Combining separate ZIPs is still planned.
+
 ## Post engagement and account activity
 
 Offline displays the numbers the archive provides. Support is tested on fictional exports. An individual export may omit every audience counter.

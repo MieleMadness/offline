@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.53.0 · Import compatibility (unreleased)
+
+- Read additional post filenames and JSON wrappers, unnumbered Messenger pages, string participant names and timezone-qualified timestamps. Preserve the original ZIP and source ordinals.
+- Pin layout selection in the history cursor. Existing version 2 checkpoints keep their original document classification and array selection on resume.
+
 ## v0.52.2 · Restore verification (unreleased)
 
 - Keep database failures separate from credential errors, including synchronous failures when starting a transaction.

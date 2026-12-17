@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Import compatibility (v0.53.0, unreleased).** New imports recognize more [post and Messenger layouts](docs/IMPORT_FORMATS.md#additional-layouts) and explicit time zones in JSON. Existing saved records stay as imported. Keep this version or later to resume a new import.
+
 **Larger saved histories (v0.52.2, unreleased).** Streamed backups now support up to 384 MiB of encrypted workspace data and 4,096 batches. Keep this version or later for backups above the old 256 MiB budget. [Capacity and recovery checks](docs/HISTORY_BACKUPS.md#constrained-memory-checks).
 
 **Large restores (v0.51.0, unreleased).** Offline writes each encrypted history page once. At startup it reclaims interrupted writes and checks for missing family profile entries after a completed restore. Keep your independent backup until you have reopened the profile. [Storage measurements and recovery limits](docs/HISTORY_BACKUPS.md#restore-storage-measurements).

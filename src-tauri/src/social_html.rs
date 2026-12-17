@@ -218,7 +218,7 @@ fn data_card(block: ElementRef<'_>, path: &str, heading: &Selector,
 }
 
 /// The paged reader and preview share the same inert card-to-record adapters.
-pub(super) fn visit_history(path: &str, contents: &str,
+pub(super) fn visit_history(path: &str, contents: &str, expanded: bool,
     mut visit: impl FnMut(usize, Option<(&'static str, serde_json::Value)>) -> Result<bool, String>) -> Result<(), String> {
     let dom = Html::parse_document(contents);
     let blocks = select("div._a6-g, article._a6-g");
@@ -234,7 +234,7 @@ pub(super) fn visit_history(path: &str, contents: &str,
         let record = if lower.contains("messages/") && basename.starts_with("message") {
             message_card(block, path, index, &heading, &body, &timestamp, &media).map(|message|
                 ("message", serde_json::json!({"conversationId":folder,"title":title,"participants":[],"sourcePath":path,"message":message})))
-        } else if super::is_post_file(&lower) {
+        } else if super::post_document(&lower, expanded) {
             post_card(block, path, index, &heading, &body, &timestamp, &media)
                 .map(|post| ("post", serde_json::json!(post)))
         } else {
@@ -288,7 +288,7 @@ pub(super) fn ingest_html(
         return;
     }
 
-    if lower.contains("posts/") || lower.contains("/posts") || lower.contains("status_update") {
+    if super::post_document(&lower, true) {
         for (index, block) in dom.select(&blocks).enumerate() {
             if posts.len() >= MAX_POSTS { break; }
             if let Some(post) = post_card(block, path, index, &heading, &body, &timestamp, &media) { posts.push(post); }

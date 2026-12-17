@@ -22,6 +22,11 @@ Work from the [verified 0.52.2 build](https://github.com/MieleMadness/offline/ac
 
 Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github.com/MieleMadness/offline/issues/3) and [index coverage](https://github.com/MieleMadness/offline/issues/2) as formats expand.
 
+### 05 · Import compatibility · v0.53.0 (unreleased)
+
+- [x] Compare [additional layouts](IMPORT_FORMATS.md#additional-layouts) in preview and saved history. Cover Unicode, split conversations, explicit offsets, ambiguous dates and resume across a 500-record page boundary.
+- [ ] Expand support for other HTML card structures and localized dates with unambiguous evidence. Show clearer explanations for unsupported layouts and partially recognized files.
+
 ## On hold · December 16, 2026
 
 - Validate additional creator engagement fields against consented, anonymized exports. Continue to show only metrics present in the archive.
