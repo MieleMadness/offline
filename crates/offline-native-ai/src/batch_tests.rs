@@ -94,7 +94,10 @@ fn run_batch(sustained: bool) {
     let uniform = std::env::var("OFFLINE_TEST_UNIFORM").as_deref() == Ok("1");
     let worker = if threads.is_some() || padded || arena || uniform {
         let count = threads.map_or_else(automatic_threads, |s| s.parse().unwrap());
-        let mut options = crate::SessionOptions::new(true, count).unwrap();
+        let mut options = crate::SessionOptions::new(true, count)
+            .unwrap()
+            .with_streamed_text_weights()
+            .with_streamed_vision_weights();
         if !arena {
             options = options.without_cpu_arena();
         }

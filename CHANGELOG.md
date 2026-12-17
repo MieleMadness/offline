@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU use during photo search
+
+- Pin shared library 0.1.10 in the optional native adapter. Decode compressed weights on demand for CPU photo and query processing. Keep the existing priority, archive checks and idle cleanup. The measurement script now supports `-CpuOnly` without graphics counters.
+
 ## Unreleased · Search under CPU contention
 
 - Keep the inherited Windows priority for explicit desktop photo searches. Restore normal scheduling after lower-priority background jobs. Add optional competing CPU work to the Windows memory test.

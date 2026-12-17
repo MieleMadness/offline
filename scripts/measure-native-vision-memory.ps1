@@ -1,5 +1,5 @@
 # Measure one generated search, repeated model lifetimes or archive switches.
-# Requires the verified local bundle, fixture and Windows GPU performance counters.
+# Requires the verified local bundle, fixture and (unless CPU-only) Windows GPU performance counters.
 [CmdletBinding()]
 param(
     # Optional trusted local release test executable for before/after comparisons.
@@ -10,7 +10,9 @@ param(
     [switch]$RepeatSessions,
     # Synthetic CPU contention outside the measured worker. Off by default.
     [ValidateRange(0, 12)]
-    [int]$BackgroundWorkers = 0
+    [int]$BackgroundWorkers = 0,
+    # Exercise the normal CPU worker, including on hosts without graphics counters.
+    [switch]$CpuOnly
 )
 $ErrorActionPreference = 'Stop'
 if ($SwitchArchives -and $RepeatSessions) {
@@ -34,7 +36,7 @@ if (!$TestBinary) {
     $TestBinary = $tests[0].executable
 }
 
-$category = [Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory')
+$category = if (!$CpuOnly) { [Diagnostics.PerformanceCounterCategory]::new('GPU Process Memory') }
 $worker = [Diagnostics.Process]::new()
 $worker.StartInfo.FileName = (Resolve-Path -LiteralPath $TestBinary).Path
 $worker.StartInfo.UseShellExecute = $false
@@ -48,7 +50,11 @@ $worker.StartInfo.Arguments = "worker::batch_tests::${test} --exact --ignored --
 $worker.StartInfo.CreateNoWindow = $true
 $worker.StartInfo.RedirectStandardOutput = $true
 $worker.StartInfo.RedirectStandardError = $true
-$worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+if ($CpuOnly) {
+    $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_DIRECTML')
+} else {
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+}
 # Keep competing CPU time out of process counters. Start the timer only
 # after every competing task has actually hashed its first 1 MiB block.
 $stop = [Threading.ManualResetEventSlim]::new()
@@ -89,19 +95,21 @@ try {
             if ($worker.HasExited) { break }
             throw
         }
-        $counters = $category.ReadCategory()
-        [long]$dedicated = 0
-        [long]$shared = 0
-        foreach ($key in $counters['Dedicated Usage'].Keys) {
-            if ($key -like $instance) {
-                $dedicated += $counters['Dedicated Usage'][$key].Sample.RawValue
-                $shared += $counters['Shared Usage'][$key].Sample.RawValue
+        if (!$CpuOnly) {
+            $counters = $category.ReadCategory()
+            [long]$dedicated = 0
+            [long]$shared = 0
+            foreach ($key in $counters['Dedicated Usage'].Keys) {
+                if ($key -like $instance) {
+                    $dedicated += $counters['Dedicated Usage'][$key].Sample.RawValue
+                    $shared += $counters['Shared Usage'][$key].Sample.RawValue
+                }
             }
-        }
-        if ($dedicated -or $shared) {
-            $samples++
-            $peakDedicated = [Math]::Max($peakDedicated, $dedicated)
-            $peakShared = [Math]::Max($peakShared, $shared)
+            if ($dedicated -or $shared) {
+                $samples++
+                $peakDedicated = [Math]::Max($peakDedicated, $dedicated)
+                $peakShared = [Math]::Max($peakShared, $shared)
+            }
         }
         if ($worker.WaitForExit(100)) { break }
     }
@@ -115,10 +123,15 @@ try {
     $log
     $errors = $stderr.GetAwaiter().GetResult()
     if ($errors) { Write-Warning $errors }
-    if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed' -or !$samples) {
-        throw 'Expected one passing DirectML search and nonzero GPU memory samples.'
+    if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed') {
+        throw 'Expected one passing native search test.'
     }
-    "GPU samples $samples peak dedicated $peakDedicated shared $peakShared private $peakPrivate bytes"
+    if ($CpuOnly) {
+        "CPU-only peak private $peakPrivate bytes"
+    } else {
+        if (!$samples) { throw 'Expected nonzero GPU memory samples.' }
+        "GPU samples $samples peak dedicated $peakDedicated shared $peakShared private $peakPrivate bytes"
+    }
 } finally {
     $stop.Set()
     foreach ($shell in $jobs) { $shell.Dispose() }

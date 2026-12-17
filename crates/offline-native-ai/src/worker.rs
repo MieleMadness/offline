@@ -414,7 +414,9 @@ fn worker_options(threads: usize) -> Result<super::SessionOptions, String> {
     Ok(super::SessionOptions::new(true, threads)?
         .without_cpu_arena()
         .with_unpadded_vision()
-        .with_balanced_cpu_scheduling())
+        .with_balanced_cpu_scheduling()
+        .with_streamed_text_weights()
+        .with_streamed_vision_weights())
 }
 
 impl PhotoWorker {
