@@ -1,5 +1,88 @@
 # Offline native photo search adapter
 
+## December 17, 2026 · CPU-only photo recognition under load
+
+Offline uses private library 0.1.11 at Open Photo `73c551b8ccdc05dbb40032ee1bafd1a5d8917406`. The control is Offline `f05f8f418bd06f9ca3f3e19e144f3f3b49cad454` with library 0.1.10. Both keep all original image patches and the same 512-value embedding space. The model files, bundle verification, archive admission, priority, thread limits and idle policy are unchanged.
+
+### How the CPU worker saves memory
+
+A local trace showed a large part of the working set in temporary tensors. The new path processes the independent feed-forward rows of each vision layer in three groups. It decodes each matrix once and reuses it across the groups. The largest intermediate previously held 3,072 floats per patch for the entire image. At 2,394 patches that is 28.05 MiB for one array, now 9.35 MiB per group.
+
+Each query still attends to the full image. The host supplies the original patch positions and the library verifies that every retained position is valid and all removed positions are padding. The padding mask is therefore zero for all keys. The CPU graph drops the four redundant channels per head and combines the rotary position gather, two multiplications and addition into a single pass. All 12 attention heads and the scale are preserved.
+
+These changes require both unpadded input and the CPU streamed vision option. The new graph is built in memory and checked against a third SHA-256 after the original and streamed graphs pass their checks. It also applies to CPU fallback. DirectML vision, padded inputs and Open Photo defaults are unchanged.
+
+### Six competing CPU tasks
+
+Four fresh release test processes ran in previous, updated, updated, previous order on a 12-logical-processor Ryzen 5 5600G Windows PC. Six dedicated threads outside the search process each hashed 1 MiB buffers with SHA-256. Every search worker verified the same bundle and processed eight distinct generated photos including a 25 MP JPEG, followed by seven more queries on the same archive. Each process ran its normal CPU thread policy without profiling or an accelerator. The same file name was used in separate directories.
+
+| Mean | Previous | Updated |
+| --- | ---: | ---: |
+| Both first searches | 51.41, 52.52 s | 48.74, 49.79 s |
+| First search | 51.97 s | 49.26 s |
+| First search CPU time | 155.23 s | 146.54 s |
+| Vision elapsed per photo | 5.25 s | 4.88 s |
+| CPU time per photo including final calculation | 18.89 s | 17.77 s |
+| Active processors during vision | 3.31 | 3.35 |
+| Active processors during both recognition stages | 3.19 | 3.21 |
+| Active processors during first search | 2.99 | 2.98 |
+| Repeat search mean / median | 184 / 184 ms | 173 / 182 ms |
+| Peak working set | 652 MiB | 592 MiB |
+| Working set after warm searches | 451 MiB | 451 MiB |
+| Private commit after warm searches | 115.4 MiB | 115.8 MiB |
+| Working set five seconds after release | 39.9 MiB | 40.1 MiB |
+| Private commit five seconds after release | 22.3 MiB | 22.4 MiB |
+
+For each process, active processors equal process CPU seconds divided by elapsed seconds across the same stages. All query and image results stayed within 1.20 × 10⁻⁷ of the reference. The first search was 5% faster and recognition used 6% fewer CPU-seconds per photo. Concurrent CPU use was nearly unchanged as the work finished sooner.
+
+### Eight competing CPU tasks
+
+Keeping eight dedicated hashing threads running across a control and an updated process gave first searches of 63.26 and 60.18 s. The mean repeat was 204 and 173 ms. Both used the equivalent of 2.82 logical processors across recognition. First-search CPU time went from 163.69 to 156.50 s. Peak working set went from 654 to 598 MiB.
+
+The measurement script instead started eight fresh hashing tasks in PowerShell runspaces for every process. The first four runs were updated, previous, previous, updated. A second set reversed the order. The second set began after an independent endurance process had finished its searches and entered the idle period. In the first set the mean first search slowed from 58.72 to 65.40 s. In the second it improved from 55.18 to 54.38 s. The table includes all eight runs.
+
+| Mean unless marked | Previous | Updated |
+| --- | ---: | ---: |
+| First search | 56.95 s | 59.89 s |
+| First search CPU time | 161.77 s | 155.40 s |
+| CPU time per photo including final calculation | 19.66 s | 18.88 s |
+| Active processors during vision | 3.15 | 2.88 |
+| Active processors during both recognition stages | 3.04 | 2.78 |
+| Active processors during first search | 2.84 | 2.62 |
+| Repeat search mean / median | 185 / 183 ms | 204 / 187 ms |
+| Peak working set | 652 MiB | 597 MiB |
+| Sampled peak private commit | 467 MiB | 348 MiB |
+| Private commit after warm searches | 117.4 MiB | 118.3 MiB |
+| Private commit five seconds after release | 22.6 MiB | 22.3 MiB |
+
+Across both sets, recognition utilization dropped from 25.3% to 23.2% of this PC's logical processor capacity, a relative decrease of 8.4%. Peak working set fell 8.5% and sampled peak private commit fell 25%. The full first search averaged 5.2% longer. All vectors stayed within 1.20 × 10⁻⁷. Small samples, scheduling variation and other activity on one PC limit comparisons across series. The tests show consistent savings in peak working set and CPU time. They do not establish that the new path maintains latency under every heavy workload.
+
+### Correctness and alternatives
+
+All seven generated CPU shapes, including 1×72 and 280×1, matched the original padded reference within 1.31 × 10⁻⁶. The DirectML diagnostic stayed within 4.93 × 10⁻⁶ and the invalid-adapter CPU fallback was within 3.26 × 10⁻⁷. The existing acceptance limit is 10⁻⁵. The differences mean the new calculation is not bit-identical. The streamed session accepted new work after interruption at query, vision and final calculation stages.
+
+A separate synthetic test with six competing tasks compared three and two threads for the final image calculation while keeping four for vision. Two threads reduced active processors for that stage from 2.16 to 1.70 but increased its mean elapsed time from 0.72 s to 0.93 s. The combined stages averaged 5.76 s with three threads and 6.10 s with two. Using nine groups across the feed-forward stage instead of three also took longer in the small trial. We kept the three groups and existing thread counts.
+
+An isolated screen on two generated images under eight competing threads also tried two groups and more aggressive dynamic scheduling. With two groups, vision used 3.37 logical processors on average versus 3.17 for three, and each temporary row group was larger. Changing the dynamic block base from four to eight added CPU time to the three-group case. These are exploratory measurements, separate from the matched worker tests.
+
+### Cancellation, lifetime and validation
+
+In the CPU cancellation test, four hashing tasks ran inside the test process and four ran externally. The longest cancel call took 41 µs. The graph stopped 6.2 ms after the request and the replacement reached vision in 447 ms. After switching archives, new vision started in 333 ms. Closing the archive released the session in 370 ms. A separate seven-restart CPU test without added load recorded 3.7–14.4 ms to interruption and 325–346 ms to the next vision stage. Distinct rankings and releasing and reopening the same source passed.
+
+The sustained CPU test ran 129 searches without added contention during the queries. The first search took 33.56 s and the four blocks of 32 warm queries had medians of 122, 102, 102 and 122 ms. At each checkpoint private commit was 116.8 MiB and the working set varied by only 4 KiB. The model released after 300.24 s. Private commit settled at 22.7 MiB and the working set at 40.5 MiB, unchanged through the five-second sample.
+
+Local checks passed for 13 shared package tests, seven CPU shapes, DirectML placement and fallback, streamed interruption, four Open Photo host tests, 18 standard Offline tests, the focused synthetic archive tests above, formatting, locked native lint and the CPU launcher release build. The sampler arithmetic also passed an unequal-duration example with unrelated query work excluded. No personal archives, installed UI or release validation were involved.
+
+### Reproduction
+
+From Offline, use the bundle and generated archive reference described under [Reproduction](#reproduction). Save each release test executable in its own directory with the same base name. Repeat with the order reversed for the second set. The following command runs one process at a time and starts fresh competing PowerShell tasks for each. The script now sums the CPU and elapsed counters for vision alone and for both image stages. It excludes query time from both. Peak working set comes from Windows process counters. The sampler reads private commit every 100 ms and may miss short peaks. Working set and private commit overlap.
+
+```powershell
+foreach ($binary in $updated, $previous, $previous, $updated) {
+    ./scripts/measure-native-vision-memory.ps1 -CpuOnly -BackgroundWorkers 8 -TestBinary $binary
+}
+```
+
 ## December 17, 2026 · Lower CPU use during search
 
 The optional Offline worker uses private library 0.1.10 at Open Photo `047232507409b1a68f9571010cbd45ee5c6b188a`. The earlier worker `300bf575646fb75aa750e121f0c55436f2db4719` keeps the same scheduling policy and serves as the control. Open Photo itself still uses its existing defaults. Normal searches in both applications use CPU recognition. DirectML remains a Windows test option.
@@ -872,7 +955,7 @@ This is the CPU consumer for [Open Photo milestone 11](https://github.com/MieleM
 
 ## Reproduce with synthetic inputs
 
-The shared sources are unpublished. The two package trees are pinned at Open Photo commit `047232507409b1a68f9571010cbd45ee5c6b188a`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries, both DirectML diagnostic modules, the graph and weight modules and the model registry. Generated sources under `crates/.open-photo/0.1.10` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
+The shared sources are unpublished. The two package trees are pinned at Open Photo commit `73c551b8ccdc05dbb40032ee1bafd1a5d8917406`. Preparation reads committed blobs with lazy fetching disabled and refuses changed files. The adapter build verifies the hashes of both manifests, both libraries, both DirectML diagnostic modules, the shared graph and weight modules, CPU vision and the model registry. Generated sources under `crates/.open-photo/0.1.11` are ignored. Do not edit them or commit weights. The consumer has a separate Cargo lockfile.
 
 Use a local checkout or full Git mirror containing the pinned commit, Rust 1.92 or newer, the cached Windows dependencies and the previously approved Open Photo Gemma test bundle. The test bundle is the directory containing the pinned tokenizer and ONNX assets. For a new reference, run in Open Photo's build environment with a fresh report path outside the model directory.
 

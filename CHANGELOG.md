@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU-only photo recognition
+
+- Pin private native library 0.1.11. Reduce peak CPU working memory in the optional desktop worker and report recognition CPU seconds and average active logical processors in the Windows sampler.
+
 ## Unreleased · CPU use during photo search
 
 - Pin shared library 0.1.10 in the optional native adapter. Decode compressed weights on demand for CPU photo and query processing. Keep the existing priority, archive checks and idle cleanup. The measurement script now supports `-CpuOnly` without graphics counters.

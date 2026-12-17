@@ -126,6 +126,25 @@ try {
     if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed') {
         throw 'Expected one passing native search test.'
     }
+    # Sum durations before dividing. A mean of per-photo percentages would
+    # give a small thumbnail as much weight as the longest recognition call.
+    $visionWall = $visionCpu = $imageWall = $imageCpu = 0L
+    foreach ($sample in [regex]::Matches($log, 'graph (vision|image text) wall (\d+) cpu (\d+) us')) {
+        $wall = [long]$sample.Groups[2].Value
+        $cpu = [long]$sample.Groups[3].Value
+        $imageWall += $wall
+        $imageCpu += $cpu
+        if ($sample.Groups[1].Value -eq 'vision') {
+            $visionWall += $wall
+            $visionCpu += $cpu
+        }
+    }
+    if ($visionWall -gt 0) {
+        'Vision CPU {0:F2}s over {1:F2}s, {2:F3} active logical processors' -f (
+            $visionCpu / 1e6), ($visionWall / 1e6), ($visionCpu / $visionWall)
+        'Recognition including final calculation CPU {0:F2}s over {1:F2}s, {2:F3} active logical processors' -f (
+            $imageCpu / 1e6), ($imageWall / 1e6), ($imageCpu / $imageWall)
+    }
     if ($CpuOnly) {
         "CPU-only peak private $peakPrivate bytes"
     } else {
