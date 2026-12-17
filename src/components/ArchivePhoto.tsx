@@ -4,13 +4,13 @@ import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Image as ImageIcon, ImageOff } from "lucide-react";
-import { imageDataUrl, previewFailure, type ArchiveImageResponse } from "../archive-images";
+import { imageDataUrl, motionFor, previewFailure, type ArchiveImageResponse } from "../archive-images";
 import { fileName } from "../archive";
 
 /** The active Library owns the verified ZIP token. Source paths and decoded images never persist. */
 interface PhotoProps {
   sourceToken: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean;
-  zipIndex?: number; onSettled?: () => void;
+  onMotion?: () => void; zipIndex?: number; onSettled?: () => void;
 }
 
 export function ArchivePhoto(props: PhotoProps) {
@@ -18,11 +18,12 @@ export function ArchivePhoto(props: PhotoProps) {
   return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex, props.fullSize])} {...props}/>;
 }
 
-function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex, onSettled }: PhotoProps) {
+function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex, onSettled, onMotion }: PhotoProps) {
   const label=caption ?? "Archived photo: "+fileName(member);
   const canvas=useRef<HTMLCanvasElement>(null);
   const node = useRef<HTMLDivElement>(null);
   const [failure,setFailure]=useState("Preview unavailable");
+  const [motion,setMotion]=useState<string>();
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
 
@@ -49,7 +50,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           if (!active) return;
           if (surface) await drawThumbnail(response,surface,()=>active);
           else setUrl(imageDataUrl(response));
-          if (active) setStatus("ready");
+          if (active) { setMotion(motionFor(member,response.motion)); setStatus("ready"); }
         } catch (reason) {
           if (active) {
             setFailure(previewFailure(reason));
@@ -102,6 +103,9 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           <span>{!sourceToken ? "Connect original ZIP to view" : status === "failed" ? failure :
             status === "loading" ? "Opening photo…" : "Photo from archive"}</span>
         </div>}
+    {status==="ready" && motion && (fullSize && onMotion
+      ? <VideoButton path={motion} token={sourceToken} onMotion={onMotion}/>
+      : !compact && <span className="photo-motion" title="Possible Live Photo · matching MOV in this folder">Possible Live Photo</span>)}
     {!compact && <span className="soc-photo-caption" title={member}>{fileName(member)}</span>}
   </div>;
 }

@@ -325,6 +325,12 @@ For a local compatibility check use a synthetic, silent 480-pixel-wide H.264 MP4
 
 ## Windows HEIC still previews
 
-On a machine with HEIF and HEVC encoding and decoding available, run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib synthetic_roundtrip -- --ignored`. The test generates a 3024 × 4032 portrait, archives it in memory and reads both a 384 × 512 thumbnail and the viewer JPEG. The default suite covers format and size rejection without a codec.
+On a machine with HEIF and HEVC encoding and decoding available, run `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib synthetic_roundtrip -- --ignored`. The test generates a 6048 × 8064 portrait, adds a free box to exceed 4 MiB and verifies the archived image produces a 384 × 512 thumbnail and a 3072 × 4096 viewer JPEG. The default suite covers format and size rejection without a codec.
 
 In a synthetic album include both .HEIC and .heif stills. Open the portrait, return to the album and verify the source hash is unchanged. With a truncated HEIC, require a failure and check that a subsequent PNG still loads. Reject HEIC requests to the JPEG/PNG AI reader even when preview decoding succeeds.
+
+## Camera roll checks
+
+Pair a generated IMG_1001.HEIC and IMG_1001.MOV in one folder. Keep another still unpaired. From the album, check the badge, open the still and play the matching video. Escape must return focus to the matching video button without closing the photo. Check that a differently named clip, a different folder and ambiguous MOV extensions do not match. Confirm both originals stay accessible and the ZIP hash stays unchanged.
+
+Compare the first thumbnail request to repeated reads with the same verified token, member and index. A different index must still fail. After closing the source, the previous request must fail even if the thumbnail was cached. Check the cache byte budget and least-recently-used eviction with the Rust suite.

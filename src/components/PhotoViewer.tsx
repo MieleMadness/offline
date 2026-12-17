@@ -30,6 +30,7 @@ export default function PhotoViewer({ entry, index, total, loading, sourceToken,
     closeButton.current?.focus();
 
     function onKeyDown(event: KeyboardEvent) {
+      if (dialog.current?.querySelector("dialog[open]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         actions.current.onClose();
@@ -130,7 +131,7 @@ export default function PhotoViewer({ entry, index, total, loading, sourceToken,
         <div className="soc-viewer-image" aria-label="Selected archived photo">
           {entry
             ? <ArchivePhoto key={entry.path} member={entry.path} sourceToken={sourceToken}
-                zipIndex={entry.zipIndex} onSettled={() => setReady(index)}
+                zipIndex={entry.zipIndex} onMotion={()=>setPlaying(false)} onSettled={() => setReady(index)}
                 caption={"Archived photo: " + fileName(entry.path)} compact fullSize/>
             : <div className="soc-viewer-loading" role="status">
                 {loading ? "Opening the next photo from your ZIP…" :

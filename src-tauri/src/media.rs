@@ -15,6 +15,9 @@ use zip::ZipArchive;
 
 const MAX_ZIP_ENTRIES: usize = 250_000;
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+fn image_limit(path: &str) -> u64 {
+    if heic::is_heic(path) { heic::MAX_SOURCE } else { MAX_IMAGE_BYTES }
+}
 const MAX_PAGE_ITEMS: usize = 100;
 const MAX_PHOTO_QUERY_BYTES: usize = 256;
 const MAX_INDEX_PATH_BYTES: usize = 32 * 1024 * 1024;
@@ -80,7 +83,7 @@ fn scan_photo_members<R: Read + Seek>(
         if !seen.insert(item.name().to_owned()) {
             return Err("The archive has ambiguous duplicate photo names.".into());
         }
-        if item.size() <= MAX_IMAGE_BYTES && !visit(item.name(), item.size(), kind, index) {
+        if item.size() <= image_limit(item.name()) && !visit(item.name(), item.size(), kind, index) {
             break;
         }
     }
@@ -256,11 +259,58 @@ pub async fn list_archive_photos(
     }).await
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveImage {
     mime: &'static str,
     data: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<String>,
+}
+
+// A filename match is a candidate only. Never merge or hide either original.
+// Directory lookups avoid walking the entire ZIP for each visible photo.
+fn motion_candidate<R: Read + Seek>(zip: &mut ZipArchive<R>, path: &str) -> Option<String> {
+    let (stem, ext) = path.rsplit_once('.')?;
+    if !matches!(ext.to_ascii_lowercase().as_str(), "heic" | "heif" | "jpeg" | "jpg")
+        || stem.rsplit('/').next()?.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    for suffix in ["mov", "moV", "mOv", "mOV", "Mov", "MoV", "MOv", "MOV"] {
+        let name = format!("{stem}.{suffix}");
+        if let Some(index) = zip.index_for_name(&name) {
+            if found.is_some() || !safe_zip_member(&name) { return None; }
+            let entry = zip.by_index_raw(index).ok()?;
+            if entry.name() != name || !entry.is_file() || entry.enclosed_name().is_none()
+                || !(1..=library::stream::MAX_VIDEO_BYTES).contains(&entry.size()) { return None; }
+            found = Some(name);
+        }
+    }
+    found
+}
+
+#[derive(Default)]
+pub(crate) struct Thumbnails(std::collections::VecDeque<(String, Option<usize>, ArchiveImage)>);
+
+impl Thumbnails {
+    pub(crate) fn get(&mut self, path: &str, index: Option<usize>) -> Option<ArchiveImage> {
+        let at = self.0.iter().position(|(p, i, _)| p == path && *i == index)?;
+        let row = self.0.remove(at)?;
+        let result = row.2.clone();
+        self.0.push_front(row);
+        Some(result)
+    }
+
+    pub(crate) fn insert(&mut self, path: String, index: Option<usize>, image: &ArchiveImage) {
+        const BUDGET: usize = 8 * 1024 * 1024;
+        let mut size = image.data.len() + self.0.iter().map(|r| r.2.data.len()).sum::<usize>();
+        while self.0.len() >= 128 || size > BUDGET {
+            let Some(old) = self.0.pop_back() else { return; };
+            size -= old.2.data.len();
+        }
+        self.0.push_front((path, index, image.clone()));
+    }
 }
 
 fn supported_mime(path: &str, bytes: &[u8]) -> Option<&'static str> {
@@ -290,11 +340,14 @@ fn read_from_directory<R: Read + Seek>(
     read_preview(zip, path, preferred_index, false)
 }
 
-fn read_preview<R: Read + Seek>(
+pub(crate) fn read_preview<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>, thumbnail: bool,
 ) -> Result<ArchiveImage, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
+    let limit = image_limit(path);
+    let too_large = if heic::is_heic(path) { "HEIC source exceeds 16 MiB." }
+        else { "This image is above the 4 MiB preview safety limit." };
     let index = if let Some(index) = preferred_index {
         // A native photo-listing result can pass an exact ZIP directory index.
         // Verify the filename before reading; arbitrary indices cannot access
@@ -325,27 +378,22 @@ fn read_preview<R: Read + Seek>(
                 if member.is_dir() || member.enclosed_name().is_none() {
                     return Err("Unsafe image reference in archive.".into());
                 }
-                if member.size() > MAX_IMAGE_BYTES {
-                    return Err("This image is above the 4 MiB preview safety limit.".into());
-                }
+                if member.size() > limit { return Err(too_large.into()); }
                 found = Some(candidate);
             }
         }
         found.ok_or("The original ZIP does not contain this image.")?
     };
     let mut entry = zip.by_index(index).map_err(|_| "The image could not be opened.".to_string())?;
-    if entry.size() > MAX_IMAGE_BYTES {
-        return Err("This image is above the 4 MiB preview safety limit.".into());
-    }
+    if entry.size() > limit { return Err(too_large.into()); }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.by_ref().take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)
+    entry.by_ref().take(limit + 1).read_to_end(&mut bytes)
         .map_err(|_| "The archived image could not be read.".to_string())?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err("This image exceeds the 4 MiB preview safety limit.".into());
-    }
+    if bytes.len() as u64 > limit { return Err(too_large.into()); }
     if bytes.len() as u64 != entry.size() {
         return Err("Incomplete image data.".into());
     }
+    drop(entry);
     let mime = if heic::is_heic(path) {
         bytes = heic::preview(&bytes, thumbnail)?;
         supported_mime("preview.jpg", &bytes)
@@ -363,7 +411,7 @@ fn read_preview<R: Read + Seek>(
     {
         return Err("This image is above the 25-megapixel safety limit.".into());
     }
-    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes) })
+    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion: motion_candidate(zip, path) })
 }
 
 #[tauri::command]
@@ -373,6 +421,9 @@ pub async fn read_archive_image(
 ) -> Result<ArchiveImage, String> {
     let thumbnail = thumbnail.unwrap_or(false);
     let source = sources.source(&token)?;
+    if thumbnail && heic::is_heic(&member) {
+        return source.read_heic_thumbnail(member, index).await;
+    }
     if index.is_some() {
         source.read_directory(move |zip| read_preview(zip, &member, index, thumbnail)).await
     } else {
@@ -470,6 +521,44 @@ mod tests {
             assert!(read_from_directory(&mut directory, "photos/two.png", Some(1)).is_err());
             assert!(read_from_directory(&mut directory, "../one.png", Some(0)).is_err());
         }
+    }
+
+    #[test]
+    fn same_folder_mov_is_only_a_candidate_and_ambiguous_clips_are_skipped() {
+        let mut zip = fixture(&[("a/IMG_1234.MoV", b"clip"), ("a/b.MOV", b"one"),
+            ("a/b.mov", b"two"), ("a/c.MOV", b"")]);
+        assert_eq!(motion_candidate(&mut zip, "a/IMG_1234.HEIC").as_deref(), Some("a/IMG_1234.MoV"));
+        assert!(motion_candidate(&mut zip, "a/IMG_1234.jpg").is_some());
+        for path in ["x/IMG_1234.heic","a/b.jpeg","a/c.heif","a/IMG_1234.png","a/IMG_123.heic"] {
+            assert!(motion_candidate(&mut zip, path).is_none());
+        }
+    }
+
+    #[test]
+    fn thumbnails_bound_memory_and_keep_indexed_and_inline_requests_separate() {
+        let mut cache = Thumbnails::default();
+        let mut image = ArchiveImage { mime:"image/jpeg", data:"test".into(), motion:None };
+        for n in 0..128 { cache.insert(n.to_string(), Some(n), &image); }
+        assert!(cache.get("0", None).is_none());
+        assert!(cache.get("0", Some(1)).is_none());
+        assert!(cache.get("0", Some(0)).is_some());
+        cache.insert("new".into(), None, &image);
+        assert!(cache.get("1", Some(1)).is_none());
+        assert!(cache.get("0", Some(0)).is_some());
+        image.data = "x".repeat(4 * 1024 * 1024);
+        for key in ["a", "b", "c"] { cache.insert(key.into(), None, &image); }
+        assert_eq!(cache.0.len(), 2);
+        assert!(cache.get("a", None).is_none());
+    }
+
+    #[test]
+    fn larger_input_budget_applies_only_to_heic_stills() {
+        let large = vec![0; MAX_IMAGE_BYTES as usize + 1];
+        let page = list_photo_members(fixture(&[("a.HEIF", &large), ("b.png", &large)]), 0, 10, "").unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.entries[0].path, "a.HEIF");
+        assert_eq!(image_limit("a.HEIC"), 16 * 1024 * 1024);
+        assert_eq!(image_limit("a.heic.jpg"), MAX_IMAGE_BYTES);
     }
 
     #[test]

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.61.0 · Camera roll previews (unreleased)
+
+- Reuse up to 128 recently viewed HEIC thumbnails per connection within an 8 MiB encoded data budget.
+- Allow HEIC and HEIF sources through 16 MiB and 50 megapixels. Keep viewer JPEGs within 4 MiB and 4096 pixels on the long edge.
+- Show a possible Live Photo when a still has one matching MOV in its folder. Play that video from the viewer and return to the still. Both originals remain available.
+
 ## v0.60.0 · iPhone photo previews (unreleased)
 
 - Preview compatible HEIC and HEIF still photos from a connected ZIP in the gallery, albums and new post and message links with Windows HEIF and HEVC support.

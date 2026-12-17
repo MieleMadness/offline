@@ -1,3 +1,4 @@
+import { previewLimit } from "./archive-images";
 import type { ArchiveEntry } from "./archive";
 
 /** Native ZIP metadata only; image bytes are requested separately. */
@@ -22,9 +23,9 @@ export function validateNativePhotoPage(
       value.offset !== offset || !Array.isArray(value.entries) ||
       value.entries.length > limit ||
       value.entries.some(item => !item || item.section !== "photos" ||
-        !validNumber(item.bytes) || item.bytes > 4 * 1024 * 1024 ||
+        !validNumber(item.bytes) || typeof item.path !== "string" || item.bytes > previewLimit(item.path) ||
         !validNumber(item.zipIndex) ||
-        typeof item.path !== "string" || item.path.length === 0 ||
+        item.path.length === 0 ||
         typeof item.kind !== "string")) {
     throw new Error("The ZIP returned an invalid photograph directory page.");
   }

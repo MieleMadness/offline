@@ -16,7 +16,7 @@ use std::{
 use tauri::http::{Request, Response};
 use zip::{CompressionMethod, ZipArchive};
 
-pub(super) const MAX_VIDEO_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub(in crate::media) const MAX_VIDEO_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const CHUNK: u64 = 1024 * 1024;
 const BLOCK: usize = 64 * 1024;
 const INVALID: &str = "The video is damaged or has an unsupported container.";
