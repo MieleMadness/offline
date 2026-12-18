@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.65.0 · Photo scrolling (unreleased)
+
+- Preload thumbnails relative to the scrolling Photos panel. Give visible cards priority over the next row and clear distant canvas pixels.
+- Add opt-in WebView2 measurements for steady and fast scrolling, including callback intervals, incomplete cards, renderer detection and Windows 3D engine counters. Keep the app's automatic graphics selection.
+
 ## v0.64.0 · Large photo galleries (unreleased)
 
 - Reuse a verified ZIP directory while browsing up to 120,000 entries within a 12 MiB directory budget. Detach the extra reader on gallery close or replacement.

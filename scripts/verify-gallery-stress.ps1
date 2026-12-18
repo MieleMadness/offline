@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [ValidateSet(50000,100000)][int]$Count=100000,
     [ValidateRange(1,10)][int]$Passes=3,
-    [ValidateRange(0,10)][int]$ReopenEvery=0
+    [ValidateRange(0,10)][int]$ReopenEvery=0,
+    [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
 $ErrorActionPreference='Stop'
 $exe=(Resolve-Path -LiteralPath $Executable).Path
@@ -16,7 +17,8 @@ $qa=New-Item -ItemType Directory -Path (Join-Path $temp ('offline-native-history
 $log=Join-Path $qa 'run.log'
 $env:OFFLINE_SYNTHETIC_ROOT=$qa.FullName
 $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qa 'isolated-webview'
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
+$env:OFFLINE_GALLERY_FRAMES=if ($Frames -eq "Auto") { "Auto" } elseif ($Frames -eq "Software") { "Software" } else { "Off" }
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=if ($Frames -eq 'Auto') { $null } else { '--disable-gpu' }
 $env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
@@ -50,6 +52,9 @@ try {
         $webIds=@()
         $nextRefresh=0
         $webPeak=0L
+        $engines=@()
+        $gpuStart=0L
+        $gpuAt=0L
         while (!$owned.WaitForExit(200)) {
             if ($timer.Elapsed.TotalSeconds -gt 600) { throw 'Gallery benchmark timeout' }
             if ($timer.ElapsedMilliseconds -ge $nextRefresh) {
@@ -75,6 +80,34 @@ try {
             $phase=Get-Content -LiteralPath $log -Tail 1
             if ($phase -match "^Node\.js v") { throw "Gallery test driver exited unexpectedly." }
             if ($phase -and $phase -ne $last) {
+                if ($Frames -ne 'Off' -and $phase -like 'Before open *') {
+                    # Only monitor engines belonging to this QA WebView tree.
+                    try {
+                        $group=[Diagnostics.PerformanceCounterCategory]::new('GPU Engine')
+                        $engines=@(foreach ($name in $group.GetInstanceNames()) {
+                            if ($name -match '^pid_(\d+)_.*_engtype_3D$' -and $webIds -contains [int]$Matches[1]) {
+                                [Diagnostics.PerformanceCounter]::new('GPU Engine','Running Time',$name,$true)
+                            }
+                        })
+                        foreach ($counter in $engines) { $null=$counter.RawValue }
+                    } catch { Write-Warning '3D engine counters unavailable' }
+                }
+                if ($phase -eq 'Frames begin') {
+                    try {
+                        foreach ($counter in $engines) { $gpuStart+=$counter.RawValue }
+                        $gpuAt=$timer.ElapsedMilliseconds
+                    } catch { Write-Warning '3D engine readings unavailable' }
+                }
+                if ($phase -eq 'Frames end') {
+                    if ($engines.Count -and $gpuAt) {
+                        try {
+                            $gpuEnd=0L
+                            foreach ($counter in $engines) { $gpuEnd+=$counter.RawValue }
+                            $busy=[math]::Round(($gpuEnd-$gpuStart)/10000,1)
+                            Write-Output "WebView 3D engine ms=$busy observedMs=$($timer.ElapsedMilliseconds-$gpuAt)"
+                        } catch { Write-Warning '3D engine readings unavailable' }
+                    } else { Write-Output 'No WebView 3D engine counters found' }
+                }
                 $last=$phase
                 Write-Output "$phase nativePrivate=$native webPrivate=$web"
             }
@@ -85,6 +118,7 @@ try {
             throw "Gallery stress failed with host exit code $($owned.ExitCode)"
         }
     } finally {
+        foreach ($counter in $engines) { $counter.Dispose() }
         if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
         Get-Content -LiteralPath $log -Tail 35 | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
     }

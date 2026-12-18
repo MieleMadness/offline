@@ -11,6 +11,11 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     console.error(label,'heap',h.usedSize,'backing',h.backingStorageSize);
     await pause(700);
   };
+  const mode=process.env.OFFLINE_GALLERY_FRAMES;
+  if(mode==='Auto'||mode==='Software'){
+    const {probe}=await import('./gallery-frames.mjs');
+    console.error('Frame mode',mode,JSON.stringify(await evaluate('('+probe.toString()+')()')));
+  }
   const ui=await build({stdin:{resolveDir:root,loader:'tsx',contents:`
     import {createRoot} from "react-dom/client";
     import {ArchivePhoto} from "./src/components/ArchivePhoto";
@@ -32,6 +37,29 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       return [cards.length,cards.filter(c=>c.width>0).length,
         cards.length>0 && cards.slice(first,first+4).every(c=>c.width>0 && c.width<=512 && c.height<=512),
         old.every(c=>!c.isConnected && !c.width && !c.height)];
+    }
+    export function expand(token,entries){
+      old=rows();
+      host.id="frame-panel";
+      host.className="soc-scroll";
+      host.style.cssText="position:fixed;top:0;left:0;z-index:10000;height:min(640px,100vh);width:min(960px,100vw);background:white";
+      host.scrollTop=0;
+      app.render(<div className="soc-photo-grid" style={{gridTemplateColumns:"repeat(4,minmax(0,1fr))"}}>
+        {entries.map(row=><article className="soc-photo-card" key={row.zipIndex}>
+          <button type="button" className="soc-photo-open">
+            <ArchivePhoto sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>
+          </button>
+        </article>)}
+      </div>);
+    }
+    export function released(){
+      const distant=rows().filter(c=>c.parentElement.getBoundingClientRect().top>host.clientHeight+320);
+      return distant.length>0 && distant.every(c=>c.width===0 && c.height===0);
+    }
+    export function ready(){
+      const cards=rows();
+      return host.scrollTop===0 && cards.length===24 && host.querySelector(".soc-photo-grid")!==null &&
+        cards.every(c=>c.parentElement.getBoundingClientRect().top>=host.clientHeight || (!c.hidden && c.width>0));
     }
     export function dispose(){old=rows();app.unmount();host.remove();return state()}
   `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ScrollQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
@@ -108,6 +136,11 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     }
     assert.ok(ready,'final viewport must recover after rapid reversals');
     await mark('Rapid scroll elapsedMs '+Math.round(performance.now()-t)+' peakCards '+peak);
+  }
+  if(mode==='Auto'||mode==='Software'){
+    const {runFrames}=await import('./gallery-frames.mjs');
+    const {entries}=await page(count-24);
+    await runFrames({evaluate,entries,token});
   }
   assert.deepEqual(await evaluate('ScrollQA.dispose()'),[0,0,false,true]);
   await invoke('end_photo_gallery',{sessionId});

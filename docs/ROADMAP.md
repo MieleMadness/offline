@@ -28,13 +28,13 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.64.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.65.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
 - [x] Recognize [named JSON and HTML albums](IMPORT_FORMATS.md#local-video-and-albums) separately from folders. Search titles and filenames, preserve mixed media, show missing counts and return to the last session page.
 - [x] Add [on-demand video playback](ACCEPTANCE.md#local-video-playback) in the connected gallery, albums and newly imported post and message references. Check generated MP4 and WebM in Windows, including seek, closing and source revocation. Limit whole-file reads to 64 MiB.
-- [x] [Measure gallery memory](ACCEPTANCE.md#thumbnail-memory) on 72 distinct JPEGs. Use smaller thumbnails, limit concurrent reads and discard queued work and pixels outside a 320-pixel margin or on unmount. Cap JPEG, PNG, GIF and WebP previews at 25 megapixels before browser decode.
+- [x] [Measure gallery memory](ACCEPTANCE.md#thumbnail-memory) on 72 distinct JPEGs. Use smaller thumbnails, limit concurrent reads and discard queued work and pixels outside the preload margin or on unmount. Cap JPEG, PNG, GIF and WebP previews at 25 megapixels before browser decode.
 - [x] Check the mixed album interface, full-size viewer, video dialog and cleanup in the isolated Windows suite. Test H.264 with MOV and M4V file type markers locally.
 - [x] [Stream large local videos](ACCEPTANCE.md#large-video-streaming) above 64 MiB through 4 GiB from stored and DEFLATE entries. Verify forward and backward seeking, bounded range responses and access revocation. Cover mixed albums, posts and messages.
 - [x] Recognize numbered and nested album exports, HTML heading fallbacks, 3GP/3GPP video links and additional camera brands. Exercise player recovery after an undecodable clip.
@@ -45,7 +45,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Run [20,016-photo gallery checks](ACCEPTANCE.md#large-gallery-and-display-checks) with distant paging, exact folder search, indexed reads and connection revocation. Reuse directories through 32,768 entries under the 4 MiB directory limit.
 - [x] Honor eight HEIC EXIF orientations when the container has no primary rotation or reflection. Label recognized HDR sources as SDR previews. Check synthetic Main 10 PQ, HLG and gain-map images in Windows.
 - [x] Exercise [50,000 and 100,000 mixed-resolution photos](ACCEPTANCE.md#mixed-resolution-gallery) on Windows. Measure private bytes, distant pages, repeated scrolling and gallery teardown. Bound the additional ZIP reader to the active gallery.
-- [ ] Profile full-window scrolling with varied photo content, GPU acceleration and long paths above the 12 MiB directory budget. Compare frame times, cold reads and memory across many gallery reopenings.
+- [x] Compare [WebView2 callback intervals and thumbnail readiness](ACCEPTANCE.md#gallery-frame-measurements) on the default GPU and software paths at 50,000 and 100,000 photos. Preload relative to the scrolling gallery panel.
+- [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Check long paths above the 12 MiB directory budget and cold reads across extended sessions.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 
