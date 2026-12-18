@@ -1,7 +1,7 @@
 import type { ArchiveReport, ArchiveEntry } from "./archive";
 
 export const PREVIEW_EXTENSIONS = new Set(["jpg", "jpeg", "png", "gif", "webp", "heic", "heif"]);
-export interface ArchiveImageResponse { mime: string; data: string; motion?: string; assetMatch?: boolean }
+export interface ArchiveImageResponse { mime: string; data: string; motion?: string; assetMatch?: boolean; hdr?: boolean }
 
 export function isPreviewImage(path: string): boolean {
   const extension = path.split(".").pop()?.toLocaleLowerCase() ?? "";

@@ -204,6 +204,11 @@ async function run() {
   assert.equal(events.at(-1).percent,100);
   assert.equal(await fingerprint(),expected);
   checks.push("A fresh import reports only bounded progress and leaves the original unchanged");
+  if (port==='in-process' && mode==='workspace') {
+    const {checkGalleryScale}=await import('./check-gallery-scale.mjs');
+    await checkGalleryScale({fixture,invoke,evaluate});
+    checks.push('20,016 photos, exact folder search, distant paging and source revocation');
+  }
   const connection=await invoke('read_profile_archive',{jobId:await invoke('reserve_import'),path:fixture});
   assert.equal(connection.archive.sourceSha256,expected);
   assert.ok(!JSON.stringify(connection.archive).includes(connection.token));

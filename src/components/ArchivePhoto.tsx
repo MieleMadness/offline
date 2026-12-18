@@ -23,6 +23,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
   const canvas=useRef<HTMLCanvasElement>(null);
   const node = useRef<HTMLDivElement>(null);
   const [failure,setFailure]=useState("Preview unavailable");
+  const [hdr,setHdr]=useState(false);
   const [motion,setMotion]=useState<{path:string;matched:boolean}>();
   const [url, setUrl] = useState("");
   const [status, setStatus] = useState<"waiting" | "loading" | "ready" | "failed">("waiting");
@@ -52,6 +53,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
           else setUrl(imageDataUrl(response));
           if (active) {
             const path=motionFor(member,response.motion,response.assetMatch);
+            setHdr(response.hdr===true);
             setMotion(path ? {path,matched:response.assetMatch===true} : undefined);
             setStatus("ready");
           }
@@ -114,6 +116,10 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
       ? <VideoButton path={motion.path} matched={motion.matched} token={sourceToken} onMotion={onMotion}/>
       : !compact && <span className="photo-motion" title={motion.matched ? "Matched by Apple asset identifier" : "Matching MOV in this folder"}>
           {motion.matched ? "Live Photo" : "Possible Live Photo"}</span>)}
+    {fullSize && hdr && status==="ready" &&
+      <span className="photo-range" title="Windows converts this preview to standard dynamic range. The original stays in the ZIP.">
+        HDR source · SDR preview
+      </span>}
     {!compact && <span className="soc-photo-caption" title={member}>{fileName(member)}</span>}
   </div>;
 }

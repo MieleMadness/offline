@@ -25,7 +25,7 @@ fn read(s: &mut &[u8], n: usize) -> Option<usize> {
     num(take(s, n)?, false)
 }
 
-fn atom<'a>(mut s: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
+pub(super) fn atom<'a>(mut s: &'a [u8], name: &[u8; 4]) -> Option<&'a [u8]> {
     for _ in 0..4096 {
         let size = read(&mut s, 4)?;
         let tag = take(&mut s, 4)?;
@@ -149,6 +149,9 @@ impl<'a> Tiff<'a> {
                 return None;
             }
             let len = num(&row[4..8], self.1)?;
+            if kind == 3 {
+                return (len == 1).then_some(&row[8..10]);
+            }
             if kind == 4 {
                 return (len == 1).then_some(&row[8..]);
             }
@@ -175,6 +178,12 @@ fn directories(bytes: &[u8]) -> Option<(Tiff<'_>, usize)> {
     let tiff = Tiff(data, little);
     let dir = num(data.get(4..8)?, little)?;
     Some((tiff, dir))
+}
+
+pub(super) fn orientation(bytes: &[u8]) -> Option<u8> {
+    let (tiff, dir) = directories(bytes)?;
+    let value = num(tiff.field(dir, 0x112, 3)?, tiff.1)?;
+    (1..=8).contains(&value).then_some(value as u8)
 }
 
 // IFD1 JPEG previews only. Offsets are relative to the TIFF header and
@@ -379,6 +388,29 @@ mod tests {
         bytes.push(0);
         bytes
     }
+    #[test]
+    fn reads_only_valid_inline_orientation_values() {
+        for value in 0..=9 {
+            for little in [false, true] {
+                let mut bytes = b"\xff\xd8\xff\xe1\0\x22Exif\0\0".to_vec();
+                if little {
+                    bytes.extend(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0");
+                    bytes.extend([value, 0]);
+                } else {
+                    bytes.extend(b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01");
+                    bytes.extend([0, value]);
+                }
+                bytes.extend([0; 6]);
+                assert_eq!(
+                    orientation(&bytes),
+                    (1..=8).contains(&value).then_some(value)
+                );
+                bytes.pop();
+                assert_eq!(orientation(&bytes), None);
+            }
+        }
+    }
+
     #[test]
     fn only_accepts_a_structured_apple_identifier() {
         let tiff = tiff();

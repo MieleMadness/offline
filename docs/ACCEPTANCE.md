@@ -340,3 +340,11 @@ Compare the first thumbnail request to repeated reads with the same verified tok
 Use a generated HEIC with a 6048 × 8064 grid, Apple MakerNote tag 17 and a 384 × 512 EXIF JPEG. Give a synthetic H.264 MOV in another folder the same UUID in its QuickTime content identifier and an unrelated filename. Require **Live Photo**, successful playback and focus return to **Play Live Photo** after Escape. Check the verified archive hash before and after. Keep the same-name test without identifiers as a separate **Possible Live Photo** case.
 
 Compare against the same primary pixels without an embedded preview. Alternate the read order on fresh connections. Measure through the native thumbnail response and verify that the full viewer still displays a 3072 × 4096 preview. Check duplicate MOV identifiers, invalid item offsets, truncated metadata and mismatched aspect ratios in the Rust suite.
+
+## Large gallery and display checks
+
+The hosted Windows workspace suite generates 20,016 tiny PNG entries, alternating between Lake and Lakes. Check the first and last pages, one exact folder with 10,008 members, a single search match and 20 distant page offsets. Read 12 images from each end through WebView2, reject a mismatched index and confirm that a closed source cannot serve another photo. Verify the ZIP hash. Timings are observations, with no machine-specific pass threshold.
+
+On a Windows PC with HEIF and HEVC support, generate an asymmetric gradient with one color channel increasing horizontally and another vertically. Exercise EXIF values 1–8, then a sample with both a 90-degree container rotation and EXIF 6. Check corner colors in cards and full previews. Only the quarter-turn cases exchange width and height. The combined case should turn once.
+
+Open synthetic 10-bit PQ and HLG grayscale ramps and a gain-map HEIC. Require a visible SDR preview label in the viewer, decoded dimensions and ordered grayscale levels. This checks compatibility with a standard-range viewer. It does not measure HDR luminance.

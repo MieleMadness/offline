@@ -7,7 +7,7 @@ Work from the [verified 0.57.0 build](https://github.com/MieleMadness/offline/ac
 | Priority | Goal | Next acceptance checks |
 | --- | --- | --- |
 | 05 | [Import compatibility](IMPORT_FORMATS.md) · [#6](https://github.com/MieleMadness/offline/issues/6), [#10](https://github.com/MieleMadness/offline/issues/10) | Compare HTML and JSON layouts, Unicode, dates and split threads in preview and saved history. Explain skipped records and preserve original sources. Keep separate ZIP reconciliation in 10. |
-| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Verify device-specific recordings, slower drives and additional export layouts. Verify more iPhone photo variants. |
+| 06 | [Photos and videos](https://github.com/MieleMadness/offline/issues/5) | Check real device export variants, slow drives and missing-codec behavior. |
 | 07 | Memories | Rediscover dated posts with On This Day, a memory calendar, life timeline and yearly highlights. Link back to originals and skip uncertain dates. |
 | 08 | Favorites and collections | Save posts, photos and conversations privately. Verify isolation, reopen, backup, restore, removal and named collections without altering the ZIP. |
 | 09 | Advanced search | Combine dates, people, places, media and text. Save searches privately. |
@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.62.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.63.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -42,7 +42,9 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Cache recently viewed HEIC thumbnails per connection, accept up to 16 MiB and 50 MP for HEIC/HEIF and offer playback for [possible Live Photos](IMPORT_FORMATS.md#possible-live-photos) with a matching MOV.
 - [x] Match renamed HEIC or JPEG stills to MOV clips by Apple UUID, suppress duplicate video identifiers and retain separate labels for filename suggestions.
 - [x] Prioritize visible cards and use embedded JPEGs for compatible HEIC thumbnails. Compare first reads with fresh verified connections and keep the full viewer independent.
-- [ ] Test more device exports, EXIF-only rotation, HDR, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
+- [x] Run [20,016-photo gallery checks](ACCEPTANCE.md#large-gallery-and-display-checks) with distant paging, exact folder search, indexed reads and connection revocation. Reuse directories through 32,768 entries under the 4 MiB directory limit.
+- [x] Honor eight HEIC EXIF orientations when the container has no primary rotation or reflection. Label recognized HDR sources as SDR previews. Check synthetic Main 10 PQ, HLG and gain-map images in Windows.
+- [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 
 ### 07 · Memories · v0.54.0 (unreleased)

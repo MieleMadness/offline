@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.63.0 · Large galleries and HEIC display (unreleased)
+
+- Reuse the ZIP directory for up to 32,768 entries within the 4 MiB directory limit. Add a 20,016-photo Windows benchmark.
+- Apply EXIF rotations and reflections to HEIC previews when the container has no primary transform.
+- Recognize common HDR metadata and label the viewer’s standard-range preview. Avoid conflicting embedded previews for transformed and HDR sources.
+
 ## v0.62.0 · Renamed Live Photos and first previews (unreleased)
 
 - Match Apple UUIDs from HEIC/HEIF or JPEG photos to MOV metadata across folders. Keep filename suggestions separate and suppress ambiguous identifiers.

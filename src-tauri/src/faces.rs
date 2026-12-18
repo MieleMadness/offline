@@ -149,7 +149,7 @@ struct MediaFile {
     directory: Option<zip::ZipArchive<File>>,
 }
 
-const MAX_REUSED_ENTRIES: usize = 16_384;
+const MAX_REUSED_ENTRIES: usize = 32_768;
 const MAX_REUSED_DIRECTORY: u64 = 4 * 1024 * 1024;
 
 fn reusable_directory(entries: usize, start: u64, length: u64) -> bool {
@@ -475,8 +475,8 @@ mod tests {
     }
     #[test]
     fn directory_budget_skips_large_metadata_without_rejecting_reads() {
-        assert!(reusable_directory(16_384, 10, 10 + 4 * 1024 * 1024));
-        assert!(!reusable_directory(16_385, 0, 512));
+        assert!(reusable_directory(32_768, 10, 10 + 4 * 1024 * 1024));
+        assert!(!reusable_directory(32_769, 0, 512));
         assert!(!reusable_directory(1, 0, 4 * 1024 * 1024 + 1));
         assert!(!reusable_directory(1, 100, 99));
         let path = std::env::temp_dir().join(format!("offline-large-directory-{}.zip", uuid::Uuid::new_v4()));

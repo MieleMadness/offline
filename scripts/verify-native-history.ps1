@@ -60,6 +60,17 @@ try {
         finally { $padding.Dispose() }
     } finally { $zip.Dispose() }
 } finally { $file.Dispose() }
+if ($InProcess -and !$RecoveryOnly -and !$LargeOnly) {
+    # Exercise the directory reuse boundary with tiny, synthetic PNGs.
+    $gallery=[IO.Compression.ZipFile]::Open((Join-Path $qaRoot 'gallery-scale.zip'),[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        for ($n=0; $n -lt 20016; $n++) {
+            $albumFolder=if ($n%2) { 'Lakes' } else { 'Lake' }
+            $picture=$gallery.CreateEntry("photos/$albumFolder/shot-$n.png",[IO.Compression.CompressionLevel]::NoCompression).Open()
+            try { $picture.Write($pixel,0,$pixel.Length) } finally { $picture.Dispose() }
+        }
+    } finally { $gallery.Dispose() }
+}
 # Keep album metadata separate from the two-page post history fixture.
 $mediaFile=[IO.File]::Open((Join-Path $qaRoot 'media.zip'),[IO.FileMode]::CreateNew)
 try {
