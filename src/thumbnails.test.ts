@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from "vitest";
-import {drawThumbnail,thumbnailDimensions,thumbnailQueue} from "./thumbnails";
+import {drawThumbnail,thumbnailDimensions,thumbnailQueue,thumbnailVisible} from "./thumbnails";
 
 afterEach(()=>vi.unstubAllGlobals());
 
@@ -56,4 +56,13 @@ it("prefers visible cards over queued preloads and rechecks after scrolling",asy
   visible=true; release();
   await busy; await Promise.resolve();
   expect(order).toEqual(["visible","outside"]);
+});
+
+it("prioritizes cards inside the scrolling panel over adjacent preloads",()=>{
+  const panel={top:100,bottom:600};
+  expect(thumbnailVisible({top:600,bottom:800},panel,820)).toBe(false);
+  expect(thumbnailVisible({top:0,bottom:100},panel,820)).toBe(false);
+  expect(thumbnailVisible({top:599,bottom:800},panel,820)).toBe(true);
+  expect(thumbnailVisible({top:600,bottom:800},undefined,820)).toBe(true);
+  expect(thumbnailVisible({top:100,bottom:450},panel,90)).toBe(false);
 });

@@ -1,5 +1,12 @@
 import {validatePhoto, type ArchiveImageResponse} from "./archive-images";
 
+type VerticalBounds=Pick<DOMRect,"top"|"bottom">;
+export function thumbnailVisible(card:VerticalBounds,panel:VerticalBounds|undefined,height:number) {
+  const top=Math.max(panel?.top??0,0);
+  const bottom=Math.min(panel?.bottom??height,height);
+  return top<bottom && card.bottom>top && card.top<bottom;
+}
+
 const EDGE=512;
 export function thumbnailDimensions(width:number,height:number) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<1 || height<1 ||

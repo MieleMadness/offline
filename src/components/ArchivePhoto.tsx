@@ -1,4 +1,4 @@
-import {drawThumbnail, scheduleThumbnail} from "../thumbnails";
+import {drawThumbnail, scheduleThumbnail, thumbnailVisible} from "../thumbnails";
 import {VideoButton} from "./Video";
 import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
@@ -36,6 +36,9 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
     const surface=canvas.current;
     if (!target) return;
     const token=sourceToken;
+    // A window margin is clipped by the inner scrolling panel. Anchor the
+    // gallery margin to that panel so the next row can decode before entry.
+    const panel=target.closest(".soc-photo-grid")?.closest(".soc-scroll") ?? null;
 
     // Each trip through the viewport has its own lifetime. A late ZIP read
     // from the previous visit must never draw over a newly mounted card.
@@ -66,7 +69,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
       };
       const cancel=surface ? scheduleThumbnail(fetchImage,()=>{
         const rect=node.current?.getBoundingClientRect();
-        return !!rect && rect.bottom>0 && rect.top<window.innerHeight;
+        return !!rect && thumbnailVisible(rect,panel?.getBoundingClientRect(),window.innerHeight);
       }) : undefined;
       if (!surface) void fetchImage();
       return ()=>{
@@ -88,7 +91,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
         stop=undefined;
         setStatus("waiting");
       }
-    },{rootMargin:"320px"});
+    },{root:panel,rootMargin:panel?"160px 0px":"320px"});
     observer.observe(target);
     return ()=>{
       disposed=true;

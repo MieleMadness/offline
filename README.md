@@ -2,6 +2,8 @@
 
 **Offline** — *Your memories, on your terms.*
 
+**Photo scrolling (v0.65.0, unreleased).** The Photos gallery loads nearby rows before they enter the scrolling panel and prioritizes visible cards. WebView2 picks the graphics path automatically. [Frame measurements and limitations](docs/ACCEPTANCE.md#gallery-frame-measurements).
+
 **Large galleries and iPhone display (v0.64.0, unreleased).** An open gallery can reuse eligible ZIP directories with up to 120,000 entries. Windows prepares smaller JPEG thumbnails before display. Compatible HEIC photos follow EXIF rotation and reflection when the container does not specify its own transform. The viewer labels recognized HDR sources and shows a standard-range JPEG. [Photo compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
 
 **Live Photos and quicker first previews (v0.62.0, unreleased).** Open a **Live Photo** in the gallery or an album, then choose **Play Live Photo**. Offline matches Apple identifiers even when the MOV has a different name or folder. **Possible Live Photo** remains a filename suggestion. Visible photos move ahead of queued preloads. Compatible HEIC cards can use a smaller embedded JPEG. [Matching and scan limits](docs/IMPORT_FORMATS.md#possible-live-photos).
@@ -14,7 +16,7 @@
 
 **Large video playback (v0.58.0, unreleased).** Connect the original ZIP, open **Photos & videos** and choose **Videos** or **Albums**. Clips over 64 MiB through 4 GiB show **Stream** and play directly from the verified ZIP. The same player opens supported video links in posts and messages. No extraction or upload is needed. Seeking can take longer in compressed files, especially when rewinding. Escape closes the player and releases the stream.
 
-**Smaller gallery previews (v0.57.0, unreleased).** Photos and album covers now use still thumbnails up to 512 pixels along the longest edge. Offline reads up to two thumbnails at a time and clears previews as they move beyond the visible area and its 320-pixel margin. Open a photo in the gallery for the full resolution or animation. The 4 MiB and 25 megapixel preview limits apply to the original image. The [Windows comparison](docs/ACCEPTANCE.md#thumbnail-memory) covers three pages of different photos.
+**Smaller gallery previews (v0.57.0, unreleased).** Photos and album covers now use still thumbnails up to 512 pixels along the longest edge. Offline reads up to two thumbnails at a time and clears previews as they move beyond the visible area and its preload margin. Open a photo in the gallery for the full resolution or animation. The 4 MiB and 25 megapixel preview limits apply to the original image. The [Windows comparison](docs/ACCEPTANCE.md#thumbnail-memory) covers three pages of different photos.
 
 **Videos and albums (v0.56.1, unreleased).** Connect the original ZIP and open **Photos & videos**. Choose **Albums** to find named albums by title or filename, open mixed collections and see missing items. Choose **Videos** to search the entire ZIP for supported filenames. Play clips in a separate viewer with Windows controls, or press Escape to return. New imports also link videos in supported posts and messages. Earlier saved records keep their existing references.
 

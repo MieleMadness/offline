@@ -1,5 +1,35 @@
 # Offline — Family archive acceptance checklist
 
+## Gallery frame measurements
+
+After building the debug Windows workspace example, run these commands with a local desktop session. Use 50000 for the smaller fixture. Without `-Frames`, the original software stress test still runs.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -Passes 1 -Frames Auto
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -Passes 1 -Frames Software
+```
+
+Auto leaves graphics selection to WebView2. Software passes `--disable-gpu` only to the isolated test. Inspect the reported WebGL renderer and the change in 3D engine running time for the test WebView2 process tree. Missing counters, software adapters and disabled WebGL can limit this evidence. These counters sample an interval around the scroll sequence, may include other WebView work and are independent of the frame timer.
+
+The hidden test host needs an active WebView document. Mount the last 24 production photo cards in a four-column scrolling panel. Wait for the first viewport and sample 1.5 seconds at rest. Then run three steady round trips in six seconds and nine fast round trips in six seconds. Count a sample as incomplete when any card with at least one quarter of its height visible lacks a ready canvas. Record the number of intervals over 1.5 times the idle median and over 50 ms. Check scroll travel, preloading, final recovery and canvas disposal independently of speed.
+
+The test measures requestAnimationFrame callback cadence. It cannot count frames physically presented, capture tearing or measure input latency. The grid uses production card code and CSS with synthetic short-path JPEGs. Timing varies with machine load, screen size and refresh rate.
+
+Local debug run with a 950 × 640 CSS pixel panel. Auto reported the NVIDIA GeForce RTX 3060 through D3D11. Software reported the Microsoft Basic Render Driver. Both modes registered some 3D engine activity, so the engine counters alone cannot identify hardware rendering.
+
+| Photos | Mode | Steady callbacks/s | Fast callbacks/s | Fast p95 interval | Incomplete fast samples | Peak ready cards |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 50,000 | Auto, original window margin | 59.7 | 60.0 | 18.0 ms | 39/360 | 16 |
+| 100,000 | Auto, original window margin | 59.8 | 60.0 | 18.4 ms | 40/360 | 16 |
+| 50,000 | Auto, panel margin | 59.6 | 60.0 | 17.2 ms | 0/360 | 20 |
+| 100,000 | Auto, panel margin | 59.7 | 60.0 | 17.0 ms | 0/360 | 20 |
+| 50,000 | Software, panel margin | 60.1 | 60.0 | 19.1 ms | 0/360 | 20 |
+| 100,000 | Software, panel margin | 60.0 | 60.0 | 17.8 ms | 0/361 | 20 |
+
+A 320-pixel panel margin also eliminated incomplete samples but reached 24 ready canvases. The selected 160-pixel panel margin kept the same readiness with fewer loaded cards. The original window margin was clipped by the inner panel. The improvement is earlier thumbnail readiness. Callback rates were similar across all runs.
+
+Each final Auto steady run had one interval over 50 ms (55.6 and 55.1 ms). No final fast interval exceeded 25 ms. These are individual measurements, with no timing pass threshold. The QA host loads the card component directly from source. The production app keeps automatic graphics selection.
+
 ## Mixed-resolution gallery
 
 Run in PowerShell 7 on Windows after building the debug workspace example with the custom protocol. Each invocation creates its own temporary synthetic ZIP and WebView2 profile.
