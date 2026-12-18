@@ -1,5 +1,27 @@
 # Offline — Family archive acceptance checklist
 
+## Mixed-resolution gallery
+
+Run in PowerShell 7 on Windows after building the debug workspace example with the custom protocol. Each invocation creates its own temporary synthetic ZIP and WebView2 profile.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 50000 -Passes 3
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -Passes 6
+```
+
+The fixture cycles through four simple JPEGs at 320×240, 720×1280, 1920×1080 and 4032×3024 under distinct names. Check exact folder counts, a single search match and 24 distant page jumps. Mount production photo cards in a two-column test grid with 24 items per page. Time seven scroll stops per pass, polling for four visible canvases every 50 ms. Cycle through first, last and middle pages. With multiple passes, make 40 rapid jumps and verify the last viewport fills. Check canvas cleanup, revoked gallery and source access and the original ZIP hash.
+
+Sample host and descendant WebView2 process private bytes about every 200 ms with GPU acceleration off. Peaks are separate samples and may miss short spikes. Timings include the test bridge and polling. These are local debug observations. They do not measure frame rate, GPU memory or real camera file throughput.
+
+| Photos | First seven stops, v0.63.0 | First seven stops, v0.64.0 | Subsequent seven stops | Native peak | WebView2 peak | Native after gallery close |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50,000 | 44.55 s | 1.64 s | 0.69–0.73 s | 39 MiB | 166 MiB | 12 MiB |
+| 100,000 | 98.36 s | 2.50 s | 0.64–0.71 s | 77 MiB | 191 MiB | 13 MiB |
+
+The baseline used one pass. Peak and close figures describe the updated three- and six-pass runs. The two versions used the same fixture generator and grid. Other machine activity varied between runs. Initial indexing took another 1.77 and 3.80 seconds respectively, excluding source verification. At 100,000 photos a comparison build using browser bitmap resizing peaked at 297 MiB in WebView2 over six passes. Windows scaling reduced that peak, though WebView2 retained about 187 MiB shortly after closing the updated gallery.
+
+For a separate lifecycle run use `-Count 100000 -Passes 10 -ReopenEvery 2`. Across five openings on one verified connection, native private bytes sampled after each second pass ranged from 62 to 65 MiB. WebView2 ranged from 135 to 143 MiB. Immediately after close native usage varied, then measured 13 MiB at the final delayed sample. This short run does not establish long-term memory stability.
+
 ## Local video playback
 
 The Windows workspace test builds a fictional ZIP with an album, a PNG, a tiny generated VP8 WebM and a missing clip. Check the unavailable count, membership and exact indices. Reject an incorrect index, play the returned binary through WebView2 and confirm 32 × 24 dimensions. Close the connection and reject both discovery and playback with closed or omitted tokens.

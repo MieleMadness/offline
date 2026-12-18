@@ -1,0 +1,101 @@
+# Run in a separate PowerShell process with the debug workspace_qa example.
+param(
+    [Parameter(Mandatory=$true)][string]$Executable,
+    [ValidateSet(50000,100000)][int]$Count=100000,
+    [ValidateRange(1,10)][int]$Passes=3,
+    [ValidateRange(0,10)][int]$ReopenEvery=0
+)
+$ErrorActionPreference='Stop'
+$exe=(Resolve-Path -LiteralPath $Executable).Path
+if ($exe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug workspace_qa example.' }
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$temp=[IO.Path]::GetTempPath()
+$qa=New-Item -ItemType Directory -Path (Join-Path $temp ('offline-native-history-'+[guid]::NewGuid()))
+$log=Join-Path $qa 'run.log'
+$env:OFFLINE_SYNTHETIC_ROOT=$qa.FullName
+$env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qa 'isolated-webview'
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--disable-gpu'
+$env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
+try {
+    # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
+    $images=foreach($size in @(@(320,240),@(720,1280),@(1920,1080),@(4032,3024))) {
+        $bitmap=[Drawing.Bitmap]::new($size[0],$size[1])
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        $stream=[IO.MemoryStream]::new()
+        try {
+            $graphics.Clear([Drawing.Color]::SeaGreen)
+            $graphics.FillEllipse([Drawing.Brushes]::Gold,0,0,48,48)
+            $bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Jpeg)
+            ,$stream.ToArray()
+        } finally { $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
+    }
+    $path=Join-Path $qa 'fictional.zip'
+    $archive=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        for($i=0;$i -lt $Count;$i++) {
+            $folder=if ($i%2) { 'Lakes' } else { 'Lake' }
+            $entry=$archive.CreateEntry("photos/$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
+            try { $bytes=$images[$i%4]; $entry.Write($bytes,0,$bytes.Length) } finally { $entry.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    Write-Output "Mixed gallery $Count entries, $((Get-Item $path).Length) ZIP bytes"
+    $owned=Start-Process -FilePath $exe -ArgumentList workspace -WindowStyle Hidden -PassThru -RedirectStandardError $log
+    try {
+        $null=$owned.Handle
+        $timer=[Diagnostics.Stopwatch]::StartNew()
+        $peak=0L
+        $last=''
+        $webIds=@()
+        $nextRefresh=0
+        $webPeak=0L
+        while (!$owned.WaitForExit(200)) {
+            if ($timer.Elapsed.TotalSeconds -gt 600) { throw 'Gallery benchmark timeout' }
+            if ($timer.ElapsedMilliseconds -ge $nextRefresh) {
+                $all=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -Property ProcessId,ParentProcessId
+                $parents=@($owned.Id)
+                foreach($depth in 1..4) {
+                    $parents=@($all | Where-Object { $parents -contains $_.ParentProcessId } | Select-Object -ExpandProperty ProcessId)
+                    if (!$parents.Count) {break}
+                    if ($depth -eq 1) { $webIds=@() }
+                    $webIds+=$parents
+                }
+                $nextRefresh=$timer.ElapsedMilliseconds+1500
+            }
+            $owned.Refresh()
+            if ($owned.HasExited) { break }
+            $native=$owned.PrivateMemorySize64
+            $web=0L
+            if ($webIds.Count) {
+                foreach($p in Get-Process -Id $webIds -ErrorAction SilentlyContinue) { $web+=$p.PrivateMemorySize64 }
+            }
+            $peak=[Math]::Max($peak,$native)
+            $webPeak=[Math]::Max($webPeak,$web)
+            $phase=Get-Content -LiteralPath $log -Tail 1
+            if ($phase -match "^Node\.js v") { throw "Gallery test driver exited unexpectedly." }
+            if ($phase -and $phase -ne $last) {
+                $last=$phase
+                Write-Output "$phase nativePrivate=$native webPrivate=$web"
+            }
+        }
+        $owned.WaitForExit()
+        Write-Output "Peak private bytes native=$peak WebView2=$webPeak"
+        if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Gallery stress passed' -Quiet)) {
+            throw "Gallery stress failed with host exit code $($owned.ExitCode)"
+        }
+    } finally {
+        if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+        Get-Content -LiteralPath $log -Tail 35 | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
+    }
+} finally {
+    $dir=Get-Item -LiteralPath $qa.FullName
+    if ($dir.Parent.FullName -eq $temp.TrimEnd('\') -and $dir.Name -match '^offline-native-history-[a-f0-9-]{36}$' -and !$dir.LinkType) {
+        # WebView2 children may still be flushing their isolated profile.
+        for ($retry=0; $retry -lt 20; $retry++) {
+            Start-Sleep -Milliseconds 500
+            try { Remove-Item -LiteralPath $dir.FullName -Force -Recurse; break }
+            catch [IO.IOException] { if ($retry -eq 19) { throw } }
+        }
+    }
+}

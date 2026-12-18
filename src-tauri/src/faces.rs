@@ -138,6 +138,7 @@ pub(crate) struct VerifiedSource {
     // The cloned ZIP reader shares the same seek position as the verified
     // file. Both live under this lock and expire with this source token.
     file: Mutex<MediaFile>,
+    gallery: Mutex<Option<Arc<GalleryReader>>>,
     pub(crate) video: Mutex<Option<Arc<VideoStream>>>,
     closed: AtomicBool,
 }
@@ -157,22 +158,74 @@ fn reusable_directory(entries: usize, start: u64, length: u64) -> bool {
         .is_some_and(|bytes| bytes <= MAX_REUSED_DIRECTORY)
 }
 
+// The source owns the cloned handle. Ending a gallery detaches its slot
+// without waiting for an in-flight decode or keeping the source alive.
+type GalleryReader = Mutex<Option<zip::ZipArchive<File>>>;
+
+#[derive(Default)]
+pub(crate) struct GalleryLease {
+    source: std::sync::Weak<VerifiedSource>,
+    reader: std::sync::Weak<GalleryReader>,
+}
+
+impl Drop for GalleryLease {
+    fn drop(&mut self) {
+        if let Some(source) = self.source.upgrade() {
+            if let Ok(mut current) = source.gallery.lock() {
+                if current.as_ref().is_some_and(|r| self.reader.ptr_eq(&Arc::downgrade(r))) {
+                    *current = None;
+                }
+            }
+        }
+    }
+}
+
+fn gallery_budget(entries: usize, start: u64, length: u64) -> bool {
+    entries <= 120_000 && length.checked_sub(start)
+        .is_some_and(|bytes| bytes <= 12 * 1024 * 1024)
+}
+
 impl MediaFile {
     fn with_directory<T>(
         &mut self, read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.with_reader(None, read)
+    }
+
+    fn with_reader<T>(
+        &mut self, gallery: Option<&GalleryReader>,
+        read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String>,
+    ) -> Result<T, String> {
         if let Some(zip) = &mut self.directory { return read(zip); }
+        let mut slot = gallery.map(|reader| reader.lock()).transpose()
+            .map_err(|_| "Gallery reader unavailable.")?;
+        if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip); }
         let file = self.file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
         let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
         let mut zip = zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.")?;
         let keep = reusable_directory(zip.len(), zip.central_directory_start(), length);
         let result = read(&mut zip);
-        if keep && result.is_ok() { self.directory = Some(zip); }
+        if result.is_ok() {
+            if keep {
+                self.directory = Some(zip);
+            } else if let Some(mut slot) = slot {
+                if gallery_budget(zip.len(), zip.central_directory_start(), length) {
+                    *slot = Some(zip);
+                }
+            }
+        }
         result
     }
 }
 
 impl VerifiedSource {
+    pub(crate) fn begin_gallery(self: &Arc<Self>) -> Result<GalleryLease, String> {
+        let reader = Arc::new(Mutex::new(None));
+        let lease = GalleryLease { source: Arc::downgrade(self), reader: Arc::downgrade(&reader) };
+        *self.gallery.lock().map_err(|_| "Gallery unavailable.")? = Some(reader);
+        Ok(lease)
+    }
+
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.closed.load(Ordering::Acquire) {
             return Err("The verified ZIP connection is closed.".into());
@@ -209,12 +262,14 @@ impl VerifiedSource {
     pub(crate) async fn read_photo(
         self: &Arc<Self>, path: String, index: Option<usize>, thumbnail: bool, cache: bool,
     ) -> Result<crate::media::ArchiveImage, String> {
+        let source = Arc::clone(self);
         self.access(move |state| {
             if cache {
                 if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
             }
+            let gallery = source.gallery.lock().map_err(|_| "Gallery unavailable.")?.clone();
             let mut motion = std::mem::take(&mut state.motion);
-            let result = state.with_directory(|zip| {
+            let result = state.with_reader(gallery.as_deref(), |zip| {
                 crate::media::read_preview(zip, &path, index, thumbnail, Some(&mut motion))
             });
             state.motion = motion;
@@ -265,7 +320,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory: None}), closed: AtomicBool::new(false),
+            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory: None}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -490,6 +545,28 @@ mod tests {
         assert_eq!(state.with_directory(|zip| Ok(zip.len())).unwrap(), MAX_REUSED_ENTRIES+1);
         assert!(state.directory.is_none());
         drop(state);
+        assert!(gallery_budget(120_000, 10, 10 + 12 * 1024 * 1024));
+        assert!(!gallery_budget(120_001, 0, 1024));
+        assert!(!gallery_budget(100_000, 0, 12 * 1024 * 1024 + 1));
+        assert!(!gallery_budget(1, 100, 99));
+        let sources = MediaSources::default();
+        let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+        let source = sources.source(&token).unwrap();
+        let previous = source.begin_gallery().unwrap();
+        let current = source.begin_gallery().unwrap();
+        drop(previous);
+        let reader = current.reader.upgrade().unwrap();
+        assert!(source.gallery.lock().unwrap().is_some());
+        source.file.lock().unwrap().with_reader(Some(&reader), |zip| Ok(zip.len())).unwrap();
+        assert!(reader.lock().unwrap().is_some());
+        assert!(source.file.lock().unwrap().directory.is_none());
+        drop(current);
+        assert!(source.gallery.lock().unwrap().is_none());
+        // An in-flight reader finishes safely after detach.
+        assert_eq!(reader.lock().unwrap().as_ref().unwrap().len(), MAX_REUSED_ENTRIES + 1);
+        drop(reader);
+        sources.close(&token);
+        drop(source);
         fs::remove_file(path).unwrap();
     }
 

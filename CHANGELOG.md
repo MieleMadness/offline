@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.64.0 · Large photo galleries (unreleased)
+
+- Reuse a verified ZIP directory while browsing up to 120,000 entries within a 12 MiB directory budget. Detach the extra reader on gallery close or replacement.
+- Pack searchable photo paths into one bounded buffer. Share lowercase names with their search keys.
+- Scale eligible JPEG thumbnails of at least one megapixel in Windows before sending them to WebView2. Keep browser fallback and full-size JPEG access.
+- Add opt-in Windows checks for 50,000 and 100,000 mixed-resolution photos, rapid scrolling, memory and cleanup.
+
 ## v0.63.0 · Large galleries and HEIC display (unreleased)
 
 - Reuse the ZIP directory for up to 32,768 entries within the 4 MiB directory limit. Add a 20,016-photo Windows benchmark.
