@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.63.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.64.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -44,6 +44,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Prioritize visible cards and use embedded JPEGs for compatible HEIC thumbnails. Compare first reads with fresh verified connections and keep the full viewer independent.
 - [x] Run [20,016-photo gallery checks](ACCEPTANCE.md#large-gallery-and-display-checks) with distant paging, exact folder search, indexed reads and connection revocation. Reuse directories through 32,768 entries under the 4 MiB directory limit.
 - [x] Honor eight HEIC EXIF orientations when the container has no primary rotation or reflection. Label recognized HDR sources as SDR previews. Check synthetic Main 10 PQ, HLG and gain-map images in Windows.
+- [x] Exercise [50,000 and 100,000 mixed-resolution photos](ACCEPTANCE.md#mixed-resolution-gallery) on Windows. Measure private bytes, distant pages, repeated scrolling and gallery teardown. Bound the additional ZIP reader to the active gallery.
+- [ ] Profile full-window scrolling with varied photo content, GPU acceleration and long paths above the 12 MiB directory budget. Compare frame times, cold reads and memory across many gallery reopenings.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 

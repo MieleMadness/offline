@@ -77,6 +77,10 @@ async function run() {
   assert.ok(ready,'Owned Offline application document must finish loading');
   const root=fileURLToPath(new URL('../',import.meta.url)), require=createRequire(path.join(root,'package.json'));
   const {build}=require('esbuild');
+  if (mode==='workspace' && port==='in-process' && process.env.OFFLINE_GALLERY_STRESS) {
+    const {stressGallery}=await import('./check-gallery-stress.mjs');
+    return stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command});
+  }
   if (mode.startsWith('large-')) {
     assert.equal(port,'in-process');
     const {checkLargeHistory}=await import('./check-large-history.mjs');

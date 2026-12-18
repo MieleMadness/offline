@@ -162,6 +162,11 @@ pub(super) fn preview(
 }
 
 #[cfg(windows)]
+pub(super) fn jpeg_thumbnail(bytes: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    native::scaled_jpeg(bytes, width, height)
+}
+
+#[cfg(windows)]
 mod native {
     use super::*;
     use windows::{
@@ -295,6 +300,18 @@ mod native {
         Ok((!bytes.is_empty()).then_some(bytes))
     }
 
+    pub(super) fn scaled_jpeg(bytes: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+        let _apartment = Apartment::enter().ok()?;
+        let decoder = open(bytes, BitmapDecoder::JpegDecoderId().ok()?).ok()?;
+        let (w, h) = (decoder.PixelWidth().ok()?, decoder.PixelHeight().ok()?);
+        if (w as usize, h as usize) != (width, height) {
+            return None;
+        }
+        let (w, h) = preview_dimensions(w, h, true).ok()?;
+        let data = jpeg(&decoder, w, h, None).ok()?;
+        (!data.is_empty() && data.len() <= 512 * 1024).then_some(data)
+    }
+
     pub(super) fn convert(
         bytes: &[u8],
         thumbnail: bool,
@@ -325,6 +342,42 @@ mod native {
             return Err("HEIC preview exceeds 4 MiB.".into());
         }
         Ok(bytes)
+    }
+
+    #[test]
+    fn jpeg_cards_are_scaled_and_rotated_without_changing_full_images() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let mut original = {
+            let _apartment = Apartment::enter().unwrap();
+            let stream = InMemoryRandomAccessStream::new().unwrap();
+            let encoder = BitmapEncoder::CreateAsync(BitmapEncoder::JpegEncoderId().unwrap(), &stream)
+                .unwrap().join().unwrap();
+            encoder.SetPixelData(
+                BitmapPixelFormat::Bgra8, BitmapAlphaMode::Ignore, 1600, 1200,
+                96., 96., &vec![180; 1600 * 1200 * 4],
+            ).unwrap();
+            encoder.FlushAsync().unwrap().join().unwrap();
+            contents(&stream).unwrap()
+        };
+        assert!(scaled_jpeg(&original, 1, 1).is_none());
+        // APP1 with little-endian EXIF orientation 6 (90 degrees clockwise).
+        original.splice(2..2, [
+            255, 225, 0, 34, 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0,
+            1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+        ]);
+        let mut archive = crate::media::tests::fixture(&[("photo.jpg", &original)]);
+        for thumbnail in [true, false] {
+            let response = crate::media::read_preview(
+                &mut archive, "photo.jpg", Some(0), thumbnail, None,
+            ).unwrap();
+            let bytes = STANDARD.decode(response.data).unwrap();
+            if thumbnail {
+                let size = imagesize::blob_size(&bytes).unwrap();
+                assert_eq!((size.width, size.height), (384, 512));
+            } else {
+                assert_eq!(bytes, original);
+            }
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 **Offline** — *Your memories, on your terms.*
 
-**Large galleries and iPhone display (v0.63.0, unreleased).** Offline reuses eligible ZIP directories through 32,768 entries. Compatible HEIC photos follow EXIF rotation and reflection when the container does not specify its own transform. The viewer labels recognized HDR sources and shows a standard-range JPEG. [Photo compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
+**Large galleries and iPhone display (v0.64.0, unreleased).** An open gallery can reuse eligible ZIP directories with up to 120,000 entries. Windows prepares smaller JPEG thumbnails before display. Compatible HEIC photos follow EXIF rotation and reflection when the container does not specify its own transform. The viewer labels recognized HDR sources and shows a standard-range JPEG. [Photo compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
 
 **Live Photos and quicker first previews (v0.62.0, unreleased).** Open a **Live Photo** in the gallery or an album, then choose **Play Live Photo**. Offline matches Apple identifiers even when the MOV has a different name or folder. **Possible Live Photo** remains a filename suggestion. Visible photos move ahead of queued preloads. Compatible HEIC cards can use a smaller embedded JPEG. [Matching and scan limits](docs/IMPORT_FORMATS.md#possible-live-photos).
 
@@ -20,7 +20,7 @@
 
 The player reads clips up to 64 MiB in full and requests larger clips in chunks of up to 1 MiB. MP4, M4V, MOV and WebM require a [recognized container and a compatible Windows decoder](docs/IMPORT_FORMATS.md#local-video-and-albums). Playable formats vary by device. Video transcoding and internet streaming remain outside the player.
 
-**Faster gallery reads (updated in v0.63.0).** Indexed photographs reuse the ZIP directory on the verified connection when the archive has up to 32,768 entries and at most 4 MiB from the start of its directory to the end of the file. Larger directories stay on the existing read-on-demand path. The cache holds metadata only and expires with the connection.
+**Faster gallery reads (updated in v0.64.0).** Indexed photographs reuse the ZIP directory on the verified connection when the archive has up to 32,768 entries and at most 4 MiB from the start of its directory to the end of the file. While the photo gallery is open, larger directories through 120,000 entries and 12 MiB can also be reused. Closing the gallery releases this extra metadata after outstanding reads finish. Both limits count all ZIP entries, including non-photos. Larger archives still use on-demand reads. These are on-disk directory limits, not RAM limits. [Mixed-resolution stress test](docs/ACCEPTANCE.md#mixed-resolution-gallery).
 
 **Rediscover your archive (v0.54.0, unreleased).** In **Photos & videos**, choose a folder from the current page to see matching files throughout the connected ZIP. Open a picture to start a slideshow. Arrow keys step manually and pause playback. Escape closes the viewer. Folder names come from the ZIP and may differ from album titles.
 

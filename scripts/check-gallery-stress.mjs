@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+
+// Test-only synthetic profile. The production thumbnail component owns
+// visibility, scheduling, image decode and canvas disposal.
+export async function stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command}) {
+  const [count,passes,reopenEvery=0]=process.env.OFFLINE_GALLERY_STRESS.split(',').map(Number);
+  assert.ok([50000,100000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=10);
+  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+  const mark=async label=>{
+    const h=await command('Runtime.getHeapUsage',{});
+    console.error(label,'heap',h.usedSize,'backing',h.backingStorageSize);
+    await pause(700);
+  };
+  const ui=await build({stdin:{resolveDir:root,loader:'tsx',contents:`
+    import {createRoot} from "react-dom/client";
+    import {ArchivePhoto} from "./src/components/ArchivePhoto";
+    const host=document.createElement("div");
+    host.style.cssText="position:fixed;top:0;left:0;z-index:10000;height:420px;width:490px;overflow:auto;display:grid;grid-template-columns:repeat(2,220px);grid-auto-rows:210px;background:white";
+    document.body.appendChild(host);
+    const app=createRoot(host);
+    const rows=()=>Array.from(host.querySelectorAll("canvas"));
+    let old=[];
+    export function mount(token,entries){
+      old=rows();
+      host.scrollTop=0;
+      app.render(entries.map(row=><ArchivePhoto key={row.zipIndex} sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>));
+    }
+    export function move(row){host.scrollTop=row*210;}
+    export function state(){
+      const cards=rows();
+      const first=Math.round(host.scrollTop/210)*2;
+      return [cards.length,cards.filter(c=>c.width>0).length,
+        cards.length>0 && cards.slice(first,first+4).every(c=>c.width>0 && c.width<=512 && c.height<=512),
+        old.every(c=>!c.isConnected && !c.width && !c.height)];
+    }
+    export function dispose(){old=rows();app.unmount();host.remove();return state()}
+  `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ScrollQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
+  await evaluate(ui.outputFiles[0].text+';true');
+  await mark('Before open');
+  const token=await invoke('open_media_source',{path:fixture,expected});
+  let sessionId=crypto.randomUUID();
+  const page=(offset,folder=null,query='')=>invoke('page_photo_gallery',{sessionId,offset,limit:24,folder,query});
+  await invoke('begin_photo_gallery',{sessionId,token});
+  const start=performance.now();
+  assert.equal((await page(0)).total,count);
+  await mark('Index ms '+Math.round(performance.now()-start));
+  assert.equal((await page(0,'photos/Lake')).total,count/2);
+  const match=await page(0,'photos/Lakes','shot-'+(count-1)+'.jpg');
+  assert.deepEqual(match.entries.map(r=>r.zipIndex),[count-1]);
+  const latencies=[];
+  for(let i=0;i<24;i++){
+    const t=performance.now();
+    const offset=(i*7919)%(count-24);
+    assert.equal((await page(offset)).entries[0].zipIndex,offset);
+    latencies.push(performance.now()-t);
+  }
+  console.error('24 page jumps ms',Math.round(latencies.reduce((a,b)=>a+b,0)));
+  let peak=0,last;
+  for(let pass=0;pass<passes;pass++){
+    if(pass && reopenEvery && pass%reopenEvery===0) {
+      await evaluate('ScrollQA.mount(null,[]);true');
+      await pause(500);
+      assert.deepEqual(await evaluate('ScrollQA.state()'),[0,0,false,true]);
+      await invoke('end_photo_gallery',{sessionId});
+      await assert.rejects(page(0),/no longer open/);
+      await mark('Closed before pass '+pass);
+      sessionId=crypto.randomUUID();
+      await invoke('begin_photo_gallery',{sessionId,token});
+      assert.equal((await page(0)).total,count);
+    }
+    const offset=[0,count-24,Math.floor(count/2)][pass%3];
+    const {entries}=await page(offset);
+    last=entries.at(-1);
+    const t=performance.now();
+    await evaluate(`ScrollQA.mount(${JSON.stringify(token)},${JSON.stringify(entries)});true`);
+    const times=[];
+    for(const row of [0,3,6,10,2,9,0]){
+      const at=performance.now();
+      await evaluate('ScrollQA.move('+row+');true');
+      let settled=false;
+      while(performance.now()-at<90000){
+        await pause(50);
+        const [mounted,live,ok,cleared]=await evaluate('ScrollQA.state()');
+        assert.ok(mounted<=24 && live<=24);
+        peak=Math.max(live,peak);
+        if(mounted===24 && ok && cleared){settled=true;break;}
+      }
+      assert.ok(settled,'visible mixed thumbnails must settle');
+      times.push(Math.round(performance.now()-at));
+    }
+    await mark('Pass '+pass+' settleMs '+JSON.stringify(times)+' elapsedMs '+Math.round(performance.now()-t)+' peakCards '+peak);
+  }
+  // Reverse direction rapidly without waiting for intermediate decodes.
+  if(passes>1){
+    const t=performance.now();
+    for(let i=0;i<40;i++){
+      await evaluate('ScrollQA.move('+(i*7%11)+');true');
+      await pause(16);
+    }
+    await evaluate('ScrollQA.move(10);true');
+    let ready=false;
+    for(let i=0;i<200;i++){
+      await pause(50);
+      const [mounted,live,ok]=await evaluate('ScrollQA.state()');
+      assert.equal(mounted,24);
+      peak=Math.max(peak,live);
+      if(ok){ ready=true; break; }
+    }
+    assert.ok(ready,'final viewport must recover after rapid reversals');
+    await mark('Rapid scroll elapsedMs '+Math.round(performance.now()-t)+' peakCards '+peak);
+  }
+  assert.deepEqual(await evaluate('ScrollQA.dispose()'),[0,0,false,true]);
+  await invoke('end_photo_gallery',{sessionId});
+  await assert.rejects(page(0),/no longer open/);
+  await pause(1200);
+  await mark('After gallery');
+  await invoke('close_media_source',{token});
+  await assert.rejects(invoke('read_archive_image',{token,index:last.zipIndex,member:last.path,thumbnail:true}),/closed/);
+  await pause(1500);
+  await mark('After source');
+  assert.equal(await fingerprint(),expected);
+  console.error('Gallery stress passed');
+}

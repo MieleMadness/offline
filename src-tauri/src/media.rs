@@ -67,7 +67,7 @@ fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), S
 }
 
 fn scan_photo_members<R: Read + Seek>(
-    mut zip: ZipArchive<R>, mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+    mut zip: ZipArchive<R>, mut visit: impl FnMut(&str, u64, usize) -> bool,
 ) -> Result<(), String> {
     if zip.len() > MAX_ZIP_ENTRIES {
         return Err("The ZIP exceeds the supported directory limit.".into());
@@ -78,14 +78,14 @@ fn scan_photo_members<R: Read + Seek>(
         let item = zip.by_index(index)
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
         if item.is_dir() { continue; }
-        let Some(kind) = preview_extension(item.name()) else { continue; };
+        if preview_extension(item.name()).is_none() { continue; }
         if !safe_zip_member(item.name()) || item.enclosed_name().is_none() {
             return Err("The archive contains an unsafe photo reference.".into());
         }
         if !seen.insert(item.name().to_owned()) {
             return Err("The archive has ambiguous duplicate photo names.".into());
         }
-        if item.size() <= image_limit(item.name()) && !visit(item.name(), item.size(), kind, index) {
+        if item.size() <= image_limit(item.name()) && !visit(item.name(), item.size(), index) {
             break;
         }
     }
@@ -97,10 +97,10 @@ impl PhotoPage {
         Self { total: 0, offset, entries: Vec::with_capacity(limit) }
     }
 
-    fn add(&mut self, limit: usize, path: &str, bytes: u64, kind: &'static str, zip_index: usize) {
+    fn add(&mut self, limit: usize, path: &str, bytes: u64, zip_index: usize) {
         if self.total >= self.offset && self.entries.len() < limit {
             self.entries.push(PhotoMember { path: path.to_owned(), section: "photos",
-                bytes, kind: kind.to_owned(), zip_index });
+                bytes, kind: preview_extension(path).expect("validated photo").to_owned(), zip_index });
         }
         self.total += 1;
     }
@@ -122,59 +122,70 @@ fn list_photo_folder<R: Read + Seek>(
     validate_photo_page(offset, limit, query)?;
     let needle = query.trim().to_lowercase();
     let mut page = PhotoPage::new(offset, limit);
-    scan_photo_members(zip, |path, bytes, kind, index| {
+    scan_photo_members(zip, |path, bytes, index| {
         if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
-            page.add(limit, path, bytes, kind, index);
+            page.add(limit, path, bytes, index);
         }
         true
     })?;
     Ok(page)
 }
 
+// The path arena is capped at 32 MiB and the ZIP at 250,000 entries.
+// Keeping offsets avoids two heap allocations per photo. Already lowercase
+// names reuse their original slice for case-insensitive search.
 struct IndexedPhoto {
-    path: String,
-    search_path: String,
+    start: u32,
+    end: u32,
+    search_end: u32,
+    index: u32,
     bytes: u64,
-    kind: &'static str,
-    index: usize,
 }
 
-struct PhotoDirectory(Vec<IndexedPhoto>);
+struct PhotoDirectory {
+    paths: String,
+    photos: Vec<IndexedPhoto>,
+}
 
 impl PhotoDirectory {
     fn build<R: Read + Seek>(zip: ZipArchive<R>, path_budget: usize) -> Result<Option<Self>, String> {
         let mut photos = Vec::new();
-        let mut path_bytes = 0;
+        let mut paths = String::new();
         let mut fits = true;
-        scan_photo_members(zip, |path, bytes, kind, index| {
-            let search_path = path.to_lowercase();
-            path_bytes += path.len() + search_path.len();
-            fits = path_bytes <= path_budget;
+        scan_photo_members(zip, |path, bytes, index| {
+            let lower = path.to_lowercase();
+            let extra = if lower == path { "" } else { &lower };
+            fits = paths.len() + path.len() + extra.len() <= path_budget.min(MAX_INDEX_PATH_BYTES);
             if fits {
-                photos.push(IndexedPhoto { path: path.to_owned(), search_path, bytes, kind, index });
+                let start = paths.len() as u32;
+                paths.push_str(path);
+                let end = paths.len() as u32;
+                paths.push_str(extra);
+                photos.push(IndexedPhoto { start, end, search_end: paths.len() as u32, bytes, index: index as u32 });
             }
             fits
         })?;
-        Ok(fits.then_some(Self(photos)))
+        Ok(fits.then_some(Self { paths, photos }))
     }
 
     fn page(&self, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> PhotoPage {
         let needle = query.trim().to_lowercase();
-        if needle.is_empty() && folder.is_none() {
-            let mut page = PhotoPage::new(offset, limit);
-            page.total = self.0.len();
-            page.entries.extend(self.0.iter().skip(offset).take(limit).map(|photo| PhotoMember {
-                path: photo.path.clone(), section: "photos", bytes: photo.bytes,
-                kind: photo.kind.to_owned(), zip_index: photo.index,
-            }));
-            return page;
-        }
         let mut page = PhotoPage::new(offset, limit);
-        for photo in &self.0 {
-            if photo_folder_matches(&photo.path, folder) && photo.search_path.contains(&needle) {
-                page.add(limit, &photo.path, photo.bytes, photo.kind, photo.index);
+        let unfiltered = needle.is_empty() && folder.is_none();
+        let rows = if unfiltered {
+            page.total = offset;
+            let start = offset.min(self.photos.len());
+            &self.photos[start..(start + limit).min(self.photos.len())]
+        } else { &self.photos[..] };
+        for photo in rows {
+            let path = &self.paths[photo.start as usize..photo.end as usize];
+            let lower = if photo.end == photo.search_end { path }
+                else { &self.paths[photo.end as usize..photo.search_end as usize] };
+            if photo_folder_matches(path, folder) && lower.contains(&needle) {
+                page.add(limit, path, photo.bytes, photo.index as usize);
             }
         }
+        if unfiltered { page.total = self.photos.len(); }
         page
     }
 }
@@ -185,6 +196,7 @@ struct CachedDirectory {
 }
 
 struct GallerySession {
+    _lease: crate::faces::GalleryLease,
     id: String,
     token: String,
     cache: Mutex<Option<CachedDirectory>>,
@@ -221,9 +233,9 @@ pub fn begin_photo_gallery(
     state: tauri::State<'_, PhotoGalleryState>, session_id: String,
     token: String, sources: tauri::State<'_, MediaSources>,
 ) -> Result<(), String> {
-    sources.source(&token)?;
+    let source = sources.source(&token)?;
     let mut current = state.0.lock().map_err(|_| "The photo gallery is unavailable.".to_string())?;
-    *current = Some(Arc::new(GallerySession { id: session_id, token, cache: Mutex::new(None) }));
+    *current = Some(Arc::new(GallerySession { _lease: source.begin_gallery()?, id: session_id, token, cache: Mutex::new(None) }));
     Ok(())
 }
 
@@ -430,6 +442,16 @@ pub(crate) fn read_preview<R: Read + Seek>(
         _ => None,
     };
     let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
+    // Keep full-size JPEGs out of the renderer during fast scrolling.
+    // A codec failure falls back to the validated browser path.
+    #[cfg(windows)]
+    if thumbnail && mime == "image/jpeg" && !heic::is_heic(path)
+        && dimensions.width * dimensions.height >= 1_000_000
+    {
+        if let Some(small) = heic::jpeg_thumbnail(&bytes, dimensions.width, dimensions.height) {
+            bytes = small;
+        }
+    }
     Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion, asset_match, hdr })
 }
 
@@ -602,6 +624,7 @@ mod tests {
         };
 
         let gallery = GallerySession {
+            _lease: Default::default(),
             id: "synthetic-gallery".into(),
             token: "synthetic-source".into(),
             cache: Mutex::new(None),
@@ -689,6 +712,19 @@ mod tests {
         }
         assert_eq!(directory.page(0, 24, "TWO", Some("photos/lake")).total, 1);
         assert_eq!(directory.page(0, 24, "", Some("")).total, 1);
+    }
+
+    #[test]
+    fn packed_paths_preserve_unicode_and_share_lowercase_storage() {
+        let files = [("lake.jpg", PNG), ("İ.png", PNG)];
+        let budget = "lake.jpgİ.pngi\u{307}.png".len();
+        let directory = PhotoDirectory::build(fixture(&files), budget).unwrap().unwrap();
+        assert_eq!(directory.paths.len(), budget);
+        assert_eq!(directory.page(0, 1, "İ", None).entries[0].path, "İ.png");
+        let beyond = directory.page(12, 1, "", None);
+        assert_eq!(beyond.total, 2);
+        assert!(beyond.entries.is_empty());
+        assert!(PhotoDirectory::build(fixture(&files), budget - 1).unwrap().is_none());
     }
 
     #[test]
