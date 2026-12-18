@@ -270,6 +270,8 @@ pub struct ArchiveImage {
     motion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     asset_match: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hdr: Option<bool>,
 }
 
 // A filename match is a candidate only. Never merge or hide either original.
@@ -402,8 +404,11 @@ pub(crate) fn read_preview<R: Read + Seek>(
     let asset = if motion_index.is_some() && (heic::is_heic(path) || supported_mime(path,&bytes)==Some("image/jpeg")) {
         live_photo::photo_id(&bytes)
     } else { None };
+    let mut hdr = None;
     let mime = if heic::is_heic(path) {
-        bytes = heic::preview(&bytes, thumbnail)?;
+        let info=heic::display_info(&bytes).unwrap_or_default();
+        hdr=info.hdr.then_some(true);
+        bytes = heic::preview(&bytes, thumbnail, &info)?;
         supported_mime("preview.jpg", &bytes)
     } else {
         supported_mime(path, &bytes)
@@ -425,7 +430,7 @@ pub(crate) fn read_preview<R: Read + Seek>(
         _ => None,
     };
     let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
-    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion, asset_match })
+    Ok(ArchiveImage { mime, data: STANDARD.encode(&bytes), motion, asset_match, hdr })
 }
 
 #[tauri::command]
@@ -545,7 +550,7 @@ mod tests {
     #[test]
     fn thumbnails_bound_memory_and_keep_indexed_and_inline_requests_separate() {
         let mut cache = Thumbnails::default();
-        let mut image = ArchiveImage { mime:"image/jpeg", data:"test".into(), motion:None, asset_match:None };
+        let mut image = ArchiveImage { mime:"image/jpeg", data:"test".into(), motion:None, asset_match:None, hdr:None };
         for n in 0..128 { cache.insert(n.to_string(), Some(n), &image); }
         assert!(cache.get("0", None).is_none());
         assert!(cache.get("0", Some(1)).is_none());

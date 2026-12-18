@@ -48,6 +48,7 @@
 .media-dialog footer { font-size:.85rem; color:var(--subtle); }
 
 .soc-photo-frame { position:relative; }
+.soc-photo-frame .photo-range,
 .soc-photo-frame .photo-motion {
   position:absolute; top:10px; left:10px; z-index:1;
   display:inline-flex; align-items:center; gap:6px;
@@ -58,3 +59,5 @@
 .soc-photo-frame button.photo-motion { min-height:40px; padding:8px 14px; cursor:pointer; }
 .soc-photo-frame button.photo-motion:hover { background:#22563e; }
 .soc-photo-frame button.photo-motion:focus-visible { outline:3px solid #95f4bf; outline-offset:2px; }
+
+.soc-photo-frame .photo-range { top:auto; bottom:12px; left:12px; pointer-events:auto; }
