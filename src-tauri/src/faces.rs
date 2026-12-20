@@ -143,11 +143,16 @@ pub(crate) struct VerifiedSource {
     closed: AtomicBool,
 }
 
-struct MediaFile {
+// Coalesce the small sequential reads used to parse ZIP metadata. Keep
+// read-ahead small because each local header may require a distant seek.
+// ZIP members seek to absolute offsets under the verified source lock.
+type MediaZip = zip::ZipArchive<std::io::BufReader<File>>;
+
+pub(crate) struct MediaFile {
     thumbnails: crate::media::Thumbnails,
     motion: crate::media::live_photo::MotionIndex,
     file: File,
-    directory: Option<zip::ZipArchive<File>>,
+    directory: Option<MediaZip>,
 }
 
 const MAX_REUSED_ENTRIES: usize = 32_768;
@@ -160,7 +165,7 @@ fn reusable_directory(entries: usize, start: u64, length: u64) -> bool {
 
 // The source owns the cloned handle. Ending a gallery detaches its slot
 // without waiting for an in-flight decode or keeping the source alive.
-type GalleryReader = Mutex<Option<zip::ZipArchive<File>>>;
+type GalleryReader = Mutex<Option<MediaZip>>;
 
 #[derive(Default)]
 pub(crate) struct GalleryLease {
@@ -182,36 +187,46 @@ impl Drop for GalleryLease {
 
 fn gallery_budget(entries: usize, start: u64, length: u64) -> bool {
     entries <= 120_000 && length.checked_sub(start)
-        .is_some_and(|bytes| bytes <= 12 * 1024 * 1024)
+        .is_some_and(|bytes| bytes <= 40 * 1024 * 1024)
 }
 
 impl MediaFile {
     fn with_directory<T>(
-        &mut self, read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String>,
+        &mut self, read: impl FnOnce(&mut MediaZip) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.with_reader(None, read)
+        self.with_reader(None, |zip, _| read(zip))
+    }
+
+    // A page must borrow its own session's slot, even when another gallery
+    // replaces it while this request is waiting for the verified file lock.
+    pub(crate) fn gallery_page<T>(
+        &mut self, lease: &GalleryLease,
+        read: impl FnOnce(&mut MediaZip, bool) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let reader = lease.reader.upgrade().ok_or("This photo gallery is no longer open.")?;
+        self.with_reader(Some(&reader), read)
     }
 
     fn with_reader<T>(
         &mut self, gallery: Option<&GalleryReader>,
-        read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String>,
+        read: impl FnOnce(&mut MediaZip, bool) -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(zip) = &mut self.directory { return read(zip); }
+        if let Some(zip) = &mut self.directory { return read(zip, true); }
         let mut slot = gallery.map(|reader| reader.lock()).transpose()
             .map_err(|_| "Gallery reader unavailable.")?;
-        if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip); }
+        if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip, true); }
         let file = self.file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
         let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
-        let mut zip = zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.")?;
+        let mut zip = MediaZip::new(std::io::BufReader::with_capacity(1024, file))
+            .map_err(|_| "The original ZIP is damaged or unsupported.")?;
         let keep = reusable_directory(zip.len(), zip.central_directory_start(), length);
-        let result = read(&mut zip);
+        let keep_gallery = slot.is_some() && gallery_budget(zip.len(), zip.central_directory_start(), length);
+        let result = read(&mut zip, keep || keep_gallery);
         if result.is_ok() {
             if keep {
                 self.directory = Some(zip);
-            } else if let Some(mut slot) = slot {
-                if gallery_budget(zip.len(), zip.central_directory_start(), length) {
-                    *slot = Some(zip);
-                }
+            } else if let Some(mut slot) = slot.filter(|_| keep_gallery) {
+                *slot = Some(zip);
             }
         }
         result
@@ -252,7 +267,7 @@ impl VerifiedSource {
 
     pub(crate) async fn read_directory<T: Send + 'static>(
         self: &Arc<Self>,
-        read: impl FnOnce(&mut zip::ZipArchive<File>) -> Result<T, String> + Send + 'static,
+        read: impl FnOnce(&mut MediaZip) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         self.access(move |state| state.with_directory(read)).await
     }
@@ -269,7 +284,7 @@ impl VerifiedSource {
             }
             let gallery = source.gallery.lock().map_err(|_| "Gallery unavailable.")?.clone();
             let mut motion = std::mem::take(&mut state.motion);
-            let result = state.with_reader(gallery.as_deref(), |zip| {
+            let result = state.with_reader(gallery.as_deref(), |zip, _| {
                 crate::media::read_preview(zip, &path, index, thumbnail, Some(&mut motion))
             });
             state.motion = motion;
@@ -279,7 +294,7 @@ impl VerifiedSource {
         }).await
     }
 
-    async fn access<T: Send + 'static>(
+    pub(crate) async fn access<T: Send + 'static>(
         self: &Arc<Self>,
         read: impl FnOnce(&mut MediaFile) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
@@ -545,9 +560,9 @@ mod tests {
         assert_eq!(state.with_directory(|zip| Ok(zip.len())).unwrap(), MAX_REUSED_ENTRIES+1);
         assert!(state.directory.is_none());
         drop(state);
-        assert!(gallery_budget(120_000, 10, 10 + 12 * 1024 * 1024));
+        assert!(gallery_budget(120_000, 10, 10 + 40 * 1024 * 1024));
         assert!(!gallery_budget(120_001, 0, 1024));
-        assert!(!gallery_budget(100_000, 0, 12 * 1024 * 1024 + 1));
+        assert!(!gallery_budget(100_000, 0, 40 * 1024 * 1024 + 1));
         assert!(!gallery_budget(1, 100, 99));
         let sources = MediaSources::default();
         let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
@@ -557,7 +572,7 @@ mod tests {
         drop(previous);
         let reader = current.reader.upgrade().unwrap();
         assert!(source.gallery.lock().unwrap().is_some());
-        source.file.lock().unwrap().with_reader(Some(&reader), |zip| Ok(zip.len())).unwrap();
+        source.file.lock().unwrap().gallery_page(&current, |zip, retained| { assert!(retained); Ok(zip.len()) }).unwrap();
         assert!(reader.lock().unwrap().is_some());
         assert!(source.file.lock().unwrap().directory.is_none());
         drop(current);

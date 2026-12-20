@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.65.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.66.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -46,7 +46,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Honor eight HEIC EXIF orientations when the container has no primary rotation or reflection. Label recognized HDR sources as SDR previews. Check synthetic Main 10 PQ, HLG and gain-map images in Windows.
 - [x] Exercise [50,000 and 100,000 mixed-resolution photos](ACCEPTANCE.md#mixed-resolution-gallery) on Windows. Measure private bytes, distant pages, repeated scrolling and gallery teardown. Bound the additional ZIP reader to the active gallery.
 - [x] Compare [WebView2 callback intervals and thumbnail readiness](ACCEPTANCE.md#gallery-frame-measurements) on the default GPU and software paths at 50,000 and 100,000 photos. Preload relative to the scrolling gallery panel.
-- [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Check long paths above the 12 MiB directory budget and cold reads across extended sessions.
+- [x] [Share the gallery directory with the thumbnail reader](ACCEPTANCE.md#gallery-startup-and-long-paths). Compare startup at 100,000 photos with short and deeply nested paths and check fallback above the 40 MiB directory limit.
+- [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals, renderer memory after close and cold reads across extended sessions. Explore faster repeated reads above the directory budget.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.
 
