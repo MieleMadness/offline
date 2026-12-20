@@ -18,7 +18,7 @@ Measure native calls for the same JPEG twice after page indexing, including IPC 
 | Repeated deep folders | 0.67.0 | 8.01 s | 6.97 s | 17 ms | 6 ms |
 | Unique deep folders | 0.67.0 | 8.77 s | 6.04 s | 15 ms | 6 ms |
 
-For the v0.67.0 unique-folder baseline, check that a mismatched index fails and then request the last page. Its final thumbnail took 46 ms after the page scan. Page changes can still require another directory scan. Only the current page's verified positions are kept when the path index overflows. Full-size reads and potential Live Photo pairs continue to use the usual ZIP path.
+For the v0.67.0 unique-folder baseline, check that a mismatched index fails and then request the last page. Its final thumbnail took 46 ms after the page scan. Page changes can still require another directory scan. Only the current page's verified positions are kept when the path index overflows. For current full-size and Live Photo measurements see [viewer checks](#full-size-images-and-live-photos).
 
 With repeated folders, verify exact folder counts, a single search match, distant pages, reopening, cleanup and ZIP fingerprint. The separate default-graphics run completed 24 page jumps in 423 ms. Native private bytes peaked near 190 MiB during the run, measured 20 MiB on the last pass and 14 MiB after gallery close. WebView2 still held about 580 MiB at that point. The fast run had zero incomplete samples in 360 intervals and averaged 60 callbacks per second. The longest steady interval was 167 ms. See [frame measurement limits](#gallery-frame-measurements).
 
@@ -47,6 +47,32 @@ pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/ta
 ```
 
 The default graphics run verified the source in 11.95 s and indexed it in 8.51 s. It completed 24 jumps in 563 ms and reopened before the third of four passes. Native private memory peaked near 209 MiB and measured 12 MiB after gallery close. WebView2 still held 574 MiB. The fast sample averaged 60 callbacks per second with no partial or missing samples in 361 intervals. Two steady intervals exceeded 50 ms, reaching 169 ms. See [frame measurement limits](#gallery-frame-measurements).
+
+## Full-size images and Live Photos
+
+Run both builds with the updated synthetic Windows debug harness. LivePhotos adds a same-stem, mixed-case MOV beside the second JPEG. AssetPhotos also places a fictional Apple identifier in a JPEG maker note and in a renamed MOV in a different folder.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -DisjointPaths -LivePhotos -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -DisjointPaths -AssetPhotos -Frames Auto -Passes 4 -ReopenEvery 2
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -UniquePaths -AssetPhotos -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -LongPaths -AssetPhotos -StartupOnly
+```
+
+| Request after indexing, in ms | v0.69.0 | v0.70.0 |
+| --- | ---: | ---: |
+| Full-size JPEG without a pair | 1,642 | 44 |
+| Same-stem thumbnail | 1,553 | 17 |
+| Same-stem full-size image | 1,814 | 7 |
+| Check stream eligibility and retrieve small MOV | 3,815 | 8 |
+
+Each value is one WebView2 request sequence on the same 100,000-photo layout. Initial source verification took 8.14 and 8.41 seconds respectively. Indexing took 8.17 and 10.26 seconds. The structural MOV fixture exercises byte access and container validation. Measure first decoded frames and audio separately with playable footage.
+
+In the separate graphics run, the renamed match took 26 ms for the thumbnail and 11 ms for the full-size image. Verify that only the renamed match reports an Apple identifier. The gallery completed 24 jumps in 346 ms and reopened before pass three. Fast scrolling averaged 60.1 callbacks per second with no incomplete samples. Two steady intervals exceeded 50 ms.
+
+On the final build, the medium LongPaths run fetched the MOV in 11 ms. The disjoint run with both pairs fetched it in 10 ms and found the renamed asset in 31 ms. Repeat the DisjointPaths startup check with `-ExtraMovies 2046` and `-ExtraMovies 2047`. The matching MOV comes last. At 2,048 clips the first tagged thumbnail matched in 184 ms. At 2,049 the bounded ZIP scan took 2,430 ms and returned no match for the out-of-scope clip. The next full-size request reused that miss in 14 ms. These tiny synthetic clips test lookup limits. Larger metadata and media payloads may take longer.
+
+Check stored and compressed MOVs, duplicate identifiers, metadata fallback for incomplete clip sets, exact names and indexes, invalid containers, CRC errors, truncation and the 64 MiB playback boundary. Check that the active gallery reuses a retained ZIP reader for video access and that closing a gallery detaches that reader.
 
 ## Unrelated photo folders
 

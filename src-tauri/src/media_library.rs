@@ -123,11 +123,13 @@ pub async fn read_archive_video(
     token: String,
     member: String,
     index: Option<usize>,
+    gallery: tauri::State<'_, super::PhotoGalleryState>,
 ) -> Result<tauri::ipc::Response, String> {
-    let bytes = sources
-        .source(&token)?
-        .read_directory(move |zip| video(zip, &member, index))
-        .await?;
+    let source = sources.source(&token)?;
+    let bytes = match gallery.movie(&token, &member, index) {
+        Some(info) => source.read(move |file| info.small(file)).await?,
+        None => source.read_directory(move |zip| video(zip, &member, index)).await?,
+    };
     Ok(tauri::ipc::Response::new(bytes))
 }
 

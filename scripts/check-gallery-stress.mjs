@@ -85,6 +85,41 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     assert.equal((await read()).mime,'image/jpeg');
     console.error('Thumbnail',i,'ms',Math.round(performance.now()-at));
   }
+  if(process.env.OFFLINE_GALLERY_LIVE==='1'){
+    const measure=async(label,read)=>{
+      const start=performance.now();
+      const result=await read();
+      console.error('Viewer',label,'ms',Math.round(performance.now()-start));
+      return result;
+    };
+    const image=(i,thumbnail=false)=>invoke('read_archive_image',{token,index:i,member:first.entries[i].path,thumbnail});
+    const still=await measure('full',()=>image(3));
+    assert.equal(still.mime,'image/jpeg');
+    assert.ok(!still.motion);
+    const movie=first.entries[1].path.replace(/\.jpg$/,'.MoV');
+    for(const thumbnail of [true,false]){
+      const pair=await measure(thumbnail?'paired thumbnail':'paired full',()=>image(1,thumbnail));
+      assert.equal(pair.motion,movie);
+      assert.ok(!pair.assetMatch);
+    }
+    const args={token,member:movie,index:null};
+    const size=await measure('clip access',async()=>{
+      assert.equal(await invoke('open_video_stream',args),null);
+      return evaluate(`window.__TAURI_INTERNALS__.invoke('read_archive_video',${JSON.stringify(args)}).then(b=>b.byteLength)`);
+    });
+    assert.equal(size,34);
+    if(process.env.OFFLINE_GALLERY_ASSETS==='1'){
+      for(const thumbnail of [true,false]){
+        const pair=await measure(thumbnail?'asset thumbnail':'asset full',()=>image(2,thumbnail));
+        if(Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES)>2046){
+          assert.ok(!pair.motion && !pair.assetMatch);
+        }else{
+          assert.equal(pair.motion,'elsewhere/renamed.MOV');
+          assert.equal(pair.assetMatch,true);
+        }
+      }
+    }
+  }
   if(unique){
     await assert.rejects(invoke('read_archive_image',{token,index:0,member:first.entries[1].path,thumbnail:true}),/match/);
     const timed=async(label,offset,folder=null,query='')=>{

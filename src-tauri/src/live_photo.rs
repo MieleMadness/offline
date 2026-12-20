@@ -249,7 +249,7 @@ fn movie_id(movie: &[u8]) -> Option<Uuid> {
 }
 
 const MAX_MOVIE_METADATA: usize = 512 * 1024;
-fn probe<R: Read>(
+pub(super) fn probe<R: Read>(
     mut file: R,
     length: u64,
     budget: &mut usize,
@@ -289,9 +289,63 @@ fn probe<R: Read>(
     None
 }
 
+pub(super) fn probe_compressed(
+    file: impl Read,
+    length: u64,
+    budget: &mut usize,
+    inflation: &mut u64,
+) -> Option<Uuid> {
+    if *inflation < 8 {
+        return None;
+    }
+    let cap = length.min(*inflation).min(8 * 1024 * 1024);
+    let mut reader = file.take(cap);
+    let result = probe(&mut reader, length, budget, |f, n| {
+        if n > f.limit() {
+            return None;
+        }
+        (std::io::copy(&mut f.take(n), &mut std::io::sink()).ok()? == n).then_some(())
+    });
+    *inflation -= cap - reader.limit();
+    result
+}
+
 #[derive(Default)]
-pub(crate) struct MotionIndex(Option<HashMap<Uuid, Option<usize>>>);
+pub(crate) struct MotionIndex(Option<HashMap<Uuid, Option<String>>>);
 impl MotionIndex {
+    pub(super) fn prepare_ranges(
+        &mut self,
+        movies: &super::library::stream::Movies,
+        file: &mut (impl Read + Seek),
+    ) {
+        if self.0.is_some() {
+            return;
+        }
+        let Some(entries) = movies.ordered() else {
+            return;
+        };
+        let mut map = HashMap::new();
+        let mut budget = 16 * 1024 * 1024;
+        let mut inflation = 32 * 1024 * 1024;
+        for (name, member) in entries {
+            if budget < 8 {
+                break;
+            }
+            if let Some(id) = member.probe_id(file, &mut budget, &mut inflation) {
+                map.entry(id)
+                    .and_modify(|path| *path = None)
+                    .or_insert_with(|| Some(name.to_owned()));
+            }
+        }
+        self.0 = Some(map);
+    }
+
+    // Outer None means the connection has not probed MOV metadata yet.
+    // An indexed miss (including an ambiguous ID) must never use the stem.
+    pub(super) fn cached(&self, id: Uuid) -> Option<Option<String>> {
+        Some(self.0.as_ref()?.get(&id).cloned().flatten())
+    }
+
     pub(super) fn find<R: Read + Seek>(
         &mut self,
         zip: &mut ZipArchive<R>,
@@ -338,18 +392,8 @@ impl MotionIndex {
                 } else if inflation >= 8 {
                     // Stop at moov even for a large compressed movie. Charge only
                     // bytes actually inflated, including discarded media payloads.
-                    let cap = length.min(inflation).min(8 * 1024 * 1024);
                     zip.by_index(i).ok().and_then(|file| {
-                        let mut reader = file.take(cap);
-                        let result = probe(&mut reader, length, &mut budget, |f, n| {
-                            if n > f.limit() {
-                                return None;
-                            }
-                            (std::io::copy(&mut f.take(n), &mut std::io::sink()).ok()? == n)
-                                .then_some(())
-                        });
-                        inflation -= cap - reader.limit();
-                        result
+                        probe_compressed(file, length, &mut budget, &mut inflation)
                     })
                 } else {
                     None
@@ -357,12 +401,12 @@ impl MotionIndex {
                 if let Some(id) = found {
                     map.entry(id)
                         .and_modify(|index| *index = None)
-                        .or_insert(Some(i));
+                        .or_insert_with(|| zip.name_for_index(i).map(str::to_owned));
                 }
             }
             map
         });
-        zip.name_for_index((*map.get(&id)?)?).map(str::to_owned)
+        map.get(&id)?.clone()
     }
 }
 
@@ -437,6 +481,42 @@ mod tests {
             assert_eq!(photo_id(&file[..n]), None);
         }
     }
+    #[test]
+    fn range_lookup_matches_renamed_assets_only_with_complete_metadata() {
+        use crate::media::library::stream::Movies;
+        use std::io::{Cursor, Write};
+        use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+        let clip = [boxed(b"ftyp", b"qt  ...."), boxed(b"mdat", ID), movie()].concat();
+        let id = identifier(ID).unwrap();
+        for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+            for duplicate in [false, true] {
+                let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+                let options = SimpleFileOptions::default().compression_method(method);
+                writer.start_file("renamed/2.MOV", options).unwrap();
+                writer.write_all(&clip).unwrap();
+                if duplicate {
+                    writer.start_file("other.mov", options).unwrap();
+                    writer.write_all(&clip).unwrap();
+                }
+                let mut zip = ZipArchive::new(writer.finish().unwrap()).unwrap();
+                let movies = Movies::capture(&mut zip);
+                let expected = MotionIndex::default().find(&mut zip, id);
+                let mut file = zip.into_inner();
+                let mut lookup = MotionIndex::default();
+                lookup.prepare_ranges(&movies, &mut file);
+                assert_eq!(lookup.cached(id), Some(expected));
+                assert_eq!(lookup.cached(id).unwrap().is_none(), duplicate);
+                assert_eq!(lookup.cached(Uuid::nil()), Some(None));
+            }
+        }
+        let mut zip = crate::media::tests::fixture(&[("a.mov", &clip), ("broken.mov", b"x")]);
+        let movies = Movies::capture(&mut zip);
+        let mut lookup = MotionIndex::default();
+        lookup.prepare_ranges(&movies, &mut zip.clone().into_inner());
+        assert_eq!(lookup.cached(id), None);
+        assert_eq!(lookup.find(&mut zip, id).as_deref(), Some("a.mov"));
+    }
+
     #[test]
     fn resolves_renamed_movie_and_suppresses_duplicates() {
         let id = identifier(ID).unwrap();

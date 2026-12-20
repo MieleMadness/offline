@@ -272,7 +272,16 @@ impl VerifiedSource {
         self: &Arc<Self>,
         read: impl FnOnce(&mut MediaZip) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
-        self.access(move |state| state.with_directory(read)).await
+        let source = Arc::clone(self);
+        self.access(move |state| {
+            // Video lookup and playback share the current gallery's verified
+            // directory when it fits, including the 4–40 MiB tier.
+            let gallery = source.gallery.lock().map_err(|_| "Gallery unavailable.")?.clone();
+            match gallery {
+                Some(slot) => state.with_reader(Some(&slot), |zip, _| read(zip)),
+                None => state.with_directory(read),
+            }
+        }).await
     }
 
     // Serialize cache lookup and population with reads on this verified handle.
@@ -285,10 +294,10 @@ impl VerifiedSource {
             if cache {
                 if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
             }
-            if let (true, Some(session), Some(index)) = (thumbnail, session, index) {
+            if let (Some(session), Some(index)) = (session, index) {
                 if let Some(location) = session.location(&mut state.file, index, &path) {
                     let bytes = location.read(&mut state.file, &path)?;
-                    if let Some(image) = crate::media::range_thumbnail(&path, bytes, location)? {
+                    if let Some(image) = session.range_preview(&path, bytes, location, thumbnail, &mut state.motion, &mut state.file)? {
                         if cache { state.thumbnails.insert(path, Some(index), &image); }
                         return Ok(image);
                     }
@@ -586,6 +595,11 @@ mod tests {
         assert!(source.gallery.lock().unwrap().is_some());
         source.file.lock().unwrap().gallery_page(&current, |zip, overflow| { assert!(overflow.is_none()); Ok(zip.len()) }).unwrap();
         assert!(reader.lock().unwrap().is_some());
+        let name = reader.lock().unwrap().as_ref().unwrap().name_for_index(0).unwrap().as_ptr() as usize;
+        let reused = tauri::async_runtime::block_on(source.read_directory(|zip| {
+            Ok(zip.name_for_index(0).unwrap().as_ptr() as usize)
+        })).unwrap();
+        assert_eq!(reused, name);
         assert!(source.file.lock().unwrap().directory.is_none());
         drop(current);
         assert!(source.gallery.lock().unwrap().is_none());
