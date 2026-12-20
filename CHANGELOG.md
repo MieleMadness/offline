@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU model startup
+
+- Pin the shared 0.1.16 loader. It reads the verified BPE tokenizer directly, reducing temporary allocations and startup CPU time. Add an isolated startup test and separate CPU, memory and component timings to the Windows comparison tools.
+
 ## Unreleased · First CPU search under load
 
 - Pin private library 0.1.15. Compare larger dynamic work blocks in four-thread CPU vision. Report startup, whole-search and recognition variability separately in the local benchmark reader.
