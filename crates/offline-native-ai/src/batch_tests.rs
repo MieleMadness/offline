@@ -602,6 +602,17 @@ pub(super) fn measure(clock: &PhaseClock, point: miele_photo_ai_native::Checkpoi
         VisionFinished => cancellation_tests::record(cancellation_tests::Event::VisionFinished),
         _ => {}
     }
+    // Admission can overlap construction. Log cumulative checkpoints and
+    // leave the end-to-end load clock running until Ready.
+    if matches!(
+        point,
+        LoadEnvironment | LoadText | LoadVision | LoadTokenizer
+    ) {
+        println!(
+            "load reached {point:?} {} us",
+            clock.wall.get().elapsed().as_micros()
+        );
+    }
     // Start graph counters at their own checkpoints. Exclude model loading,
     // disk access, image preparation and time waiting for the next search.
     #[cfg(windows)]

@@ -313,6 +313,13 @@ fn run(
                         Some(fixed) => fixed,
                         None => worker_options(automatic_threads())?,
                     };
+                    // Only overlap setup for an explicit foreground batch.
+                    // The shared engine also checks thread and provider policy.
+                    let options = if matches!(&job.input, Input::DesktopSearch(..)) {
+                        options.with_parallel_cpu_load()
+                    } else {
+                        options
+                    };
                     let search = PhotoSearch::load_with_options(
                         &sources,
                         &job.owner.token,
