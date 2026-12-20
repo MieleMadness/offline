@@ -325,6 +325,16 @@ fn run(
                         } else {
                             options
                         };
+                        #[cfg(test)]
+                        let options = if std::env::var("OFFLINE_TEST_LARGER_VISION_BLOCKS")
+                            .as_deref()
+                            == Ok("1")
+                        {
+                            println!("testing LargerVisionBlocks");
+                            options.with_larger_vision_blocks()
+                        } else {
+                            options
+                        };
                         options.with_parallel_cpu_load()
                     } else {
                         options

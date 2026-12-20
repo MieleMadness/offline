@@ -310,9 +310,20 @@ fn repeated_same_archive_restarts() {
             .unwrap()
     };
 
-    // Leave a finished ticket alive until the replacement is already running.
-    let old = worker.query(cases[0]["text"].as_str().unwrap()).unwrap();
+    // The first job fixes session policy. Warm the desktop path on a different
+    // photo, keeping its finished ticket alive until the replacement runs.
+    let old = worker
+        .desktop_search(
+            cases[0]["text"].as_str().unwrap(),
+            vec![(format!("photos/{}", NAMES[0]), 0)].into(),
+        )
+        .unwrap();
     compare(&cases[0]["query"], &receive(&old));
+    compare(&cases[0]["image"], &receive(&old));
+    event(Event::Vision);
+    event(Event::VisionFinished);
+    let encoded = encoded + 1;
+    assert_eq!(ENCODED.load(Ordering::Relaxed), encoded);
     let mut ticket = start(0);
     event(Event::Vision);
     drop(old);

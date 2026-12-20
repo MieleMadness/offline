@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 20, 2026 · [CPU vision scheduling](NATIVE_PHOTO_ADAPTER.md)
+
+Keep the existing CPU scheduling policy. Across 16 fresh CPU searches on one PC, larger vision work blocks reduced mean first-search time from 77.37 to 72.51 s with eight competing tasks and from 85.18 to 83.80 s with ten. First-search sample standard deviation rose from 4.88 to 8.93 s and from 0.77 to 5.24 s respectively. Average CPU utilization rose slightly and mean peak working set stayed near 600 MiB. Offline exposes the alternative only in tests. Cross-device and installed checks remain open.
+
 ## December 20, 2026 · [First CPU search timing variation](NATIVE_PHOTO_ADAPTER.md)
 
 The nine-group CPU vision experiment used 2.9% less recognition CPU time with eight new background tasks. Mean recognition fell from 53.59 to 52.01 s, but sample standard deviation rose from 2.10 to 4.79 s and the slowest run took 56.59 versus 55.23 s. The same photos varied more between starts. Mean recognition utilization changed from 23.3% to 23.5% and peak working set from 598.7 to 602.0 MiB. A separate ten-task check also saved CPU time with wider variation. Keep the existing launcher behavior. The new allocator is available only in Offline tests. Cross-device timing and installed acceptance remain open.

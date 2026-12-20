@@ -14,9 +14,14 @@ param(
     # Exercise the normal CPU worker, including on hosts without graphics counters.
     [switch]$CpuOnly,
     # Test the experimental allocator on an eligible four-thread CPU search.
-    [switch]$PerImageArena
+    [switch]$PerImageArena,
+    # Use a dynamic block base of two for four-thread CPU vision only.
+    [switch]$LargerVisionBlocks
 )
 $ErrorActionPreference = 'Stop'
+if ($LargerVisionBlocks -and (!$CpuOnly -or $PerImageArena -or $SwitchArchives -or $RepeatSessions)) {
+    throw 'Use -LargerVisionBlocks alone with -CpuOnly on a single full batch.'
+}
 if ($PerImageArena -and (!$CpuOnly -or $SwitchArchives -or $RepeatSessions)) {
     throw 'Use -PerImageArena with -CpuOnly and a single full batch.'
 }
@@ -63,6 +68,10 @@ if ($CpuOnly) {
 $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_PER_IMAGE_ARENA')
 if ($PerImageArena) {
     $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_PER_IMAGE_ARENA'] = '1'
+}
+$worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_LARGER_VISION_BLOCKS')
+if ($LargerVisionBlocks) {
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_LARGER_VISION_BLOCKS'] = '1'
 }
 # Keep competing CPU time out of process counters. Start the timer only
 # after every competing task has actually hashed its first 1 MiB block.
@@ -138,6 +147,10 @@ try {
     if ($PerImageArena -and ($log -notmatch 'testing per-image CPU arena' -or
         $log -notmatch 'automatic inference threads 4 on ')) {
         throw 'Expected a test binary supporting per-image reuse and an eligible four-thread CPU.'
+    }
+    if ($LargerVisionBlocks -and ($log -notmatch 'testing LargerVisionBlocks' -or
+        $log -notmatch 'automatic inference threads 4 on ')) {
+        throw 'Expected an eligible four-thread CPU and a test binary with LargerVisionBlocks support.'
     }
     # Sum durations before dividing. A mean of per-photo percentages would
     # give a small thumbnail as much weight as the longest recognition call.

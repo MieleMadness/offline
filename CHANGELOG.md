@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · First CPU search under load
+
+- Pin private library 0.1.15. Compare larger dynamic work blocks in four-thread CPU vision. Report startup, whole-search and recognition variability separately in the local benchmark reader.
+
 ## Unreleased · CPU recognition measurements
 
 - Pin private engine 0.1.14. Add a test-only option to reuse temporary memory within one CPU vision call. Keep the existing launcher policy. Compare timing variation across repeated first searches and identical photos with a local log reader.
