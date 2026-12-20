@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.68.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.69.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -49,7 +49,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Share the gallery directory with the thumbnail reader](ACCEPTANCE.md#gallery-startup-and-long-paths). Compare startup at 100,000 photos with short and deeply nested paths and check fallback above the 40 MiB directory limit.
 - [x] [Read thumbnails above the ZIP reader budget](ACCEPTANCE.md#thumbnails-above-the-reader-limit) for stored and DEFLATE photos. Verify deep repeated folders, page-only range lookup when names overflow, corrupt entries and source cleanup.
 - [x] [Speed up unique-folder paging and searches](ACCEPTANCE.md#unique-photo-folders) by sharing parent paths and reusing the most recent results. Verify exact paths, folder changes, narrowing and clearing filters.
-- [ ] Reduce page changes and search delays for unrelated deep paths that still exceed 32 MiB after sharing parents. Profile potential Live Photo pairs and full-size access in these archives.
+- [x] [Speed up unrelated deep paths](ACCEPTANCE.md#unrelated-photo-folders) using verified ZIP name positions when shared paths exceed 32 MiB. Check translated names and thumbnail identity.
+- [ ] Profile potential Live Photo pairs and full-size access above the reader limits. Measure cold searches on slower drives and archives with over 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals, renderer memory after close and cold reads across extended sessions.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.

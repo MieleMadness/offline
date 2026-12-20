@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.69.0 · Paging across unrelated photo folders (unreleased)
+
+- Jump directly to verified photo names when unrelated paths exceed the gallery’s 32 MiB string budget. Read directory names in blocks for new searches and reuse the latest matches across pages.
+- Preserve translated ZIP filenames and check the exact path and entry number before using a thumbnail range. Keep all positions local to the open gallery.
+- Extend the 100,000-photo disjoint-folder checks to narrowing, replacing a query, repeated scrolling and reopening.
+
 ## v0.68.0 · Faster gallery pages and search (unreleased)
 
 - Share parent paths across distinct photo folders so more galleries can jump directly to distant pages under the existing path budget.

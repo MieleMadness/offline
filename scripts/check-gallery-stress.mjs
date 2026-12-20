@@ -108,6 +108,10 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     const lastHits=await timed('repeat',count/2-24,null,' Lakes/FOLDER- ');
     assert.equal(lastHits.total,count/2);
     assert.equal(lastHits.entries.at(-1).path,row.path);
+    const narrower=await timed('narrow',0,null,'lakes/folder-'+(count-1)+'/');
+    assert.deepEqual(narrower.entries.map(r=>r.zipIndex),[count-1]);
+    const reset=await timed('reset',0,null,'lake/folder-0/');
+    assert.deepEqual(reset.entries.map(r=>r.zipIndex),[0]);
   }
   if(process.env.OFFLINE_GALLERY_STARTUP==='1'){
     await invoke('end_photo_gallery',{sessionId});
