@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 20, 2026 · [CPU text graph initialization](NATIVE_PHOTO_ADAPTER.md)
+
+The shared CPU text graph now reads its small constants together and shares one external range for the 146 projection matrices. In 32 fresh model starts on one Windows PC, mean text initialization fell 83% at both eight and ten competing tasks. Total model load fell 15–16%, startup CPU time fell 26% and peak working set at readiness stayed near 236 MiB. In 12 full desktop searches, CPU time per search was similar and peak working set stayed within about 2 MiB of the previous build. Average CPU utilization during the shorter first searches rose by 1.8 and 0.3 percentage points respectively. Cross-device timing and installed acceptance remain open.
+
 ## December 20, 2026 · [CPU model startup](NATIVE_PHOTO_ADAPTER.md)
 
 The shared engine now loads the verified BPE tokenizer directly. Across 32 isolated starts on one PC, startup sample standard deviation fell from 285 to 232 ms with eight competing tasks and from 802 to 258 ms with ten. Startup CPU time fell about 20% and peak working set fell about 153 MiB. In 12 complete desktop searches the model also started more consistently, with lower CPU utilization during startup. Mean first searches were faster, but total search times varied more and mean CPU utilization over the whole search rose by about half a percentage point. Cross-device timing and installed acceptance remain open.

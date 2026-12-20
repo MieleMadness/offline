@@ -74,6 +74,10 @@ function readRun(file) {
       commit: Number(one(/startup peak commit (\d+) bytes/g)) / 2 ** 20,
       working: Number(one(/model ready .*peak working set (\d+) bytes/g)) / 2 ** 20,
     };
+    const {environment, text, vision, tokenizer} = base.startup;
+    // These three components may run together, all after environment setup.
+    assert.ok(verification + environment + Math.max(text, vision, tokenizer) <= load + 1e-6,
+      file + " startup stages exceed measured load");
   }
   if (startupOnly) {
     assert.equal(override, null, "Use the default desktop CPU policy for startup");
@@ -121,12 +125,16 @@ function summarize(files) {
   if (runs.every(r => r.startup)) {
     const metric = key => runs.map(r => r.startup[key]);
     const setup = runs.map(r => r.load - r.verification);
+    const text = metric("text");
     summary.startup = {
       setupMeanSeconds: mean(setup),
       setupSampleSDSeconds: Math.sqrt(variance(setup)),
       tokenizerMeanSeconds: mean(metric("tokenizer")),
       tokenizerSampleSDSeconds: Math.sqrt(variance(metric("tokenizer"))),
-      textGraphMeanSeconds: mean(metric("text")),
+      textGraphMeanSeconds: mean(text),
+      textGraphMedianSeconds: median(text),
+      textGraphSampleSDSeconds: Math.sqrt(variance(text)),
+      slowestTextGraphSeconds: Math.max(...text),
       visionGraphMeanSeconds: mean(metric("vision")),
       environmentMeanSeconds: mean(metric("environment")),
       cpuSeconds: mean(metric("cpu")),

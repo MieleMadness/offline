@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU text graph initialization
+
+- Pin shared library 0.1.17. Reduce the number of external tensors the text model opens at startup. Report median, standard deviation and slowest text graph initialization in the Windows benchmark reader.
+
 ## Unreleased · CPU model startup
 
 - Pin the shared 0.1.16 loader. It reads the verified BPE tokenizer directly, reducing temporary allocations and startup CPU time. Add an isolated startup test and separate CPU, memory and component timings to the Windows comparison tools.

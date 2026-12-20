@@ -8,8 +8,8 @@ publish = false
 [dependencies]
 sha2 = "0.10"
 offline = { path = "../../src-tauri", features = ["native-ai-host"] }
-miele-photo-ai-core = { path = "../.open-photo/0.1.16/miele-photo-ai-core", version = "=0.1.0" }
-miele-photo-ai-native = { path = "../.open-photo/0.1.16/miele-photo-ai-native", version = "=0.1.16" }
+miele-photo-ai-core = { path = "../.open-photo/0.1.17/miele-photo-ai-core", version = "=0.1.0" }
+miele-photo-ai-native = { path = "../.open-photo/0.1.17/miele-photo-ai-native", version = "=0.1.17" }
 ort = { version = "=2.0.0-rc.15", features = ["directml"] }
 image = { version = "=0.25.10", default-features = false, features = ["jpeg","png"] }
 
@@ -20,7 +20,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory", "Win32_S
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dev-dependencies]
-miele-photo-ai-native = { path = "../.open-photo/0.1.16/miele-photo-ai-native", version = "=0.1.16", features = ["diagnostics"] }
+miele-photo-ai-native = { path = "../.open-photo/0.1.17/miele-photo-ai-native", version = "=0.1.17", features = ["diagnostics"] }
 windows-sys = { version = "=0.61.2", features = ["Win32_System_ProcessStatus"] }
 
 [dev-dependencies]
