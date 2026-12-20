@@ -4,6 +4,9 @@ param(
     [ValidateSet(50000,100000)][int]$Count=100000,
     [ValidateRange(1,10)][int]$Passes=3,
     [ValidateRange(0,10)][int]$ReopenEvery=0,
+    [switch]$LongPaths,
+    [switch]$BeyondBudget,
+    [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
 $ErrorActionPreference='Stop'
@@ -20,6 +23,9 @@ $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qa 'isolated-webview'
 $env:OFFLINE_GALLERY_FRAMES=if ($Frames -eq "Auto") { "Auto" } elseif ($Frames -eq "Software") { "Software" } else { "Off" }
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=if ($Frames -eq 'Auto') { $null } else { '--disable-gpu' }
 $env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
+$prefix=if ($BeyondBudget) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
+$env:OFFLINE_GALLERY_PREFIX=$prefix
+$env:OFFLINE_GALLERY_STARTUP=if ($StartupOnly) { '1' } else { '0' }
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
     $images=foreach($size in @(@(320,240),@(720,1280),@(1920,1080),@(4032,3024))) {
@@ -38,7 +44,7 @@ try {
     try {
         for($i=0;$i -lt $Count;$i++) {
             $folder=if ($i%2) { 'Lakes' } else { 'Lake' }
-            $entry=$archive.CreateEntry("photos/$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
+            $entry=$archive.CreateEntry("$prefix$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
             try { $bytes=$images[$i%4]; $entry.Write($bytes,0,$bytes.Length) } finally { $entry.Dispose() }
         }
     } finally { $archive.Dispose() }

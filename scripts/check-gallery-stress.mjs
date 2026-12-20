@@ -65,16 +65,38 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ScrollQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
   await evaluate(ui.outputFiles[0].text+';true');
   await mark('Before open');
+  const opening=performance.now();
   const token=await invoke('open_media_source',{path:fixture,expected});
+  console.error('Verify source ms',Math.round(performance.now()-opening));
+  const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';
   let sessionId=crypto.randomUUID();
   const page=(offset,folder=null,query='')=>invoke('page_photo_gallery',{sessionId,offset,limit:24,folder,query});
   await invoke('begin_photo_gallery',{sessionId,token});
   const start=performance.now();
-  assert.equal((await page(0)).total,count);
+  const first=await page(0);
+  assert.equal(first.total,count);
+  assert.equal(first.entries[0].path,prefix+'Lake/shot-0.jpg');
   await mark('Index ms '+Math.round(performance.now()-start));
-  assert.equal((await page(0,'photos/Lake')).total,count/2);
-  const match=await page(0,'photos/Lakes','shot-'+(count-1)+'.jpg');
+  const read=()=>invoke('read_archive_image',{token,index:0,member:first.entries[0].path,thumbnail:true});
+  for(let i=0;i<2;i++){
+    const at=performance.now();
+    assert.equal((await read()).mime,'image/jpeg');
+    console.error('Thumbnail',i,'ms',Math.round(performance.now()-at));
+  }
+  if(process.env.OFFLINE_GALLERY_STARTUP==='1'){
+    await invoke('end_photo_gallery',{sessionId});
+    await assert.rejects(page(0),/no longer open/);
+    await invoke('close_media_source',{token});
+    await assert.rejects(read(),/closed/);
+    assert.equal(await fingerprint(),expected);
+    console.error('Gallery stress passed');
+    return;
+  }
+  const filtered=performance.now();
+  assert.equal((await page(0,prefix+'Lake')).total,count/2);
+  const match=await page(0,prefix+'Lakes','shot-'+(count-1)+'.jpg');
   assert.deepEqual(match.entries.map(r=>r.zipIndex),[count-1]);
+  console.error('Folder and search ms',Math.round(performance.now()-filtered));
   const latencies=[];
   for(let i=0;i<24;i++){
     const t=performance.now();

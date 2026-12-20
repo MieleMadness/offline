@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.66.0 · Gallery startup and deep folders (unreleased)
+
+- Share a verified ZIP directory between the first gallery page and thumbnails. Keep eight bytes of index data per eligible photo and borrow names from that directory.
+- Reuse gallery directories through 120,000 entries and 40 MiB while open. Larger directories still use bounded paging. Collect the requested page during the first scan even when the independent path index overflows.
+- Exercise startup, exact folder search, repeated opens, source revocation and unchanged ZIP fingerprints with synthetic nested paths.
+
 ## v0.65.0 · Photo scrolling (unreleased)
 
 - Preload thumbnails relative to the scrolling Photos panel. Give visible cards priority over the next row and clear distant canvas pixels.
