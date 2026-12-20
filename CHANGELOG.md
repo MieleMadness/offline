@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU recognition measurements
+
+- Pin private engine 0.1.14. Add a test-only option to reuse temporary memory within one CPU vision call. Keep the existing launcher policy. Compare timing variation across repeated first searches and identical photos with a local log reader.
+
 ## Unreleased · CPU search startup
 
 - Pin private engine 0.1.12. Overlap verified CPU setup on eligible four-thread desktop searches. Preserve the original thread policy during recognition, model admission and idle release. Add cumulative load timings to native search tests.

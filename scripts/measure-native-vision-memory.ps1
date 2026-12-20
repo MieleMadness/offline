@@ -12,9 +12,14 @@ param(
     [ValidateRange(0, 12)]
     [int]$BackgroundWorkers = 0,
     # Exercise the normal CPU worker, including on hosts without graphics counters.
-    [switch]$CpuOnly
+    [switch]$CpuOnly,
+    # Test the experimental allocator on an eligible four-thread CPU search.
+    [switch]$PerImageArena
 )
 $ErrorActionPreference = 'Stop'
+if ($PerImageArena -and (!$CpuOnly -or $SwitchArchives -or $RepeatSessions)) {
+    throw 'Use -PerImageArena with -CpuOnly and a single full batch.'
+}
 if ($SwitchArchives -and $RepeatSessions) {
     throw 'Choose one of -SwitchArchives or -RepeatSessions.'
 }
@@ -54,6 +59,10 @@ if ($CpuOnly) {
     $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_DIRECTML')
 } else {
     $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+}
+$worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_PER_IMAGE_ARENA')
+if ($PerImageArena) {
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_PER_IMAGE_ARENA'] = '1'
 }
 # Keep competing CPU time out of process counters. Start the timer only
 # after every competing task has actually hashed its first 1 MiB block.
@@ -125,6 +134,10 @@ try {
     if ($errors) { Write-Warning $errors }
     if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed') {
         throw 'Expected one passing native search test.'
+    }
+    if ($PerImageArena -and ($log -notmatch 'testing per-image CPU arena' -or
+        $log -notmatch 'automatic inference threads 4 on ')) {
+        throw 'Expected a test binary supporting per-image reuse and an eligible four-thread CPU.'
     }
     # Sum durations before dividing. A mean of per-photo percentages would
     # give a small thumbnail as much weight as the longest recognition call.

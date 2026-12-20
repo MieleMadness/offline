@@ -14,11 +14,11 @@ const INPUTS: &[(&str, &str)] = &[
     ),
     (
         "miele-photo-ai-native/Cargo.toml",
-        "6a1f45f3710d37a1660cdbd2399361fb2a888c01214591564d020138498b362b",
+        "3e0bda77d053e4e6f807b5e58a07ee80194ae5a215194b24a8fdfd83f353dfa6",
     ),
     (
         "miele-photo-ai-native/src/lib.rs",
-        "38242dd37c4fc47ff3ec685e20b81d8e9c1c8e19b05f71df795208af1ea55ab6",
+        "f7e032b2fc0aa52bd30b10360b1dfc7159e60db7ad48d1b05a060a905ba946b7",
     ),
     (
         "miele-photo-ai-native/src/directml_probe.rs",
@@ -38,11 +38,11 @@ const INPUTS: &[(&str, &str)] = &[
     ),
     (
         "miele-photo-ai-native/src/weights.rs",
-        "0c21c7e456570673ff3e9b24ac101af41d1a875c04354679920d564a349b50b6",
+        "4f908e320b341543138d4cc3929dbd125d6a96f84ae586249f2c69da0698ab5b",
     ),
     (
         "miele-photo-ai-native/src/weights/vision.rs",
-        "23254003467232be91a20a505102e71c4b1a9b1d1fc6669bf649cdc71504c6df",
+        "3ebdaa119c0eac7257616321609626e20bf0c1214e62883d135d819ce38dc270",
     ),
     (
         "miele-photo-ai-native/models/gemma-models.json",
@@ -62,7 +62,7 @@ fn main() {
             manifest.display()
         );
     }
-    let root = Path::new("../.open-photo/0.1.12");
+    let root = Path::new("../.open-photo/0.1.14");
     println!("cargo:rerun-if-changed={}", root.display());
     for (file, expected) in INPUTS {
         let bytes = fs::read(root.join(file)).expect("run scripts/prepare-native-ai.mjs first");

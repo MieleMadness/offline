@@ -316,6 +316,15 @@ fn run(
                     // Only overlap setup for an explicit foreground batch.
                     // The shared engine also checks thread and provider policy.
                     let options = if matches!(&job.input, Input::DesktopSearch(..)) {
+                        #[cfg(test)]
+                        let options = if std::env::var("OFFLINE_TEST_PER_IMAGE_ARENA").as_deref()
+                            == Ok("1")
+                        {
+                            println!("testing per-image CPU arena");
+                            options.with_per_image_cpu_arena()
+                        } else {
+                            options
+                        };
                         options.with_parallel_cpu_load()
                     } else {
                         options
