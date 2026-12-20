@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.68.0 · Faster gallery pages and search (unreleased)
+
+- Share parent paths across distinct photo folders so more galleries can jump directly to distant pages under the existing path budget.
+- Reuse the latest filtered positions in both gallery indexes. Narrowing a query in the same folder checks previous matches. Broader searches and folder changes start from all photos.
+- Exercise deep sibling folders and unrelated paths separately in the 100,000-photo Windows checks.
+
 ## v0.67.0 · Thumbnails in oversized ZIP directories (unreleased)
 
 - Read eligible stored and DEFLATE thumbnail sources by verified byte range when the gallery cannot retain the full ZIP directory. Check the exact path, entry index, compressed extent, output size and CRC before image decoding.

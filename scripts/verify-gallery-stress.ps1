@@ -7,6 +7,7 @@ param(
     [switch]$LongPaths,
     [switch]$BeyondBudget,
     [switch]$UniquePaths,
+    [switch]$DisjointPaths,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -24,7 +25,11 @@ $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qa 'isolated-webview'
 $env:OFFLINE_GALLERY_FRAMES=if ($Frames -eq "Auto") { "Auto" } elseif ($Frames -eq "Software") { "Software" } else { "Off" }
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=if ($Frames -eq 'Auto') { $null } else { '--disable-gpu' }
 $env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
-if ($UniquePaths -and !$StartupOnly) { throw 'Unique paths require -StartupOnly.' }
+if ($DisjointPaths) {
+    if (!$StartupOnly) { throw 'Use -StartupOnly for the repeated scan test.' }
+    $UniquePaths=$true
+}
+$env:OFFLINE_GALLERY_DISJOINT=if ($DisjointPaths) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
 $prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
@@ -48,7 +53,8 @@ try {
         for($i=0;$i -lt $Count;$i++) {
             $folder=if ($i%2) { 'Lakes' } else { 'Lake' }
             if ($UniquePaths) { $folder="$folder/Folder-$i" }
-            $entry=$archive.CreateEntry("$prefix$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
+            $root=if ($DisjointPaths) { "Root-$i/" } else { "" }
+            $entry=$archive.CreateEntry("$root$prefix$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
             try { $bytes=$images[$i%4]; $entry.Write($bytes,0,$bytes.Length) } finally { $entry.Dispose() }
         }
     } finally { $archive.Dispose() }
@@ -138,8 +144,11 @@ try {
         # WebView2 children may still be flushing their isolated profile.
         for ($retry=0; $retry -lt 20; $retry++) {
             Start-Sleep -Milliseconds 500
-            try { Remove-Item -LiteralPath $dir.FullName -Force -Recurse; break }
-            catch [IO.IOException] { if ($retry -eq 19) { throw } }
+            try { Remove-Item -LiteralPath $dir.FullName -Force -Recurse -ErrorAction Stop; break }
+            catch {
+                if (!(Test-Path -LiteralPath $dir.FullName)) { break }
+                if ($retry -eq 19) { throw }
+            }
         }
     }
 }

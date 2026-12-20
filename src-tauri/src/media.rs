@@ -140,6 +140,71 @@ fn list_photo_folder<R: Read + Seek>(
     Ok(page)
 }
 
+// One gallery-local result list, in original ZIP order. At most 250,000
+// u32 positions. Narrowing the same folder can only remove matches.
+struct PhotoMatches {
+    needle: String,
+    folder: Option<String>,
+    positions: Vec<u32>,
+}
+
+impl PhotoMatches {
+    fn new(needle: String, folder: Option<&str>) -> Self {
+        Self { needle, folder: folder.map(str::to_owned), positions: Vec::new() }
+    }
+
+    fn matches(&self, path: &str) -> bool {
+        photo_folder_matches(path, self.folder.as_deref())
+            && (self.needle.is_empty() || path.to_lowercase().contains(&self.needle))
+    }
+}
+
+// Read only the requested rows when the normalized filter has not changed.
+fn indexed_page(
+    count: usize, cached: &mut Option<PhotoMatches>, offset: usize, limit: usize,
+    query: &str, folder: Option<&str>,
+    mut row: impl FnMut(usize, &mut String) -> Result<(u64, usize), String>,
+) -> Result<PhotoPage, String> {
+    let needle = query.trim().to_lowercase();
+    let filtered = !needle.is_empty() || folder.is_some();
+    let mut path = String::new();
+    let selected = if filtered {
+        let current = cached.as_ref().filter(|last| last.folder.as_deref() == folder);
+        if !current.is_some_and(|last| last.needle == needle) {
+            let mut next = PhotoMatches::new(needle, folder);
+            let mut positions = match cached.take() {
+                Some(last) if last.folder.as_deref() == folder && next.needle.contains(&last.needle) => last.positions,
+                _ => (0..count as u32).collect(),
+            };
+            let mut kept = 0;
+            for i in 0..positions.len() {
+                path.clear();
+                let position = positions[i];
+                row(position as usize, &mut path)?;
+                if next.matches(&path) {
+                    positions[kept] = position;
+                    kept += 1;
+                }
+            }
+            positions.truncate(kept);
+            next.positions = positions;
+            *cached = Some(next);
+        }
+        cached.as_ref().map(|last| &last.positions)
+    } else { None };
+    let total = selected.map_or(count, Vec::len);
+    let mut page = PhotoPage::new(offset, limit);
+    page.total = offset;
+    for i in offset..total.min(offset.saturating_add(limit)) {
+        let at = selected.map_or(i, |positions| positions[i] as usize);
+        path.clear();
+        let (bytes, index) = row(at, &mut path)?;
+        page.add(limit, &path, bytes, index);
+    }
+    page.total = total;
+    Ok(page)
+}
+
 // Reuse recently seen folder prefixes. The lookup table contains offsets,
 // never a second copy of the strings. Both paths and rows stay bounded.
 struct IndexedPhoto {
@@ -153,6 +218,7 @@ struct IndexedPhoto {
 struct PhotoDirectory {
     paths: String,
     photos: Vec<IndexedPhoto>,
+    matches: Option<PhotoMatches>,
 }
 
 impl PhotoDirectory {
@@ -167,6 +233,8 @@ impl PhotoDirectory {
     ) -> Result<(Option<Self>, PhotoPage), String> {
         let needle = query.trim().to_lowercase();
         let mut page = PhotoPage::new(offset, limit);
+        let mut matches = (!needle.is_empty() || folder.is_some())
+            .then(|| PhotoMatches::new(needle.clone(), folder));
         let mut photos = Vec::new();
         let mut paths = String::new();
         let mut recent = std::collections::VecDeque::<std::ops::Range<u32>>::new();
@@ -174,18 +242,33 @@ impl PhotoDirectory {
         scan_photo_members(zip, true, |path, bytes, index, location| {
             if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
                 page.add(limit, path, bytes, index);
+                if let Some(last) = &mut matches { last.positions.push(photos.len() as u32); }
             }
             if !fits { return; }
-            let (parent, leaf) = path.split_at(path.rfind('/').map_or(0, |i| i + 1));
-            let known = recent.iter().find(|r| &paths[r.start as usize..r.end as usize] == parent);
-            let needed = leaf.len() + if known.is_some() { 0 } else { parent.len() };
+            let parent = &path[..path.rfind('/').map_or(0, |i| i + 1)];
+            // Prefer an exact parent, then reuse its ancestor when just
+            // the last folder differs. Both splits are at slash boundaries.
+            let ancestor = &parent[..parent.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1)];
+            let mut known = None;
+            for range in &recent {
+                let previous = &paths[range.start as usize..range.end as usize];
+                if previous == parent {
+                    known = Some(range.clone());
+                    break;
+                }
+                if known.is_none() && !ancestor.is_empty() && previous.starts_with(ancestor) {
+                    known = Some(range.start..range.start + ancestor.len() as u32);
+                }
+            }
+            let needed = path.len() - known.as_ref().map_or(0, |r| r.len());
             if paths.len() + needed > path_budget.min(MAX_INDEX_PATH_BYTES) {
                 fits = false;
+                matches = None;
                 paths = String::new();
                 photos = Vec::new();
                 return;
             }
-            let folder = if let Some(range) = known { range.clone() } else {
+            let folder = if let Some(range) = known { range } else {
                 let start = paths.len() as u32;
                 paths.push_str(parent);
                 let range = start..paths.len() as u32;
@@ -194,49 +277,36 @@ impl PhotoDirectory {
                 range
             };
             let start = paths.len() as u32;
-            paths.push_str(leaf);
+            paths.push_str(&path[folder.len()..]);
             photos.push(IndexedPhoto {
                 folder, name: start..paths.len() as u32, bytes: bytes as u32, index: index as u32, location,
             });
         })?;
-        Ok((fits.then_some(Self { paths, photos }), page))
+        Ok((fits.then_some(Self { paths, photos, matches }), page))
     }
 
-    fn parts(&self, photo: &IndexedPhoto) -> (&str, &str) {
-        let part = |r: &std::ops::Range<u32>| &self.paths[r.start as usize..r.end as usize];
+    fn parts<'a>(paths: &'a str, photo: &IndexedPhoto) -> (&'a str, &'a str) {
+        let part = |r: &std::ops::Range<u32>| &paths[r.start as usize..r.end as usize];
         (part(&photo.folder), part(&photo.name))
     }
 
     fn location(&self, index: usize, path: &str) -> Option<PhotoRange> {
         let at = self.photos.binary_search_by_key(&index, |photo| photo.index as usize).ok()?;
         let photo = &self.photos[at];
-        let (folder, name) = self.parts(photo);
+        let (folder, name) = Self::parts(&self.paths, photo);
         if path.strip_prefix(folder) != Some(name) { return None; }
         photo.location
     }
 
-    fn page(&self, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> PhotoPage {
-        let needle = query.trim().to_lowercase();
-        let mut page = PhotoPage::new(offset, limit);
-        let unfiltered = needle.is_empty() && folder.is_none();
-        let rows = if unfiltered {
-            page.total = offset;
-            let start = offset.min(self.photos.len());
-            &self.photos[start..(start + limit).min(self.photos.len())]
-        } else { &self.photos[..] };
-        let mut path = String::new();
-        for photo in rows {
-            let (parent, leaf) = self.parts(photo);
-            if folder.is_some_and(|f| f != parent.strip_suffix('/').unwrap_or(parent)) { continue; }
-            path.clear();
-            path.push_str(parent);
-            path.push_str(leaf);
-            if needle.is_empty() || path.to_lowercase().contains(&needle) {
-                page.add(limit, &path, u64::from(photo.bytes), photo.index as usize);
-            }
-        }
-        if unfiltered { page.total = self.photos.len(); }
-        page
+    fn page(&mut self, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> Result<PhotoPage, String> {
+        let Self { paths, photos, matches } = self;
+        indexed_page(photos.len(), matches, offset, limit, query, folder, |i, path| {
+            let photo = &photos[i];
+            let (prefix, rest) = Self::parts(paths, photo);
+            path.push_str(prefix);
+            path.push_str(rest);
+            Ok((u64::from(photo.bytes), photo.index as usize))
+        })
     }
 }
 
@@ -247,7 +317,10 @@ struct PhotoRef {
     bytes: u32,
 }
 
-struct SharedPhotos(Vec<PhotoRef>);
+struct SharedPhotos {
+    photos: Vec<PhotoRef>,
+    matches: Option<PhotoMatches>,
+}
 
 impl SharedPhotos {
     fn build<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Self, String> {
@@ -255,29 +328,19 @@ impl SharedPhotos {
         scan_photo_members(zip, false, |_, bytes, index, _| {
             photos.push(PhotoRef { index: index as u32, bytes: bytes as u32 });
         })?;
-        Ok(Self(photos))
+        Ok(Self { photos, matches: None })
     }
 
     fn page<R: Read + Seek>(
-        &self, zip: &ZipArchive<R>, offset: usize, limit: usize, query: &str, folder: Option<&str>,
+        &mut self, zip: &ZipArchive<R>, offset: usize, limit: usize, query: &str, folder: Option<&str>,
     ) -> Result<PhotoPage, String> {
-        let needle = query.trim().to_lowercase();
-        let unfiltered = needle.is_empty() && folder.is_none();
-        let mut page = PhotoPage::new(offset, limit);
-        let rows = if unfiltered {
-            page.total = offset;
-            let start = offset.min(self.0.len());
-            &self.0[start..(start + limit).min(self.0.len())]
-        } else { &self.0[..] };
-        for photo in rows {
+        let Self { photos, matches } = self;
+        indexed_page(photos.len(), matches, offset, limit, query, folder, |i, path| {
+            let photo = &photos[i];
             let index = photo.index as usize;
-            let path = zip.name_for_index(index).ok_or("The photo directory is unavailable.")?;
-            if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
-                page.add(limit, path, u64::from(photo.bytes), index);
-            }
-        }
-        if unfiltered { page.total = self.0.len(); }
-        Ok(page)
+            path.push_str(zip.name_for_index(index).ok_or("The photo directory is unavailable.")?);
+            Ok((u64::from(photo.bytes), index))
+        })
     }
 }
 
@@ -309,8 +372,8 @@ impl GallerySession {
     fn page(&self, state: &mut crate::faces::MediaFile, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> Result<PhotoPage, String> {
         validate_photo_page(offset, limit, query)?;
         let mut cache = self.cache.lock().map_err(|_| "The photo directory is unavailable.".to_string())?;
-        if let Some(CachedDirectory::Packed(directory)) = cache.as_ref() {
-            return Ok(directory.page(offset, limit, query, folder));
+        if let Some(CachedDirectory::Packed(directory)) = cache.as_mut() {
+            return directory.page(offset, limit, query, folder);
         }
         state.gallery_page(&self.lease, |zip, retained| {
             if cache.is_none() {
@@ -323,9 +386,9 @@ impl GallerySession {
                 }
                 *cache = Some(CachedDirectory::Shared(SharedPhotos::build(zip)?));
             }
-            match cache.as_ref() {
+            match cache.as_mut() {
                 Some(CachedDirectory::Shared(rows)) => rows.page(zip, offset, limit, query, folder),
-                Some(CachedDirectory::Packed(rows)) => Ok(rows.page(offset, limit, query, folder)),
+                Some(CachedDirectory::Packed(rows)) => rows.page(offset, limit, query, folder),
                 Some(CachedDirectory::Scan(_)) => {
                     let page = list_photo_folder(zip, offset, limit, query, folder)?;
                     *cache = Some(CachedDirectory::Scan(PageRanges::capture(zip, &page)));
@@ -850,24 +913,24 @@ mod tests {
     fn exact_photo_folders_work_with_or_without_the_cache() {
         let files = [("photos/lake/one.png", PNG), ("photos/lakes/not.png", PNG),
             ("photos/lake/sub/not.png", PNG), ("photos/lake/two.png", PNG), ("root.png", PNG)];
-        let directory = PhotoDirectory::build(&mut fixture(&files), MAX_INDEX_PATH_BYTES).unwrap().unwrap();
-        for page in [directory.page(1, 1, "", Some("photos/lake")),
+        let mut directory = PhotoDirectory::build(&mut fixture(&files), MAX_INDEX_PATH_BYTES).unwrap().unwrap();
+        for page in [directory.page(1, 1, "", Some("photos/lake")).unwrap(),
             list_photo_folder(&mut fixture(&files), 1, 1, "", Some("photos/lake")).unwrap()] {
             assert_eq!(page.total, 2);
             assert_eq!(page.entries[0].zip_index, 3);
         }
-        assert_eq!(directory.page(0, 24, "TWO", Some("photos/lake")).total, 1);
-        assert_eq!(directory.page(0, 24, "", Some("")).total, 1);
+        assert_eq!(directory.page(0, 24, "TWO", Some("photos/lake")).unwrap().total, 1);
+        assert_eq!(directory.page(0, 24, "", Some("")).unwrap().total, 1);
     }
 
     #[test]
     fn packed_paths_preserve_unicode_without_lowercase_copies() {
         let files = [("lake.jpg", PNG), ("İ.png", PNG)];
         let budget = "lake.jpgİ.png".len();
-        let directory = PhotoDirectory::build(&mut fixture(&files), budget).unwrap().unwrap();
+        let mut directory = PhotoDirectory::build(&mut fixture(&files), budget).unwrap().unwrap();
         assert_eq!(directory.paths.len(), budget);
-        assert_eq!(directory.page(0, 1, "İ", None).entries[0].path, "İ.png");
-        let beyond = directory.page(12, 1, "", None);
+        assert_eq!(directory.page(0, 1, "İ", None).unwrap().entries[0].path, "İ.png");
+        let beyond = directory.page(12, 1, "", None).unwrap();
         assert_eq!(beyond.total, 2);
         assert!(beyond.entries.is_empty());
         assert!(PhotoDirectory::build(&mut fixture(&files), budget - 1).unwrap().is_none());
@@ -893,7 +956,7 @@ mod tests {
         let sibling = format!("{parent}s/İmage.png");
         let files = [("index.html", PNG), (path.as_str(), PNG), ("cover.gif", PNG), (sibling.as_str(), PNG)];
         let mut zip = fixture(&files);
-        let shared = SharedPhotos::build(&mut zip).unwrap();
+        let mut shared = SharedPhotos::build(&mut zip).unwrap();
         assert_eq!(std::mem::size_of::<PhotoRef>(), 8);
         for (offset, query, folder) in [
             (0, " ÉTÉ/İMAGE ", Some(parent.as_str())),
@@ -912,16 +975,69 @@ mod tests {
     }
 
     #[test]
+    fn distinct_leaf_folders_share_ancestors_and_preserve_exact_locations() {
+        let parent = "Family albums/Été/東京/Camera/";
+        let names: Vec<_> = (0..120).map(|i| format!("{parent}Trip-{i}/Photo-{i}.PNG")).collect();
+        let files: Vec<_> = names.iter().map(|name| (name.as_str(), PNG)).collect();
+        let mut zip = fixture(&files);
+        let budget = parent.len() + names.iter().map(|name| name.len() - parent.len()).sum::<usize>();
+        let (directory, first) = PhotoDirectory::build_page(&mut zip, budget, 0, 1, "TRIP-1/", None).unwrap();
+        let mut directory = directory.unwrap();
+        assert_eq!(directory.paths.len(), budget);
+        assert_eq!(first.total, 1);
+        assert_eq!(directory.matches.as_ref().unwrap().positions, vec![1]);
+        assert!(directory.location(119, &names[119]).is_some());
+        assert!(directory.location(119, &names[19]).is_none());
+        assert!(PhotoDirectory::build(&mut zip, budget - 1).unwrap().is_none());
+
+        let mut shared = SharedPhotos::build(&mut zip).unwrap();
+        let folder = format!("{parent}Trip-11");
+        for (offset, query, scope) in [
+            (0, "TRIP-1/", None), (1, "trip-1", None), (4, " Trip-1 ", None),
+            (0, "東京/camera/trip-11", None), (0, "trip-11", Some(folder.as_str())),
+            (0, "", Some(folder.as_str())), (0, "missing", None), (0, "missing too", None),
+            (114, "", None), (110, "éTÉ", None), (125, "éTÉ", None),
+        ] {
+            let expected = list_photo_folder(&mut zip, offset, 5, query, scope).unwrap();
+            for actual in [directory.page(offset, 5, query, scope).unwrap(),
+                shared.page(&zip, offset, 5, query, scope).unwrap()] {
+                assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(&expected).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn result_paging_reads_only_the_requested_rows_and_narrowing_reuses_matches() {
+        let mut cache = None;
+        let mut run = |offset, query: &str, folder: Option<&str>| {
+            let mut visits = 0;
+            let page = indexed_page(100, &mut cache, offset, 3, query, folder, |i, path| {
+                visits += 1;
+                path.push_str(&format!("album/shot-{i}.jpg"));
+                Ok((1, i))
+            }).unwrap();
+            (page.total, visits)
+        };
+        assert_eq!(run(0, "shot-1", None), (11, 103));
+        assert_eq!(run(4, " SHOT-1 ", None), (11, 3));
+        assert_eq!(run(0, "shot-19", None), (1, 12));
+        assert_eq!(run(0, "shot-1", None), (11, 103));
+        assert_eq!(run(0, "shot-1", Some("other")), (0, 100));
+        assert_eq!(run(0, "shot-1", Some("album")), (11, 103));
+        assert_eq!(run(99, "", None), (100, 1));
+    }
+
+    #[test]
     fn reuses_an_index_for_search_and_pagination() {
         let files = [("index.html", PNG), ("photos/Fleur.PNG", PNG), ("photos/Blue.png", PNG),
             ("photos/fleur_2.gif", PNG)];
-        let directory = PhotoDirectory::build(&mut fixture(&files), MAX_INDEX_PATH_BYTES)
+        let mut directory = PhotoDirectory::build(&mut fixture(&files), MAX_INDEX_PATH_BYTES)
             .expect("valid directory").expect("small directory fits");
-        let filtered = directory.page(1, 1, " FLEUR ", None);
+        let filtered = directory.page(1, 1, " FLEUR ", None).unwrap();
         assert_eq!(filtered.total, 2);
         assert_eq!(filtered.entries[0].path, "photos/fleur_2.gif");
         assert_eq!(filtered.entries[0].zip_index, 3);
-        let unfiltered = directory.page(1, 1, "", None);
+        let unfiltered = directory.page(1, 1, "", None).unwrap();
         assert_eq!(unfiltered.total, 3);
         assert_eq!(unfiltered.entries[0].path, "photos/Blue.png");
         let streamed = list_photo_members(fixture(&files), 1, 1, " FLEUR ").unwrap();
