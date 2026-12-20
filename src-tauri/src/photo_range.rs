@@ -15,6 +15,7 @@ pub(crate) struct PhotoRange {
     crc: u32,
     deflated: bool,
     pub(super) has_movies: bool,
+    pub(super) sibling: Option<u8>,
 }
 
 impl PhotoRange {
@@ -48,6 +49,7 @@ impl PhotoRange {
             crc: entry.crc32(),
             deflated,
             has_movies,
+            sibling: None,
         })
     }
 
@@ -95,24 +97,30 @@ pub(super) fn has_movies<R: Read + Seek>(zip: &ZipArchive<R>) -> bool {
     })
 }
 
-// Keep Live Photo matching on the ordinary ZIP path when a sibling exists.
-// Renamed pairs are checked separately once the image metadata is available.
+// Store only the exact extension spelling. A possible sibling still needs
+// a validated movie descriptor and never overrides an Apple identifier.
 pub(super) fn eligible<R: Read + Seek>(
     zip: &ZipArchive<R>,
     path: &str,
     location: Option<PhotoRange>,
 ) -> Option<PhotoRange> {
-    let location = location?;
+    let mut location = location?;
     if location.has_movies {
         let (stem, ext) = path.rsplit_once('.')?;
         if matches!(
             ext.to_ascii_lowercase().as_str(),
             "heic" | "heif" | "jpeg" | "jpg"
-        ) && super::MOV_SUFFIXES
-            .iter()
-            .any(|suffix| zip.index_for_name(&format!("{stem}.{suffix}")).is_some())
+        ) && !stem.rsplit('/').next()?.is_empty()
         {
-            return None;
+            let mut candidates = super::MOV_SUFFIXES
+                .iter()
+                .enumerate()
+                .filter(|(_, suffix)| zip.index_for_name(&format!("{stem}.{suffix}")).is_some());
+            if let Some((i, _)) = candidates.next() {
+                if candidates.next().is_none() {
+                    location.sibling = Some(i as u8);
+                }
+            }
         }
     }
     Some(location)
@@ -227,7 +235,10 @@ mod tests {
             2
         );
         assert_eq!(directory.page(0, 3, "", Some("Été")).unwrap().total, 2);
-        assert_eq!(directory.page(0, 3, "", None).unwrap().entries[2].path, "Été/c.png");
+        assert_eq!(
+            directory.page(0, 3, "", None).unwrap().entries[2].path,
+            "Été/c.png"
+        );
         assert!(directory.location(2, "Été/a.png").is_none());
         assert!(directory.location(2, "été/c.png").is_none());
         assert!(directory.location(2, "Été/c.png").is_some());
@@ -245,12 +256,12 @@ mod tests {
         let (directory, page) = PhotoDirectory::build_page(&mut zip, 1, 0, 2, "", None).unwrap();
         assert!(directory.is_none());
         let ranges = PageRanges::capture(&mut zip, &page);
-        assert!(ranges.get(0, "a.jpg").is_none());
+        assert!(ranges.get(0, "a.jpg").unwrap().sibling.is_some());
         assert!(ranges.get(2, "a.jpg").is_none());
         assert!(ranges.get(3, "c.png").is_none());
         let location = ranges.get(2, "b.png").unwrap();
         let data = location.read(&mut zip.into_inner(), "b.png").unwrap();
         assert_eq!(data, b"b");
-        assert!(crate::media::range_thumbnail("b.png", data, location).is_err());
+        assert!(super::super::finish_preview("b.png", data, true, None, None).is_err());
     }
 }

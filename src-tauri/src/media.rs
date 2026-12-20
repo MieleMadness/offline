@@ -375,6 +375,7 @@ pub(crate) struct GallerySession {
     id: String,
     token: String,
     cache: Mutex<Option<CachedDirectory>>,
+    movies: std::sync::OnceLock<library::stream::Movies>,
 }
 
 impl GallerySession {
@@ -403,11 +404,13 @@ impl GallerySession {
                     let (directory, page, headers) = PhotoDirectory::prepare(
                         zip, MAX_INDEX_PATH_BYTES, offset, limit, query, folder,
                     )?;
+                    let movies = library::stream::Movies::capture(zip);
                     *cache = Some(if let Some(headers) = headers {
                         let fallback = PageRanges::capture(zip, &page);
                         photo_names::Names::build(zip, file, directory.photos, headers, directory.matches)?
                             .map_or(CachedDirectory::Scan(fallback), CachedDirectory::Names)
                     } else { CachedDirectory::Packed(directory) });
+                    let _ = self.movies.set(movies);
                     return Ok(page);
                 }
                 *cache = Some(CachedDirectory::Shared(SharedPhotos::build(zip)?));
@@ -430,6 +433,12 @@ impl GallerySession {
 pub struct PhotoGalleryState(Mutex<Option<Arc<GallerySession>>>);
 
 impl PhotoGalleryState {
+    fn movie(&self, token: &str, member: &str, index: Option<usize>) -> Option<library::stream::Member> {
+        let current = self.0.lock().ok()?;
+        let session = current.as_ref().filter(|session| session.token == token)?;
+        session.movies.get()?.get(member, index)
+    }
+
     pub(crate) fn reset(&self) {
         if let Ok(mut current) = self.0.lock() {
             *current = None;
@@ -444,7 +453,7 @@ pub fn begin_photo_gallery(
 ) -> Result<(), String> {
     let source = sources.source(&token)?;
     let mut current = state.0.lock().map_err(|_| "The photo gallery is unavailable.".to_string())?;
-    *current = Some(Arc::new(GallerySession { lease: source.begin_gallery()?, id: session_id, token, cache: Mutex::new(None) }));
+    *current = Some(Arc::new(GallerySession { lease: source.begin_gallery()?, id: session_id, token, movies: Default::default(), cache: Mutex::new(None) }));
     Ok(())
 }
 
@@ -636,13 +645,27 @@ pub(crate) fn read_preview<R: Read + Seek>(
     finish_preview(path, bytes, thumbnail, motion, asset_match)
 }
 
-pub(crate) fn range_thumbnail(path: &str, bytes: Vec<u8>, location: PhotoRange) -> Result<Option<ArchiveImage>, String> {
-    if location.has_movies && (heic::is_heic(path) || supported_mime(path, &bytes) == Some("image/jpeg"))
-        && live_photo::photo_id(&bytes).is_some()
-    {
-        return Ok(None);
+impl GallerySession {
+    pub(crate) fn range_preview(
+        &self, path: &str, bytes: Vec<u8>, location: PhotoRange, thumbnail: bool,
+        lookup: &mut live_photo::MotionIndex, file: &mut (impl Read + Seek),
+    ) -> Result<Option<ArchiveImage>, String> {
+        let asset = if location.has_movies && (heic::is_heic(path) || supported_mime(path, &bytes) == Some("image/jpeg")) {
+            live_photo::photo_id(&bytes)
+        } else { None };
+        let motion = if let Some(id) = asset {
+            if let Some(movies) = self.movies.get() { lookup.prepare_ranges(movies, file); }
+            let Some(result) = lookup.cached(id) else { return Ok(None) };
+            result
+        } else if let Some(suffix) = location.sibling {
+            let Some((stem, _)) = path.rsplit_once('.') else { return Ok(None) };
+            let name = format!("{stem}.{}", MOV_SUFFIXES[suffix as usize]);
+            if self.movies.get().and_then(|m| m.get(&name, None)).is_none() { return Ok(None); }
+            Some(name)
+        } else { None };
+        let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
+        finish_preview(path, bytes, thumbnail, motion, asset_match).map(Some)
     }
-    finish_preview(path, bytes, true, None, None).map(Some)
 }
 
 fn finish_preview(path: &str, mut bytes: Vec<u8>, thumbnail: bool, motion: Option<String>, asset_match: Option<bool>) -> Result<ArchiveImage, String> {
@@ -687,7 +710,7 @@ pub async fn read_archive_image(
     let thumbnail = thumbnail.unwrap_or(false);
     let source = sources.source(&token)?;
     let cache = thumbnail && heic::is_heic(&member);
-    let session = if thumbnail && index.is_some() {
+    let session = if index.is_some() {
         state.0.lock().map_err(|_| "Gallery unavailable.")?.as_ref()
             .filter(|session| session.token == token).cloned()
     } else { None };
@@ -859,7 +882,7 @@ mod tests {
             lease: source.begin_gallery().unwrap(),
             id: "synthetic-gallery".into(),
             token: "synthetic-source".into(),
-            cache: Mutex::new(None),
+            movies: Default::default(), cache: Mutex::new(None),
         });
         // The first ZIP member is index.html; member 5,101 is photo #5,100.
         // Exercise the session index against a generated ZIP on disk.

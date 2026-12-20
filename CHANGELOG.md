@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.70.0 · Full-size photos and Live Photo access (unreleased)
+
+- Use verified photo ranges for full-size gallery requests as well as thumbnails in oversized ZIP directories.
+- Reuse verified MOV positions to match paired photos and open clips. Keep exact filename checks, separate possible matches from Apple identifier matches and suppress duplicate identifiers.
+- Check stored and compressed clip integrity and run the Windows gallery benchmark with synthetic paired and renamed movies.
+
 ## v0.69.0 · Paging across unrelated photo folders (unreleased)
 
 - Jump directly to verified photo names when unrelated paths exceed the gallery’s 32 MiB string budget. Read directory names in blocks for new searches and reuse the latest matches across pages.

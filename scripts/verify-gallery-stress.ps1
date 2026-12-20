@@ -8,6 +8,9 @@ param(
     [switch]$BeyondBudget,
     [switch]$UniquePaths,
     [switch]$DisjointPaths,
+    [switch]$LivePhotos,
+    [switch]$AssetPhotos,
+    [ValidateRange(0,2047)][int]$ExtraMovies=0,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -29,6 +32,11 @@ if ($DisjointPaths) {
     $UniquePaths=$true
 }
 $env:OFFLINE_GALLERY_DISJOINT=if ($DisjointPaths) { '1' } else { '0' }
+if ($ExtraMovies) { $AssetPhotos=$true }
+$env:OFFLINE_GALLERY_EXTRA_MOVIES=[string]$ExtraMovies
+if ($AssetPhotos) { $LivePhotos=$true }
+$env:OFFLINE_GALLERY_ASSETS=if ($AssetPhotos) { '1' } else { '0' }
+$env:OFFLINE_GALLERY_LIVE=if ($LivePhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
 $prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
@@ -46,6 +54,12 @@ try {
             ,$stream.ToArray()
         } finally { $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
     }
+    if ($AssetPhotos) {
+        # JPEG APP1 with the synthetic Apple maker note used by live_photo.rs.
+        $assetId=[Text.Encoding]::ASCII.GetBytes('ab123456-7890-4123-8567-1234567890ab')
+        $header=[Convert]::FromHexString('ffd8ffe100794578696600004d4d002a00000008000187690004000000010000001a000000000001927c0007000000450000002c000000004170706c6520694f530000014d4d000100110002000000250000002000000000')
+        $assetJpeg=[byte[]]($header+$assetId+0+$images[2][2..($images[2].Length-1)])
+    }
     $path=Join-Path $qa 'fictional.zip'
     $archive=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -53,8 +67,31 @@ try {
             $folder=if ($i%2) { 'Lakes' } else { 'Lake' }
             if ($UniquePaths) { $folder="$folder/Folder-$i" }
             $root=if ($DisjointPaths) { "Root-$i/" } else { "" }
+            if ($LivePhotos -and $i -eq 1) { $motion="$root$prefix$folder/shot-1.MoV" }
             $entry=$archive.CreateEntry("$root$prefix$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
-            try { $bytes=$images[$i%4]; $entry.Write($bytes,0,$bytes.Length) } finally { $entry.Dispose() }
+            try {
+                $bytes=$images[$i%4]
+                if ($AssetPhotos -and $i -eq 2) { $bytes=$assetJpeg }
+                $entry.Write($bytes,0,$bytes.Length)
+            } finally { $entry.Dispose() }
+        }
+        if ($LivePhotos) {
+            # Structural QuickTime sample for directory and byte access only.
+            $clip=[Text.Encoding]::ASCII.GetBytes("`0`0`0`u{10}ftypqt  ....`0`0`0`tmoovx`0`0`0`tmdatx")
+            $entry=$archive.CreateEntry($motion,[IO.Compression.CompressionLevel]::Fastest).Open()
+            try { $entry.Write($clip,0,$clip.Length) } finally { $entry.Dispose() }
+        }
+        if ($AssetPhotos) {
+            # The matching clip occupies slot 2,048 or 2,049 at the boundary.
+            for ($i=0; $i -lt $ExtraMovies; $i++) {
+                $entry=$archive.CreateEntry("other/movie-$i.mov",[IO.Compression.CompressionLevel]::Fastest).Open()
+                try { $entry.Write($clip,0,$clip.Length) } finally { $entry.Dispose() }
+            }
+            # QuickTime moov/meta with a content identifier in keys and ilst.
+            $meta=[Convert]::FromHexString('000000926d6f6f760000008a6d6574610000003e6b65797300000000000000010000002e6d647461636f6d2e6170706c652e717569636b74696d652e636f6e74656e742e6964656e74696669657200000044696c73740000003c0000000100000034646174610000000100000000')
+            $renamed=[byte[]]($clip[0..15]+$meta+$assetId+$clip[25..33])
+            $entry=$archive.CreateEntry("elsewhere/renamed.MOV",[IO.Compression.CompressionLevel]::Fastest).Open()
+            try { $entry.Write($renamed,0,$renamed.Length) } finally { $entry.Dispose() }
         }
     } finally { $archive.Dispose() }
     Write-Output "Mixed gallery $Count entries, $((Get-Item $path).Length) ZIP bytes"

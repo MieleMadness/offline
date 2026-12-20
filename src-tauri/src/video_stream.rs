@@ -23,13 +23,131 @@ const INVALID: &str = "The video is damaged or has an unsupported container.";
 const CLOSED: &str = "The video connection has closed.";
 
 #[derive(Clone, Copy)]
-struct Member {
+pub(in crate::media) struct Member {
     base: u64,
     length: u64,
     compressed: u64,
     deflated: bool,
     crc: u32,
     kind: &'static str,
+}
+
+// Source-local descriptors only. No video payloads are cached. The gallery
+// falls back to the ordinary ZIP reader for unsupported or additional MOVs.
+#[derive(Default)]
+pub(in crate::media) struct Movies {
+    entries: std::collections::HashMap<String, (usize, Member)>,
+    incomplete: bool,
+}
+
+impl Movies {
+    pub(in crate::media) fn capture<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Self {
+        let mut movies = Self::default();
+        let mut total = 0;
+        let mut remaining = 2048;
+        for i in 0..zip.len() {
+            let Some(name) = zip.name_for_index(i) else {
+                continue;
+            };
+            if !name
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mov"))
+            {
+                continue;
+            }
+            if remaining == 0 || total + name.len() > 2 * 1024 * 1024 {
+                movies.incomplete = true;
+                break;
+            }
+            remaining -= 1;
+            let name = name.to_owned();
+            if let Ok(info) = describe(zip, &name, Some(i)) {
+                total += name.len();
+                movies.entries.insert(name, (i, info));
+            } else {
+                movies.incomplete = true;
+            }
+        }
+        movies
+    }
+
+    // A partial index could miss a competing identifier. Defer to the ZIP
+    // reader unless every MOV was captured, and preserve its probe order.
+    pub(in crate::media) fn ordered(&self) -> Option<Vec<(&str, Member)>> {
+        if self.incomplete {
+            return None;
+        }
+        let mut rows: Vec<_> = self.entries.iter().collect();
+        rows.sort_unstable_by_key(|(_, (i, _))| *i);
+        Some(
+            rows.into_iter()
+                .map(|(name, (_, member))| (name.as_str(), *member))
+                .collect(),
+        )
+    }
+
+    pub(in crate::media) fn get(&self, path: &str, index: Option<usize>) -> Option<Member> {
+        let (i, info) = self.entries.get(path)?;
+        index.is_none_or(|index| index == *i).then_some(*info)
+    }
+}
+
+impl Member {
+    pub(in crate::media) fn probe_id(
+        self,
+        file: &mut (impl Read + Seek),
+        budget: &mut usize,
+        inflation: &mut u64,
+    ) -> Option<uuid::Uuid> {
+        use crate::media::live_photo::{probe, probe_compressed};
+        file.seek(io::SeekFrom::Start(self.base)).ok()?;
+        let input = file.take(self.compressed);
+        if self.deflated {
+            probe_compressed(DeflateDecoder::new(input), self.length, budget, inflation)
+        } else {
+            probe(input, self.length, budget, |reader, n| {
+                let left = reader.limit().checked_sub(n)?;
+                reader
+                    .get_mut()
+                    .seek(io::SeekFrom::Current(n as i64))
+                    .ok()?;
+                reader.set_limit(left);
+                Some(())
+            })
+        }
+    }
+
+    pub(super) fn small(self, file: &mut (impl Read + Seek)) -> Result<Vec<u8>, String> {
+        if self.length > VIDEO_LIMIT || self.compressed > VIDEO_LIMIT + CHUNK {
+            return Err("Video exceeds the 64 MiB playback limit.".into());
+        }
+        file.seek(io::SeekFrom::Start(self.base))
+            .map_err(|_| INVALID)?;
+        let mut input = file.take(self.compressed);
+        let mut bytes = Vec::with_capacity(self.length as usize + 1);
+        if self.deflated {
+            let mut decoder = DeflateDecoder::new(&mut input);
+            decoder
+                .by_ref()
+                .take(self.length + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| INVALID)?;
+            if decoder.total_in() != self.compressed {
+                return Err(INVALID.into());
+            }
+        } else {
+            input.read_to_end(&mut bytes).map_err(|_| INVALID)?;
+        }
+        let mut crc = Crc::new();
+        crc.update(&bytes);
+        if bytes.len() as u64 != self.length
+            || crc.sum() != self.crc
+            || !valid_container(self.kind, &bytes)
+        {
+            return Err(INVALID.into());
+        }
+        Ok(bytes)
+    }
 }
 
 fn describe<R: Read + Seek>(
@@ -322,11 +440,20 @@ pub async fn open_video_stream(
     token: String,
     member: String,
     index: Option<usize>,
+    gallery: tauri::State<'_, crate::media::PhotoGalleryState>,
 ) -> Result<Option<String>, String> {
     let source = sources.source(&token)?;
-    let info = source
-        .read_directory(move |zip| describe(zip, &member, index))
-        .await?;
+    let info = match gallery.movie(&token, &member, index) {
+        Some(info) => {
+            source.check()?;
+            info
+        }
+        None => {
+            source
+                .read_directory(move |zip| describe(zip, &member, index))
+                .await?
+        }
+    };
     // Inline attachments do not carry sizes. Preserve the original small clip
     // path, with its exact byte count, full structure and ZIP integrity checks.
     if info.length <= VIDEO_LIMIT {
@@ -533,6 +660,41 @@ mod tests {
             .header("Range", range)
             .body(vec![])
             .unwrap()
+    }
+
+    #[test]
+    fn gallery_mov_ranges_require_exact_identity_size_container_and_crc() {
+        for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+            let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+            let options = SimpleFileOptions::default().compression_method(method);
+            let clip = movie();
+            writer.start_file("a.MoV", options).unwrap();
+            writer.write_all(&clip).unwrap();
+            writer.start_file("b.mov", options).unwrap();
+            writer.write_all(&[0; 32]).unwrap();
+            let mut zip = ZipArchive::new(writer.finish().unwrap()).unwrap();
+            let movies = Movies::capture(&mut zip);
+            let member = movies.get("a.MoV", Some(0)).unwrap();
+            assert!(movies.get("a.MoV", Some(1)).is_none());
+            assert!(movies.get("a.mov", None).is_none());
+            let mut file = zip.into_inner();
+            assert_eq!(member.small(&mut file).unwrap(), clip);
+            assert!(movies.get("b.mov", None).unwrap().small(&mut file).is_err());
+            assert!(Member {
+                crc: member.crc ^ 1,
+                ..member
+            }
+            .small(&mut file)
+            .is_err());
+            assert!(Member {
+                length: VIDEO_LIMIT + 1,
+                ..member
+            }
+            .small(&mut file)
+            .is_err());
+            file.get_mut().truncate(member.base as usize + 12);
+            assert!(member.small(&mut file).is_err());
+        }
     }
 
     #[test]
