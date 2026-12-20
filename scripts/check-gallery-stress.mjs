@@ -68,6 +68,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   const opening=performance.now();
   const token=await invoke('open_media_source',{path:fixture,expected});
   console.error('Verify source ms',Math.round(performance.now()-opening));
+  const unique=process.env.OFFLINE_GALLERY_UNIQUE==='1';
   const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';
   let sessionId=crypto.randomUUID();
   const page=(offset,folder=null,query='')=>invoke('page_photo_gallery',{sessionId,offset,limit:24,folder,query});
@@ -75,13 +76,22 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   const start=performance.now();
   const first=await page(0);
   assert.equal(first.total,count);
-  assert.equal(first.entries[0].path,prefix+'Lake/shot-0.jpg');
+  assert.equal(first.entries[0].path,prefix+(unique?'Lake/Folder-0/':'Lake/')+'shot-0.jpg');
   await mark('Index ms '+Math.round(performance.now()-start));
   const read=()=>invoke('read_archive_image',{token,index:0,member:first.entries[0].path,thumbnail:true});
   for(let i=0;i<2;i++){
     const at=performance.now();
     assert.equal((await read()).mime,'image/jpeg');
     console.error('Thumbnail',i,'ms',Math.round(performance.now()-at));
+  }
+  if(unique){
+    await assert.rejects(invoke('read_archive_image',{token,index:0,member:first.entries[1].path,thumbnail:true}),/match/);
+    const row=(await page(count-24)).entries.at(-1);
+    assert.equal(row.zipIndex,count-1);
+    assert.equal(row.path,prefix+'Lakes/Folder-'+(count-1)+'/shot-'+(count-1)+'.jpg');
+    const at=performance.now();
+    assert.equal((await invoke('read_archive_image',{token,index:row.zipIndex,member:row.path,thumbnail:true})).mime,'image/jpeg');
+    console.error('Last-page thumbnail ms',Math.round(performance.now()-at));
   }
   if(process.env.OFFLINE_GALLERY_STARTUP==='1'){
     await invoke('end_photo_gallery',{sessionId});

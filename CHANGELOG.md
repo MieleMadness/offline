@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.67.0 · Thumbnails in oversized ZIP directories (unreleased)
+
+- Read eligible stored and DEFLATE thumbnail sources by verified byte range when the gallery cannot retain the full ZIP directory. Check the exact path, entry index, compressed extent, output size and CRC before image decoding.
+- Share repeated folder prefixes while keeping exact folder filtering and Unicode search. If paths overflow the 32 MiB budget, keep ranges only for the current page.
+- Keep the usual ZIP lookup for potential Live Photo pairs. Preserve the existing full-size viewer and archive verification.
+
 ## v0.66.0 · Gallery startup and deep folders (unreleased)
 
 - Share a verified ZIP directory between the first gallery page and thumbnails. Keep eight bytes of index data per eligible photo and borrow names from that directory.
