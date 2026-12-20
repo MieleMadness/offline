@@ -275,12 +275,21 @@ impl VerifiedSource {
     // Serialize cache lookup and population with reads on this verified handle.
     // access() checks revocation before and after a hit, just like a ZIP read.
     pub(crate) async fn read_photo(
-        self: &Arc<Self>, path: String, index: Option<usize>, thumbnail: bool, cache: bool,
+        self: &Arc<Self>, path: String, index: Option<usize>, thumbnail: bool, cache: bool, session: Option<Arc<crate::media::GallerySession>>,
     ) -> Result<crate::media::ArchiveImage, String> {
         let source = Arc::clone(self);
         self.access(move |state| {
             if cache {
                 if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
+            }
+            if let (true, Some(session), Some(index)) = (thumbnail, session, index) {
+                if let Some(location) = session.location(index, &path) {
+                    let bytes = location.read(&mut state.file, &path)?;
+                    if let Some(image) = crate::media::range_thumbnail(&path, bytes, location)? {
+                        if cache { state.thumbnails.insert(path, Some(index), &image); }
+                        return Ok(image);
+                    }
+                }
             }
             let gallery = source.gallery.lock().map_err(|_| "Gallery unavailable.")?.clone();
             let mut motion = std::mem::take(&mut state.motion);

@@ -1,5 +1,29 @@
 # Offline — Family archive acceptance checklist
 
+## Thumbnails above the reader limit
+
+Use the Windows debug workspace example and the synthetic generator described below. BeyondBudget exceeds 40 MiB of ZIP directory metadata at 100,000 photos. UniquePaths also varies every folder so that the compact path index exceeds its 32 MiB budget.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -BeyondBudget -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -BeyondBudget -Frames Auto -Passes 4 -ReopenEvery 2
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -UniquePaths -StartupOnly
+```
+
+Measure native calls for the same JPEG twice after page indexing, including IPC and excluding browser drawing. These local debug observations use simple synthetic images and can vary with machine load.
+
+| Layout | Version | ZIP verification | First page | Thumbnail 1 | Thumbnail 2 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Repeated deep folders | 0.66.0 | 9.03 s | 7.09 s | 2,029 ms | 2,115 ms |
+| Repeated deep folders | 0.67.0 | 8.01 s | 6.97 s | 17 ms | 6 ms |
+| Unique deep folders | 0.67.0 | 8.77 s | 6.04 s | 15 ms | 6 ms |
+
+With unique folders, check that a mismatched index fails and then request the last page. Its final thumbnail took 46 ms after the page scan. Page changes can still require another directory scan. Only the current page's verified positions are kept when the path index overflows. Full-size reads and potential Live Photo pairs continue to use the usual ZIP path.
+
+With repeated folders, verify exact folder counts, a single search match, distant pages, reopening, cleanup and ZIP fingerprint. The separate default-graphics run completed 24 page jumps in 423 ms. Native private bytes peaked near 190 MiB during the run, measured 20 MiB on the last pass and 14 MiB after gallery close. WebView2 still held about 580 MiB at that point. The fast run had zero incomplete samples in 360 intervals and averaged 60 callbacks per second. The longest steady interval was 167 ms. See [frame measurement limits](#gallery-frame-measurements).
+
+The native tests exercise stored and DEFLATE ranges, exact path and index matching, Unicode and folder lookup, size and CRC mismatch, truncation, a damaged payload, a same-stem MOV and invalid image headers. Range metadata remains inside the native gallery session.
+
 ## Gallery startup and long paths
 
 Build the Windows debug workspace example with the custom protocol. Use a separate PowerShell 7 process per measurement. The startup check times source verification, the first gallery page, then two native thumbnail requests for the same JPEG. It checks source revocation and the original ZIP fingerprint. No photo is extracted.
@@ -11,7 +35,7 @@ pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/ta
 pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -LongPaths -Frames Auto -Passes 4 -ReopenEvery 2
 ```
 
-LongPaths adds 16 folder levels to every photo, making the ZIP directory about 35 MiB. BeyondBudget adds 24 levels, exceeding both the 40 MiB reader cutoff and 32 MiB independent path budget. The latter test intentionally checks startup only because each thumbnail must rebuild the directory. The limits count all entries and the bytes from the central directory through the end of the file. They do not specify heap size.
+LongPaths adds 16 folder levels to every photo, making the ZIP directory about 35 MiB. BeyondBudget adds 24 levels, exceeding both the 40 MiB reader cutoff and the uncompressed path budget used in v0.66.0. See the v0.67.0 comparison above for shared folder prefixes. The limits count all entries and the bytes from the central directory through the end of the file. They do not specify heap size.
 
 Local Windows debug measurements using the same synthetic generator and software graphics mode. Source verification is separate from the page and thumbnail timings. The first two reads include validated ZIP access and IPC. They exclude drawing and browser decode.
 
@@ -24,7 +48,7 @@ Local Windows debug measurements using the same synthetic generator and software
 | LongPaths | 0.66.0 | 11.27 s | 8.92 s | 10 ms | 24 ms |
 | BeyondBudget | 0.66.0 | 10.76 s | 18.24 s | 4,678 ms | 3,259 ms |
 
-Short rows show per-column medians of three runs. The other rows are single observations. Combined page and first thumbnail time after verification ranged from 5.44 to 9.45 seconds on 0.65.0 and 3.77 to 11.66 seconds on 0.66.0. The medians were 5.89 and 4.53 seconds. Machine load varied considerably. The consistent gain was avoiding an extra directory read for the first thumbnail. Source verification still hashes the entire ZIP. Above the reader limit each thumbnail can take seconds.
+Short rows show per-column medians of three runs. The other rows are single observations. Combined page and first thumbnail time after verification ranged from 5.44 to 9.45 seconds on 0.65.0 and 3.77 to 11.66 seconds on 0.66.0. The medians were 5.89 and 4.53 seconds. Machine load varied considerably. The consistent gain was avoiding an extra directory read for the first thumbnail. Source verification still hashes the entire ZIP. In v0.66.0 each thumbnail above the reader limit could take seconds.
 
 A separate LongPaths run exercised four passes across two openings with default graphics. Folder filtering and search took 190 ms together. Native private memory dropped from about 142 MiB during the last pass to 12.5 MiB after close. WebView2 still held about 566 MiB then. Fast scrolling averaged 60 callbacks per second with 8 of 361 samples incomplete. A steady interval reached 139 ms. Longer sessions and slower storage need further measurement.
 
