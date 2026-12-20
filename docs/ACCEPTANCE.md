@@ -48,6 +48,31 @@ pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/ta
 
 The default graphics run verified the source in 11.95 s and indexed it in 8.51 s. It completed 24 jumps in 563 ms and reopened before the third of four passes. Native private memory peaked near 209 MiB and measured 12 MiB after gallery close. WebView2 still held 574 MiB. The fast sample averaged 60 callbacks per second with no partial or missing samples in 361 intervals. Two steady intervals exceeded 50 ms, reaching 169 ms. See [frame measurement limits](#gallery-frame-measurements).
 
+## Large Live Photo collections
+
+Run the Windows debug gallery host against 100,000 synthetic photos. The harness adds one same-stem clip and puts a renamed MOV with the JPEG's Apple identifier after the filler clips. ExtraMovies counts only the fillers. Add DuplicateAsset to give the first filler the same identifier. TrackPadding inserts a 16 KiB track table into each stored filler.
+
+```powershell
+$exe = 'src-tauri/target/debug/examples/workspace_qa.exe'
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 2047 -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 2047 -DuplicateAsset -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 9998 -TrackPadding -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -LongPaths -ExtraMovies 9998 -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 16382 -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 16383 -StartupOnly
+```
+
+| MOV count and layout | Expected result | First tagged thumbnail | Subsequent full-size request |
+| --- | --- | ---: | ---: |
+| 2,049, unrelated folders | Renamed match | 149 ms | 10 ms |
+| 2,049, duplicate ID | No match | 156 ms | 9 ms |
+| 10,000, stored track tables | Renamed match | 210 ms | 14 ms |
+| 10,000, retained directory, compressed fillers | Renamed match | 921 ms | 14 ms |
+| 16,384, unrelated folders | Renamed match | 1,413 ms | 15 ms |
+| 16,385, unrelated folders | Outside lookup | 1,173 ms | 12 ms |
+
+Each row is one v0.71.0 run after indexing. The earlier v0.70.0 run missed clip 2,049 after 2,430 ms. In the 16,384-clip run, indexing took 10.89 seconds and native private memory peaked around 263 MiB. The structural clips exercise matching and file access. Real footage can reach the metadata or inflation budgets earlier. Duplicate detection covers inspected identifiers only. Native tests also exercise long names, nested metadata, malformed box boundaries and the inflation charge for skipped tracks.
+
 ## Full-size images and Live Photos
 
 Run both builds with the updated synthetic Windows debug harness. LivePhotos adds a same-stem, mixed-case MOV beside the second JPEG. AssetPhotos also places a fictional Apple identifier in a JPEG maker note and in a renamed MOV in a different folder.
@@ -70,7 +95,7 @@ Each value is one WebView2 request sequence on the same 100,000-photo layout. In
 
 In the separate graphics run, the renamed match took 26 ms for the thumbnail and 11 ms for the full-size image. Verify that only the renamed match reports an Apple identifier. The gallery completed 24 jumps in 346 ms and reopened before pass three. Fast scrolling averaged 60.1 callbacks per second with no incomplete samples. Two steady intervals exceeded 50 ms.
 
-On the final build, the medium LongPaths run fetched the MOV in 11 ms. The disjoint run with both pairs fetched it in 10 ms and found the renamed asset in 31 ms. Repeat the DisjointPaths startup check with `-ExtraMovies 2046` and `-ExtraMovies 2047`. The matching MOV comes last. At 2,048 clips the first tagged thumbnail matched in 184 ms. At 2,049 the bounded ZIP scan took 2,430 ms and returned no match for the out-of-scope clip. The next full-size request reused that miss in 14 ms. These tiny synthetic clips test lookup limits. Larger metadata and media payloads may take longer.
+On v0.70.0, the medium LongPaths run fetched the MOV in 11 ms. The disjoint run with both pairs fetched it in 10 ms and found the renamed asset in 31 ms. For the v0.70.0 baseline, repeat the DisjointPaths startup check with `-ExtraMovies 2046` and `-ExtraMovies 2047`. The matching MOV comes last. At 2,048 clips the first tagged thumbnail matched in 184 ms. At 2,049 the bounded ZIP scan took 2,430 ms and returned no match for the out-of-scope clip. The next full-size request reused that miss in 14 ms. These tiny synthetic clips test lookup limits. Larger metadata and media payloads may take longer.
 
 Check stored and compressed MOVs, duplicate identifiers, metadata fallback for incomplete clip sets, exact names and indexes, invalid containers, CRC errors, truncation and the 64 MiB playback boundary. Check that the active gallery reuses a retained ZIP reader for video access and that closing a gallery detaches that reader.
 

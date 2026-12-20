@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.71.0 · Larger Live Photo collections (unreleased)
+
+- Look for matching Apple identifiers in up to 16,384 MOV entries per verified connection. Suppress duplicates found across the inspected set, including those after position 2,048.
+- Skip unrelated QuickTime track data within movie boxes. Keep the existing metadata and decompression limits and resolve long names by entry number when the name cache fills.
+- Extend the synthetic Windows checks to late matches, duplicate identifiers and stored clips with large track tables.
+
 ## v0.70.0 · Full-size photos and Live Photo access (unreleased)
 
 - Use verified photo ranges for full-size gallery requests as well as thumbnails in oversized ZIP directories.

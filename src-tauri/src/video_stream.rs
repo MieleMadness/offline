@@ -44,7 +44,7 @@ impl Movies {
     pub(in crate::media) fn capture<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Self {
         let mut movies = Self::default();
         let mut total = 0;
-        let mut remaining = 2048;
+        let mut remaining = crate::media::live_photo::MAX_MOVIES;
         for i in 0..zip.len() {
             let Some(name) = zip.name_for_index(i) else {
                 continue;
@@ -55,7 +55,14 @@ impl Movies {
             {
                 continue;
             }
-            if remaining == 0 || total + name.len() > 2 * 1024 * 1024 {
+            if !safe_zip_member(name) {
+                continue;
+            }
+            // Match exactly the same bounded prefix as the ZIP probe.
+            if remaining == 0 {
+                break;
+            }
+            if total + name.len() > crate::media::live_photo::MAX_MOVIE_NAMES {
                 movies.incomplete = true;
                 break;
             }
@@ -72,7 +79,7 @@ impl Movies {
     }
 
     // A partial index could miss a competing identifier. Defer to the ZIP
-    // reader unless every MOV was captured, and preserve its probe order.
+    // reader unless every in-scope MOV was captured, and preserve its probe order.
     pub(in crate::media) fn ordered(&self) -> Option<Vec<(&str, Member)>> {
         if self.incomplete {
             return None;

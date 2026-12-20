@@ -10,7 +10,9 @@ param(
     [switch]$DisjointPaths,
     [switch]$LivePhotos,
     [switch]$AssetPhotos,
-    [ValidateRange(0,2047)][int]$ExtraMovies=0,
+    [switch]$DuplicateAsset,
+    [switch]$TrackPadding,
+    [ValidateRange(0,16383)][int]$ExtraMovies=0,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -32,6 +34,8 @@ if ($DisjointPaths) {
     $UniquePaths=$true
 }
 $env:OFFLINE_GALLERY_DISJOINT=if ($DisjointPaths) { '1' } else { '0' }
+if (($DuplicateAsset -or $TrackPadding) -and !$ExtraMovies) { throw 'Specify -ExtraMovies for this fixture.' }
+$env:OFFLINE_GALLERY_DUPLICATE=if ($DuplicateAsset) { '1' } else { '0' }
 if ($ExtraMovies) { $AssetPhotos=$true }
 $env:OFFLINE_GALLERY_EXTRA_MOVIES=[string]$ExtraMovies
 if ($AssetPhotos) { $LivePhotos=$true }
@@ -82,14 +86,23 @@ try {
             try { $entry.Write($clip,0,$clip.Length) } finally { $entry.Dispose() }
         }
         if ($AssetPhotos) {
-            # The matching clip occupies slot 2,048 or 2,049 at the boundary.
-            for ($i=0; $i -lt $ExtraMovies; $i++) {
-                $entry=$archive.CreateEntry("other/movie-$i.mov",[IO.Compression.CompressionLevel]::Fastest).Open()
-                try { $entry.Write($clip,0,$clip.Length) } finally { $entry.Dispose() }
-            }
             # QuickTime moov/meta with a content identifier in keys and ilst.
             $meta=[Convert]::FromHexString('000000926d6f6f760000008a6d6574610000003e6b65797300000000000000010000002e6d647461636f6d2e6170706c652e717569636b74696d652e636f6e74656e742e6964656e74696669657200000044696c73740000003c0000000100000034646174610000000100000000')
             $renamed=[byte[]]($clip[0..15]+$meta+$assetId+$clip[25..33])
+            # Place the target last. A duplicate in the first filler must suppress it.
+            $filler=$clip
+            $compression=[IO.Compression.CompressionLevel]::Fastest
+            if ($TrackPadding) {
+                # Stored moov containing a 16 KiB trak payload before a final mdat.
+                $filler=[byte[]]($clip[0..15]+[Convert]::FromHexString('000040106d6f6f76000040087472616b')+[byte[]]::new(16384)+$clip[25..33])
+                $compression=[IO.Compression.CompressionLevel]::NoCompression
+            }
+            for ($i=0; $i -lt $ExtraMovies; $i++) {
+                $entry=$archive.CreateEntry("other/movie-$i.mov",$compression).Open()
+                $bytes=$filler
+                if ($DuplicateAsset -and $i -eq 0) { $bytes=$renamed }
+                try { $entry.Write($bytes,0,$bytes.Length) } finally { $entry.Dispose() }
+            }
             $entry=$archive.CreateEntry("elsewhere/renamed.MOV",[IO.Compression.CompressionLevel]::Fastest).Open()
             try { $entry.Write($renamed,0,$renamed.Length) } finally { $entry.Dispose() }
         }
