@@ -2,7 +2,7 @@
 
 ## Thumbnails above the reader limit
 
-Use the Windows debug workspace example and the synthetic generator described below. BeyondBudget exceeds 40 MiB of ZIP directory metadata at 100,000 photos. UniquePaths also varies every folder so that the compact path index exceeds its 32 MiB budget.
+Use the Windows debug workspace example and the synthetic generator described below. BeyondBudget exceeds 40 MiB of ZIP directory metadata at 100,000 photos. UniquePaths varies every leaf folder. This exceeded the 32 MiB path budget in v0.67.0. See [unique photo folders](#unique-photo-folders) for the current comparison.
 
 ```powershell
 pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -BeyondBudget -StartupOnly
@@ -18,11 +18,37 @@ Measure native calls for the same JPEG twice after page indexing, including IPC 
 | Repeated deep folders | 0.67.0 | 8.01 s | 6.97 s | 17 ms | 6 ms |
 | Unique deep folders | 0.67.0 | 8.77 s | 6.04 s | 15 ms | 6 ms |
 
-With unique folders, check that a mismatched index fails and then request the last page. Its final thumbnail took 46 ms after the page scan. Page changes can still require another directory scan. Only the current page's verified positions are kept when the path index overflows. Full-size reads and potential Live Photo pairs continue to use the usual ZIP path.
+For the v0.67.0 unique-folder baseline, check that a mismatched index fails and then request the last page. Its final thumbnail took 46 ms after the page scan. Page changes can still require another directory scan. Only the current page's verified positions are kept when the path index overflows. Full-size reads and potential Live Photo pairs continue to use the usual ZIP path.
 
 With repeated folders, verify exact folder counts, a single search match, distant pages, reopening, cleanup and ZIP fingerprint. The separate default-graphics run completed 24 page jumps in 423 ms. Native private bytes peaked near 190 MiB during the run, measured 20 MiB on the last pass and 14 MiB after gallery close. WebView2 still held about 580 MiB at that point. The fast run had zero incomplete samples in 360 intervals and averaged 60 callbacks per second. The longest steady interval was 167 ms. See [frame measurement limits](#gallery-frame-measurements).
 
 The native tests exercise stored and DEFLATE ranges, exact path and index matching, Unicode and folder lookup, size and CRC mismatch, truncation, a damaged payload, a same-stem MOV and invalid image headers. Range metadata remains inside the native gallery session.
+
+## Unique photo folders
+
+Use the same Windows debug host commands as above. For each of 100,000 synthetic JPEGs, `-UniquePaths` adds a distinct folder beneath one of two deep branches. The two runs below use `-StartupOnly` with the extended paging checks and identical fixture layout. Timings start after source verification and initial indexing. Each value is one observation in milliseconds.
+
+| Operation | v0.67.0 | v0.68.0 |
+| --- | ---: | ---: |
+| Jump to the last 24 photos | 4,536 | 31 |
+| Read the final thumbnail | 94 | 115 |
+| Filter to one exact folder | 4,361 | 64 |
+| Find one path across folder boundaries | 4,598 | 243 |
+| Search returning 50,000 photos | 4,975 | 248 |
+| Jump to the last results with case and whitespace changed | 5,189 | 29 |
+
+The initial wait varied substantially. Source verification took 7.17 and 14.60 seconds respectively, and indexing took 4.92 and 11.58 seconds. Repeat measurements before drawing conclusions about startup or individual thumbnail latency.
+
+The compact index reuses a recent parent prefix when the leaf folder changes. Both gallery indexes keep one filtered list of 32-bit positions per session. A narrower substring can reuse that list within the same folder. Test against a fresh scan for Unicode, exact folder boundaries, no matches, wider queries and offsets past the end.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -UniquePaths -Frames Auto -Passes 4 -ReopenEvery 2
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -DisjointPaths -StartupOnly
+```
+
+The default graphics run verified the source in 11.95 s and indexed it in 8.51 s. It completed 24 jumps in 563 ms and reopened before the third of four passes. Native private memory peaked near 209 MiB and measured 12 MiB after gallery close. WebView2 still held 574 MiB. The fast sample averaged 60 callbacks per second with no partial or missing samples in 361 intervals. Two steady intervals exceeded 50 ms, reaching 169 ms. See [frame measurement limits](#gallery-frame-measurements).
+
+DisjointPaths inserts a different top-level folder for every photo, forcing the page-only fallback. The last-page jump took 10.88 s and paging the same search took 11.26 s. The final thumbnail took 167 ms once the page was available. This remains a separate performance target.
 
 ## Gallery startup and long paths
 

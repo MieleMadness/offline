@@ -220,14 +220,14 @@ mod tests {
         let budget = "Été/a.pngother/b.pngc.png".len();
         let (directory, page) =
             PhotoDirectory::build_page(&mut zip, budget, 0, 3, "été/C", Some("Été")).unwrap();
-        let directory = directory.unwrap();
+        let mut directory = directory.unwrap();
         assert_eq!(page.total, 1);
         assert_eq!(
-            directory.page(0, 3, "ÉTÉ/C", Some("Été")).entries[0].zip_index,
+            directory.page(0, 3, "ÉTÉ/C", Some("Été")).unwrap().entries[0].zip_index,
             2
         );
-        assert_eq!(directory.page(0, 3, "", Some("Été")).total, 2);
-        assert_eq!(directory.page(0, 3, "", None).entries[2].path, "Été/c.png");
+        assert_eq!(directory.page(0, 3, "", Some("Été")).unwrap().total, 2);
+        assert_eq!(directory.page(0, 3, "", None).unwrap().entries[2].path, "Été/c.png");
         assert!(directory.location(2, "Été/a.png").is_none());
         assert!(directory.location(2, "été/c.png").is_none());
         assert!(directory.location(2, "Été/c.png").is_some());
