@@ -197,11 +197,14 @@ impl MediaFile {
         self.with_reader(None, |zip, _| read(zip))
     }
 
+    pub(crate) fn gallery_file(&mut self) -> &mut File { &mut self.file }
+
+    // Only expose the shared cursor when the ZIP reader will be discarded.
     // A page must borrow its own session's slot, even when another gallery
     // replaces it while this request is waiting for the verified file lock.
     pub(crate) fn gallery_page<T>(
         &mut self, lease: &GalleryLease,
-        read: impl FnOnce(&mut MediaZip, bool) -> Result<T, String>,
+        read: impl FnOnce(&mut MediaZip, Option<&mut File>) -> Result<T, String>,
     ) -> Result<T, String> {
         let reader = lease.reader.upgrade().ok_or("This photo gallery is no longer open.")?;
         self.with_reader(Some(&reader), read)
@@ -209,19 +212,19 @@ impl MediaFile {
 
     fn with_reader<T>(
         &mut self, gallery: Option<&GalleryReader>,
-        read: impl FnOnce(&mut MediaZip, bool) -> Result<T, String>,
+        read: impl FnOnce(&mut MediaZip, Option<&mut File>) -> Result<T, String>,
     ) -> Result<T, String> {
-        if let Some(zip) = &mut self.directory { return read(zip, true); }
+        if let Some(zip) = &mut self.directory { return read(zip, None); }
         let mut slot = gallery.map(|reader| reader.lock()).transpose()
             .map_err(|_| "Gallery reader unavailable.")?;
-        if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip, true); }
+        if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip, None); }
         let file = self.file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
         let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
         let mut zip = MediaZip::new(std::io::BufReader::with_capacity(1024, file))
             .map_err(|_| "The original ZIP is damaged or unsupported.")?;
         let keep = reusable_directory(zip.len(), zip.central_directory_start(), length);
         let keep_gallery = slot.is_some() && gallery_budget(zip.len(), zip.central_directory_start(), length);
-        let result = read(&mut zip, keep || keep_gallery);
+        let result = read(&mut zip, (!keep && !keep_gallery).then_some(&mut self.file));
         if result.is_ok() {
             if keep {
                 self.directory = Some(zip);
@@ -283,7 +286,7 @@ impl VerifiedSource {
                 if let Some(cached) = state.thumbnails.get(&path, index) { return Ok(cached); }
             }
             if let (true, Some(session), Some(index)) = (thumbnail, session, index) {
-                if let Some(location) = session.location(index, &path) {
+                if let Some(location) = session.location(&mut state.file, index, &path) {
                     let bytes = location.read(&mut state.file, &path)?;
                     if let Some(image) = crate::media::range_thumbnail(&path, bytes, location)? {
                         if cache { state.thumbnails.insert(path, Some(index), &image); }
@@ -581,7 +584,7 @@ mod tests {
         drop(previous);
         let reader = current.reader.upgrade().unwrap();
         assert!(source.gallery.lock().unwrap().is_some());
-        source.file.lock().unwrap().gallery_page(&current, |zip, retained| { assert!(retained); Ok(zip.len()) }).unwrap();
+        source.file.lock().unwrap().gallery_page(&current, |zip, overflow| { assert!(overflow.is_none()); Ok(zip.len()) }).unwrap();
         assert!(reader.lock().unwrap().is_some());
         assert!(source.file.lock().unwrap().directory.is_none());
         drop(current);

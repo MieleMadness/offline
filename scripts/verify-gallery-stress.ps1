@@ -26,7 +26,6 @@ $env:OFFLINE_GALLERY_FRAMES=if ($Frames -eq "Auto") { "Auto" } elseif ($Frames -
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=if ($Frames -eq 'Auto') { $null } else { '--disable-gpu' }
 $env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
 if ($DisjointPaths) {
-    if (!$StartupOnly) { throw 'Use -StartupOnly for the repeated scan test.' }
     $UniquePaths=$true
 }
 $env:OFFLINE_GALLERY_DISJOINT=if ($DisjointPaths) { '1' } else { '0' }

@@ -48,7 +48,28 @@ pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/ta
 
 The default graphics run verified the source in 11.95 s and indexed it in 8.51 s. It completed 24 jumps in 563 ms and reopened before the third of four passes. Native private memory peaked near 209 MiB and measured 12 MiB after gallery close. WebView2 still held 574 MiB. The fast sample averaged 60 callbacks per second with no partial or missing samples in 361 intervals. Two steady intervals exceeded 50 ms, reaching 169 ms. See [frame measurement limits](#gallery-frame-measurements).
 
-DisjointPaths inserts a different top-level folder for every photo, forcing the page-only fallback. The last-page jump took 10.88 s and paging the same search took 11.26 s. The final thumbnail took 167 ms once the page was available. This remains a separate performance target.
+## Unrelated photo folders
+
+Use the DisjointPaths command above with 100,000 synthetic JPEGs. Each name begins with a different top-level folder and ends with its own leaf folder. The packed path strings exceed 32 MiB. In v0.68.0 only the current page retained thumbnail ranges. Version 0.69.0 records validated central directory positions in the open session. New searches read names in 128 KiB blocks and paging reuses filtered positions. The gallery stores the ZIP reader's spelling when it differs from the raw filename. If those translated names exceed 32 MiB, the page-only fallback remains available.
+
+| Operation after opening (ms) | v0.68.0 | v0.69.0 |
+| --- | ---: | ---: |
+| Last page | 10,875 | 19 |
+| Last thumbnail | 167 | 61 |
+| Exact folder | 11,542 | 58 |
+| One matching path | 10,396 | 147 |
+| 50,000 matches | 12,705 | 181 |
+| Last page of the same search | 11,258 | 23 |
+
+These are individual Windows debug runs on the same fixture layout. Source verification took 15.68 and 9.75 seconds respectively, and indexing took 12.56 and 8.03 seconds. Machine load varied between runs. The new run also narrowed the broad search to one result in 99 ms and found a different result outside the previous set in 170 ms.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable src-tauri/target/debug/examples/workspace_qa.exe -Count 100000 -DisjointPaths -Frames Auto -Passes 4 -ReopenEvery 2
+```
+
+The graphics run completed 24 page jumps in 396 ms and reopened the gallery before pass three. Native private memory peaked near 255 MiB, measured 17 MiB during pass four and 13 MiB after close. WebView2 still held 584 MiB. Fast scrolling averaged 60 callbacks per second across 361 intervals with no incomplete samples. Two steady intervals exceeded 50 ms, reaching 133 ms. See [frame measurement limits](#gallery-frame-measurements).
+
+Native checks compare pages with fresh scans across block boundaries, including mixed Unicode, CP437, exact folders, skipped entries, mismatched thumbnail names and a truncated directory.
 
 ## Gallery startup and long paths
 
