@@ -1,4 +1,4 @@
-// Compare repeated CPU-only full-batch sampler logs from the same machine.
+// Compare repeated CPU-only startup or full-batch sampler logs from the same machine.
 // One file per fresh process. Keep build groups separate even if runs alternate.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -31,21 +31,56 @@ function readRun(file) {
     assert.equal(matches.length, 1, file + " expected exactly one " + re);
     return matches[0][1];
   }
-  one(/worker::batch_tests::full_batch_archive_parity /g);
+  const mode = one(/worker::batch_tests::(full_batch_archive_parity|desktop_model_startup) /g);
+  const startupOnly = mode === "desktop_model_startup";
   one(/test result: ok\. 1 passed/g);
   const workers = one(/Background workers (\d+)/g);
   const threads = one(/automatic inference threads (\d+ on \d+) logical processors/g);
   const photos = [...log.matchAll(/received (\S+) at /g)].map(m => m[1]);
-  assert.equal(photos.length, 8, file + " expected eight photos");
-  assert.equal(new Set(photos).size, 8, file + " expected distinct photos");
+  assert.equal(photos.length, startupOnly ? 0 : 8, file + " unexpected photo count");
+  assert.equal(new Set(photos).size, photos.length, file + " expected distinct photos");
   const overrides = [...log.matchAll(/testing (LargerVisionBlocks|per-image CPU arena)/g)];
   assert.ok(overrides.length <= 1, file + " conflicting test overrides");
   const override = overrides[0]?.[1] ?? null;
   if (override) assert.ok(threads.startsWith("4 on "), file + " ineligible CPU policy");
-  const settings = {workers, threads, photos};
+  const settings = {mode, workers, threads, photos};
   expected ??= settings;
   assert.deepEqual(settings, expected, file + " inconsistent hardware, workload or photo order");
 
+  // Older controls have no cumulative verification checkpoint. Never count
+  // a missing measurement as zero or silently drop runs from a comparison.
+  const load = Number(one(/phase load (\d+) us/g)) / 1e6;
+  const verification = log.includes("load reached LoadEnvironment")
+    ? Number(one(/load reached LoadEnvironment (\d+) us/g)) / 1e6 : undefined;
+  assert.ok(load > 0 && (verification === undefined || verification <= load),
+    file + " inconsistent checkpoints");
+  const base = {override, load, verification};
+  // These counters end at Ready, before a query runs. Component times may overlap.
+  if (startupOnly || /startup (?:profile|CPU|peak commit)/.test(log)) {
+    const profile = JSON.parse(one(/startup profile (\{.*\})/g));
+    const stage = key => {
+      const ms = profile[key];
+      assert.ok(Number.isSafeInteger(ms) && ms >= 0 && ms / 1000 <= load,
+        file + " invalid " + key);
+      return ms / 1000;
+    };
+    const cpu = Number(one(/startup CPU (\d+) us/g)) / 1e6;
+    assert.ok(cpu > 0 && verification !== undefined, file + " incomplete startup");
+    assert.ok(stage("bundle_verification_ms") <= verification, file + " inconsistent verification");
+    base.startup = {
+      cpu, active: cpu / load,
+      tokenizer: stage("tokenizer_ms"), text: stage("text_graph_ms"),
+      vision: stage("vision_graph_ms"), environment: stage("environment_ms"),
+      commit: Number(one(/startup peak commit (\d+) bytes/g)) / 2 ** 20,
+      working: Number(one(/model ready .*peak working set (\d+) bytes/g)) / 2 ** 20,
+    };
+  }
+  if (startupOnly) {
+    assert.equal(override, null, "Use the default desktop CPU policy for startup");
+    base.retained = Number(one(/after startup release working set \d+ private (\d+) /g)) / 2 ** 20;
+    one(/CPU-only peak private (\d+) bytes/g);
+    return base;
+  }
   // Exclude model loading, queries, decoding, preprocessing and polling.
   const stages = [...log.matchAll(/graph (vision|image text) wall (\d+) cpu (\d+) us/g)];
   assert.equal(stages.length, 16, file + " expected eight complete image calculations");
@@ -59,15 +94,9 @@ function readRun(file) {
   const first = Number(one(/pass 0 (\d+(?:\.\d+)?)s max delta/g));
   const firstCpu = Number(one(/first pass CPU (\d+(?:\.\d+)?)s/g));
   assert.ok(sum(seconds) > 0, file + " missing recognition time");
-  // Older controls have no cumulative verification checkpoint. Never count
-  // a missing measurement as zero or silently drop runs from a comparison.
-  const load = Number(one(/phase load (\d+) us/g)) / 1e6;
-  const verification = log.includes("load reached LoadEnvironment")
-    ? Number(one(/load reached LoadEnvironment (\d+) us/g)) / 1e6 : undefined;
   assert.ok(load + sum(seconds) <= first, file + " inconsistent model load");
-  assert.ok(verification === undefined || verification <= load, file + " inconsistent checkpoints");
   return {
-    seconds, cpu, active: cpu / sum(seconds), load, verification, override,
+    ...base, seconds, cpu, active: cpu / sum(seconds),
     first, firstCpu, firstActive: firstCpu / first,
     working: Number(one(/idle \+5s .*peak working set (\d+) bytes/g)) / 2 ** 20,
     privatePeak: Number(one(/CPU-only peak private (\d+) bytes/g)) / 2 ** 20,
@@ -77,26 +106,52 @@ function summarize(files) {
   const runs = files.map(readRun);
   const testOverride = runs[0].override;
   assert.ok(runs.every(r => r.override === testOverride), "Mixed test overrides in one group");
-  const totals = runs.map(r => sum(r.seconds));
-  const first = runs.map(r => r.first);
   const load = runs.map(r => r.load);
   const verification = runs.map(r => r.verification);
   const complete = verification.every(seconds => seconds !== undefined);
+  const summary = {
+    runs: runs.length, testOverride,
+    modelLoadMeanSeconds: mean(load),
+    modelLoadSampleSDSeconds: Math.sqrt(variance(load)),
+    verificationMeanSeconds: complete ? mean(verification) : null,
+    verificationSampleSDSeconds: complete ? Math.sqrt(variance(verification)) : null,
+    modelLoadMedianSeconds: median(load),
+    slowestModelLoadSeconds: Math.max(...load),
+  };
+  if (runs.every(r => r.startup)) {
+    const metric = key => runs.map(r => r.startup[key]);
+    const setup = runs.map(r => r.load - r.verification);
+    summary.startup = {
+      setupMeanSeconds: mean(setup),
+      setupSampleSDSeconds: Math.sqrt(variance(setup)),
+      tokenizerMeanSeconds: mean(metric("tokenizer")),
+      tokenizerSampleSDSeconds: Math.sqrt(variance(metric("tokenizer"))),
+      textGraphMeanSeconds: mean(metric("text")),
+      visionGraphMeanSeconds: mean(metric("vision")),
+      environmentMeanSeconds: mean(metric("environment")),
+      cpuSeconds: mean(metric("cpu")),
+      activeProcessors: mean(metric("active")),
+      meanPeakWorkingMiB: mean(metric("working")),
+      meanPeakCommitMiB: mean(metric("commit")),
+    };
+  }
+  if (expected.mode === "desktop_model_startup") {
+    summary.meanPrivateAfterReleaseMiB = mean(runs.map(r => r.retained));
+    return summary;
+  }
+  const totals = runs.map(r => sum(r.seconds));
+  const first = runs.map(r => r.first);
   // Compare each image only with itself. The same number of observations
   // per image lets us pool the sample variances with equal weights.
   const perPhoto = expected.photos.map((_, i) => variance(runs.map(r => r.seconds[i])));
   return {
-    runs: runs.length, testOverride,
+    ...summary,
     recognitionMeanSeconds: mean(totals),
     recognitionSampleSDSeconds: Math.sqrt(variance(totals)),
     slowestRecognitionSeconds: Math.max(...totals),
     withinPhotoPooledSDSeconds: Math.sqrt(mean(perPhoto)),
     recognitionCpuSeconds: mean(runs.map(r => r.cpu)),
     recognitionActiveProcessors: mean(runs.map(r => r.active)),
-    modelLoadMeanSeconds: mean(load),
-    modelLoadSampleSDSeconds: Math.sqrt(variance(load)),
-    verificationMeanSeconds: complete ? mean(verification) : null,
-    verificationSampleSDSeconds: complete ? Math.sqrt(variance(verification)) : null,
     firstSearchMeanSeconds: mean(first),
     firstSearchMedianSeconds: median(first),
     firstSearchSampleSDSeconds: Math.sqrt(variance(first)),

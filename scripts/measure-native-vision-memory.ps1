@@ -13,12 +13,17 @@ param(
     [int]$BackgroundWorkers = 0,
     # Exercise the normal CPU worker, including on hosts without graphics counters.
     [switch]$CpuOnly,
+    # Load and release the desktop CPU model without running inference.
+    [switch]$StartupOnly,
     # Test the experimental allocator on an eligible four-thread CPU search.
     [switch]$PerImageArena,
     # Use a dynamic block base of two for four-thread CPU vision only.
     [switch]$LargerVisionBlocks
 )
 $ErrorActionPreference = 'Stop'
+if ($StartupOnly -and (!$CpuOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions)) {
+    throw 'Use -StartupOnly with -CpuOnly and the normal desktop policy.'
+}
 if ($LargerVisionBlocks -and (!$CpuOnly -or $PerImageArena -or $SwitchArchives -or $RepeatSessions)) {
     throw 'Use -LargerVisionBlocks alone with -CpuOnly on a single full batch.'
 }
@@ -28,7 +33,7 @@ if ($PerImageArena -and (!$CpuOnly -or $SwitchArchives -or $RepeatSessions)) {
 if ($SwitchArchives -and $RepeatSessions) {
     throw 'Choose one of -SwitchArchives or -RepeatSessions.'
 }
-if (!$env:OP_VARIETY_DIR -or !$env:OFFLINE_TEST_GEMMA) {
+if ((!$StartupOnly -and !$env:OP_VARIETY_DIR) -or !$env:OFFLINE_TEST_GEMMA) {
     throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated fixture and verified bundle.'
 }
 if ($env:OFFLINE_TEST_INTRA_THREADS -or $env:OFFLINE_TEST_PADDED -or
@@ -50,7 +55,7 @@ $category = if (!$CpuOnly) { [Diagnostics.PerformanceCounterCategory]::new('GPU 
 $worker = [Diagnostics.Process]::new()
 $worker.StartInfo.FileName = (Resolve-Path -LiteralPath $TestBinary).Path
 $worker.StartInfo.UseShellExecute = $false
-$test = if ($RepeatSessions) { 'repeated_model_release' } else { 'full_batch_archive_parity' }
+$test = if ($StartupOnly) { 'desktop_model_startup' } elseif ($RepeatSessions) { 'repeated_model_release' } else { 'full_batch_archive_parity' }
 if ($SwitchArchives) {
     $test = 'uncached_archive_switches'
     # This fixture otherwise forces one thread even on larger machines.
@@ -143,6 +148,9 @@ try {
     if ($errors) { Write-Warning $errors }
     if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed') {
         throw 'Expected one passing native search test.'
+    }
+    if ($StartupOnly -and $log -notmatch 'startup profile ') {
+        throw 'Expected a native test executable reporting model startup.'
     }
     if ($PerImageArena -and ($log -notmatch 'testing per-image CPU arena' -or
         $log -notmatch 'automatic inference threads 4 on ')) {

@@ -24,6 +24,9 @@ fn memory(phase: &str) {
         )
     };
     assert_ne!(ok, 0);
+    if phase == "model ready" {
+        println!("startup peak commit {} bytes", counters.PeakPagefileUsage);
+    }
     println!(
         "{phase} working set {} private {} peak working set {} bytes",
         counters.WorkingSetSize, counters.PrivateUsage, counters.PeakWorkingSetSize
@@ -32,6 +35,30 @@ fn memory(phase: &str) {
 
 #[cfg(not(windows))]
 fn memory(_: &str) {}
+
+// Isolate admission and construction from decoding, query and image inference.
+// Run each trial in a new process with the same foreground options as the worker.
+#[cfg(windows)]
+#[test]
+#[ignore = "verified CPU bundle, isolated model startup with a generated archive"]
+fn desktop_model_startup() {
+    let fixture = crate::tests::Fixture::create();
+    let sources = MediaSources::default();
+    let token = fixture.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let options = worker_options(automatic_threads())
+        .unwrap()
+        .with_parallel_cpu_load();
+    let clock = phase_clock();
+    let model = PhotoSearch::load_with_options(&sources, &token, &bundle, options, |point| {
+        measure(&clock, point);
+        Ok(())
+    })
+    .unwrap();
+    assert!(model.session.has_vision());
+    drop(model);
+    memory("after startup release");
+}
 
 #[test]
 #[ignore = "requires Open Photo's full synthetic batch and a verified CPU model"]
@@ -616,7 +643,7 @@ pub(super) fn measure(clock: &PhaseClock, point: miele_photo_ai_native::Checkpoi
     // Start graph counters at their own checkpoints. Exclude model loading,
     // disk access, image preparation and time waiting for the next search.
     #[cfg(windows)]
-    if matches!(point, Query | Vision | ImageText) {
+    if matches!(point, VerifyBundle | Query | Vision | ImageText) {
         clock.cpu.set(process_cpu());
     }
     let phase = match point {
@@ -634,6 +661,12 @@ pub(super) fn measure(clock: &PhaseClock, point: miele_photo_ai_native::Checkpoi
     };
     let now = Instant::now();
     let elapsed = now - clock.wall.replace(now);
+    #[cfg(windows)]
+    if point == Ready {
+        let cpu = process_cpu() - clock.cpu.get();
+        println!("startup CPU {} us", cpu.as_micros());
+        memory("model ready");
+    }
     #[cfg(windows)]
     if matches!(point, QueryFinished | VisionFinished | ImageFinished) {
         let cpu = process_cpu() - clock.cpu.get();

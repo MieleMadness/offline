@@ -178,7 +178,13 @@ impl<'a> PhotoSearch<'a> {
             sources.check_native(token)
         })?;
         #[cfg(all(windows, test))]
-        assert_eq!(session.has_directml_vision(), probe);
+        {
+            assert_eq!(session.has_directml_vision(), probe);
+            println!(
+                "startup profile {}",
+                serde_json::to_string(session.load_profile()).unwrap()
+            );
+        }
         Ok(Self {
             session,
             sources,

@@ -7,6 +7,23 @@ import test from "node:test";
 import {fileURLToPath} from "node:url";
 
 const script = fileURLToPath(new URL("./compare-native-recognition.mjs", import.meta.url));
+function comparison(t, samples) {
+  const dir = mkdtempSync(join(tmpdir(), "offline-recognition-"));
+  const args = [script];
+  const files = samples.map((sample, i) => {
+    const path = join(dir, i + ".txt");
+    writeFileSync(path, sample);
+    args.push(i < 2 ? "--before" : "--after", path);
+    return path;
+  });
+  t.after(() => {
+    for (const file of files) unlinkSync(file);
+    rmdirSync(dir);
+  });
+  const run = () => spawnSync(process.execPath, args, {encoding: "utf8"});
+  return {run, files};
+}
+
 function log(first, vision) {
   const lines = [
     "Background workers 8",
@@ -32,21 +49,9 @@ function log(first, vision) {
 }
 
 test("compare complete searches separately from identical recognition work", t => {
-  const dir = mkdtempSync(join(tmpdir(), "offline-recognition-"));
-  const args = [script];
   const samples = [log(16, 1000000), log(24, 1000000), log(24, 1250000), log(24, 1500000)];
   for (const i of [2, 3]) samples[i] += "\r\ntesting LargerVisionBlocks";
-  const files = samples.map((sample, i) => {
-    const path = join(dir, i + ".txt");
-    writeFileSync(path, sample);
-    args.push(i < 2 ? "--before" : "--after", path);
-    return path;
-  });
-  t.after(() => {
-    for (const file of files) unlinkSync(file);
-    rmdirSync(dir);
-  });
-  const run = () => spawnSync(process.execPath, args, {encoding: "utf8"});
+  const {run, files} = comparison(t, samples);
   const result = run();
   assert.equal(result.status, 0, result.stderr);
   const {previous, updated} = JSON.parse(result.stdout);
@@ -83,5 +88,51 @@ test("compare complete searches separately from identical recognition work", t =
   ]) {
     writeFileSync(files[3], samples[3].replace(field, bad));
     assert.equal(run().status, 1, field);
+  }
+});
+
+test("compare isolated startup with overlapping graph and tokenizer times", t => {
+  const samples = [2, 4, 2, 2].map(seconds => [
+    "Background workers 10",
+    "test worker::batch_tests::desktop_model_startup ...",
+    "automatic inference threads 4 on 12 logical processors",
+    "load reached LoadEnvironment 500000 us",
+    "startup CPU 2000000 us",
+    "startup peak commit 8388608 bytes",
+    "model ready working set 2048 private 1024 peak working set 4194304 bytes",
+    "phase load " + seconds * 1000000 + " us",
+    "startup profile " + JSON.stringify({
+      bundle_verification_ms: 500, environment_ms: 50, text_graph_ms: 1200,
+      vision_graph_ms: 900, tokenizer_ms: seconds * 1000 - 600,
+    }),
+    "after startup release working set 2048 private 1024 peak working set 4194304 bytes",
+    "test result: ok. 1 passed",
+    "CPU-only peak private 4194304 bytes",
+  ].join("\r\n"));
+  const {run, files} = comparison(t, samples);
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  const {previous, updated} = JSON.parse(result.stdout);
+  assert.equal(previous.modelLoadMedianSeconds, 3);
+  assert.equal(previous.slowestModelLoadSeconds, 4);
+  assert.equal(previous.modelLoadSampleSDSeconds, Math.sqrt(2));
+  assert.equal(previous.startup.setupMeanSeconds, 2.5);
+  assert.equal(previous.startup.tokenizerMeanSeconds, 2.4);
+  assert.equal(previous.startup.activeProcessors, 0.75);
+  assert.equal(previous.meanPrivateAfterReleaseMiB, 1024 / 2 ** 20);
+  assert.equal(previous.startup.meanPeakCommitMiB, 8);
+  assert.equal(previous.startup.meanPeakWorkingMiB, 4);
+  assert.equal(updated.startup.tokenizerSampleSDSeconds, 0);
+  assert.equal(updated.firstSearchMeanSeconds, undefined);
+  for (const bad of [
+    log(16, 1000000),
+    samples[3].replace("startup CPU", "missing"),
+    samples[3].replace("tokenizer_ms", "missing"),
+    samples[3].replace("1400", "4900"),
+    samples[3].replace("500000 us", "400000 us"),
+    samples[3].replace("startup peak commit", "missing"),
+  ]) {
+    writeFileSync(files[3], bad);
+    assert.equal(run().status, 1);
   }
 });
