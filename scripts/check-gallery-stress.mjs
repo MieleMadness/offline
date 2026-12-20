@@ -111,10 +111,12 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     if(process.env.OFFLINE_GALLERY_ASSETS==='1'){
       for(const thumbnail of [true,false]){
         const pair=await measure(thumbnail?'asset thumbnail':'asset full',()=>image(2,thumbnail));
-        if(Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES)>2046){
+        const inScope=Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES)<=16382;
+        const duplicate=process.env.OFFLINE_GALLERY_DUPLICATE==='1';
+        if(inScope===duplicate){
           assert.ok(!pair.motion && !pair.assetMatch);
         }else{
-          assert.equal(pair.motion,'elsewhere/renamed.MOV');
+          assert.equal(pair.motion,duplicate?'other/movie-0.mov':'elsewhere/renamed.MOV');
           assert.equal(pair.assetMatch,true);
         }
       }

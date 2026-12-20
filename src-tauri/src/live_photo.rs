@@ -222,8 +222,7 @@ pub(super) fn photo_id(bytes: &[u8]) -> Option<Uuid> {
     identifier(Tiff(note, le).field(14, 17, 2)?)
 }
 
-fn movie_id(movie: &[u8]) -> Option<Uuid> {
-    let meta = atom(movie, b"meta").or_else(|| atom(atom(movie, b"udta")?, b"meta"))?;
+fn metadata_id(meta: &[u8]) -> Option<Uuid> {
     let fields = if meta.starts_with(&[0; 4]) {
         meta.get(4..)?
     } else {
@@ -248,7 +247,36 @@ fn movie_id(movie: &[u8]) -> Option<Uuid> {
     identifier(value.get(8..)?)
 }
 
+pub(super) const MAX_MOVIES: usize = 16_384;
+pub(super) const MAX_MOVIE_NAMES: usize = 2 * 1024 * 1024;
 const MAX_MOVIE_METADATA: usize = 512 * 1024;
+// Keep the top-level scan bounded, then skip track tables inside moov.
+// All child sizes are relative to the enclosing box, including extended sizes.
+fn header<R: Read>(file: &mut R, left: &mut u64, budget: &mut usize) -> Option<([u8; 4], u64)> {
+    if *left < 8 {
+        return None;
+    }
+    let mut bytes = [0; 8];
+    *budget = budget.checked_sub(8)?;
+    file.read_exact(&mut bytes).ok()?;
+    let tag = bytes[4..].try_into().ok()?;
+    let size = u32::from_be_bytes(bytes[..4].try_into().ok()?) as u64;
+    let (size, offset) = match size {
+        0 => (*left, 8),
+        1 => {
+            if *left < 16 {
+                return None;
+            }
+            *budget = budget.checked_sub(8)?;
+            file.read_exact(&mut bytes).ok()?;
+            (u64::from_be_bytes(bytes), 16)
+        }
+        _ => (size, 8),
+    };
+    *left = left.checked_sub(size)?;
+    Some((tag, size.checked_sub(offset)?))
+}
+
 pub(super) fn probe<R: Read>(
     mut file: R,
     length: u64,
@@ -257,29 +285,33 @@ pub(super) fn probe<R: Read>(
 ) -> Option<Uuid> {
     let mut left = length;
     for _ in 0..64 {
-        let mut header = [0; 8];
-        *budget = budget.checked_sub(8)?;
-        file.read_exact(&mut header).ok()?;
-        let tag = <&[u8; 4]>::try_from(&header[4..]).ok()?;
-        let size = u32::from_be_bytes(header[..4].try_into().ok()?) as u64;
-        let (size, offset) = if size == 1 {
-            let mut wide = [0; 8];
-            *budget = budget.checked_sub(8)?;
-            file.read_exact(&mut wide).ok()?;
-            (u64::from_be_bytes(wide), 16)
-        } else {
-            (size, 8)
-        };
-        left = left.checked_sub(size)?;
-        let n = size.checked_sub(offset)?;
-        if tag == b"moov" {
+        let (tag, n) = header(&mut file, &mut left, budget)?;
+        if &tag == b"moov" {
             if n > MAX_MOVIE_METADATA as u64 {
                 return None;
             }
-            *budget = budget.checked_sub(n as usize)?;
-            let mut payload = vec![0; n as usize];
-            file.read_exact(&mut payload).ok()?;
-            return movie_id(&payload);
+            let mut remaining = n;
+            let mut nested = None;
+            let mut seen_udta = false;
+            for _ in 0..4096 {
+                if remaining == 0 {
+                    return nested;
+                }
+                let (child, len) = header(&mut file, &mut remaining, budget)?;
+                if &child == b"meta" || (&child == b"udta" && !seen_udta) {
+                    *budget = budget.checked_sub(len as usize)?;
+                    let mut payload = vec![0; len as usize];
+                    file.read_exact(&mut payload).ok()?;
+                    if &child == b"meta" {
+                        return metadata_id(&payload);
+                    }
+                    seen_udta = true;
+                    nested = atom(&payload, b"meta").and_then(metadata_id);
+                } else {
+                    skip(&mut file, len)?;
+                }
+            }
+            return nested;
         }
         if left == 0 {
             return None;
@@ -311,7 +343,13 @@ pub(super) fn probe_compressed(
 }
 
 #[derive(Default)]
-pub(crate) struct MotionIndex(Option<HashMap<Uuid, Option<String>>>);
+pub(crate) struct MotionIndex(Option<HashMap<Uuid, Option<Target>>>);
+
+// Long paths must not multiply the cache size as the clip count grows.
+enum Target {
+    Path(String),
+    Index(usize),
+}
 impl MotionIndex {
     pub(super) fn prepare_ranges(
         &mut self,
@@ -334,16 +372,20 @@ impl MotionIndex {
             if let Some(id) = member.probe_id(file, &mut budget, &mut inflation) {
                 map.entry(id)
                     .and_modify(|path| *path = None)
-                    .or_insert_with(|| Some(name.to_owned()));
+                    .or_insert_with(|| Some(Target::Path(name.to_owned())));
             }
         }
         self.0 = Some(map);
     }
 
-    // Outer None means the connection has not probed MOV metadata yet.
+    // Outer None requires a ZIP lookup for an unprobed or index-only target.
     // An indexed miss (including an ambiguous ID) must never use the stem.
     pub(super) fn cached(&self, id: Uuid) -> Option<Option<String>> {
-        Some(self.0.as_ref()?.get(&id).cloned().flatten())
+        match self.0.as_ref()?.get(&id) {
+            Some(Some(Target::Path(name))) => Some(Some(name.clone())),
+            Some(Some(Target::Index(_))) => None,
+            _ => Some(None),
+        }
     }
 
     pub(super) fn find<R: Read + Seek>(
@@ -356,6 +398,7 @@ impl MotionIndex {
             let mut budget = 16 * 1024 * 1024;
             let mut inflation = 32 * 1024 * 1024u64;
             let mut clips = 0;
+            let mut names = MAX_MOVIE_NAMES;
             for i in 0..zip.len() {
                 let Some(path) = zip.name_for_index(i) else {
                     continue;
@@ -368,7 +411,7 @@ impl MotionIndex {
                     continue;
                 }
                 clips += 1;
-                if clips > 2048 || budget < 8 {
+                if clips > MAX_MOVIES || budget < 8 {
                     break;
                 }
                 let Ok(entry) = zip.by_index_raw(i) else {
@@ -401,12 +444,23 @@ impl MotionIndex {
                 if let Some(id) = found {
                     map.entry(id)
                         .and_modify(|index| *index = None)
-                        .or_insert_with(|| zip.name_for_index(i).map(str::to_owned));
+                        .or_insert_with(|| {
+                            let path = zip.name_for_index(i)?;
+                            Some(if path.len() <= names {
+                                names -= path.len();
+                                Target::Path(path.to_owned())
+                            } else {
+                                Target::Index(i)
+                            })
+                        });
                 }
             }
             map
         });
-        map.get(&id)?.clone()
+        match map.get(&id)?.as_ref()? {
+            Target::Path(name) => Some(name.clone()),
+            Target::Index(i) => zip.name_for_index(*i).map(str::to_owned),
+        }
     }
 }
 
@@ -515,6 +569,111 @@ mod tests {
         lookup.prepare_ranges(&movies, &mut zip.clone().into_inner());
         assert_eq!(lookup.cached(id), None);
         assert_eq!(lookup.find(&mut zip, id).as_deref(), Some("a.mov"));
+    }
+
+    #[test]
+    fn late_matches_and_competing_ids_agree_across_both_readers() {
+        use crate::media::library::stream::Movies;
+        let clip = [boxed(b"ftyp", b"qt  ...."), movie()].concat();
+        let other = [boxed(b"ftyp", b"qt  ...."), boxed(b"mdat", ID)].concat();
+        let names: Vec<_> = (0..2049).map(|i| format!("archive/{i}.MoV")).collect();
+        for duplicate in [false, true] {
+            let files: Vec<_> = names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| {
+                    let data = if i == 2048 || (i == 0 && duplicate) {
+                        &clip
+                    } else {
+                        &other
+                    };
+                    (name.as_str(), data.as_slice())
+                })
+                .collect();
+            let mut zip = crate::media::tests::fixture(&files);
+            let expected = (!duplicate).then(|| names[2048].clone());
+            let id = identifier(ID).unwrap();
+            let movies = Movies::capture(&mut zip);
+            assert_eq!(movies.ordered().unwrap().len(), 2049);
+            assert_eq!(MotionIndex::default().find(&mut zip, id), expected);
+            let mut ranged = MotionIndex::default();
+            ranged.prepare_ranges(&movies, &mut zip.into_inner());
+            assert_eq!(ranged.cached(id), Some(expected));
+        }
+    }
+
+    #[test]
+    fn long_target_names_resolve_by_index_after_the_string_budget() {
+        use crate::media::library::stream::Movies;
+        let mut clips = Vec::new();
+        let mut names = Vec::new();
+        let mut last = Uuid::nil();
+        for i in 1..=540 {
+            last = Uuid::from_u128(i);
+            let mut bytes = movie();
+            let start = bytes.len() - ID.len();
+            bytes[start..].copy_from_slice(last.to_string().as_bytes());
+            clips.push(bytes);
+            names.push(format!("{}{i}.mov", "folder/".repeat(560)));
+        }
+        let files: Vec<_> = names
+            .iter()
+            .zip(&clips)
+            .map(|(name, clip)| (name.as_str(), clip.as_slice()))
+            .collect();
+        let mut zip = crate::media::tests::fixture(&files);
+        assert!(Movies::capture(&mut zip).ordered().is_none());
+        let mut lookup = MotionIndex::default();
+        assert_eq!(lookup.find(&mut zip, last).as_ref(), names.last());
+        assert_eq!(lookup.cached(last), None);
+        assert_eq!(
+            lookup.cached(Uuid::from_u128(1)),
+            Some(Some(names[0].clone()))
+        );
+        assert_eq!(lookup.find(&mut zip, last).as_ref(), names.last());
+    }
+
+    #[test]
+    fn skip_track_payloads_within_parent_bounds_and_charge_inflation() {
+        let meta = &movie()[8..];
+        let track = boxed(b"trak", &[42; 32768]);
+        for payload in [meta.to_vec(), boxed(b"udta", meta)] {
+            let clip = boxed(b"moov", &[track.clone(), payload].concat());
+            let mut budget = 512;
+            let id = probe(&clip[..], clip.len() as u64, &mut budget, |f, n| {
+                take(f, n as usize).map(|_| ())
+            });
+            assert_eq!(id, identifier(ID));
+            assert!(budget > 256);
+            let mut inflation = 1024;
+            assert_eq!(
+                probe_compressed(&clip[..], clip.len() as u64, &mut budget, &mut inflation),
+                None
+            );
+            // The remaining skip cannot fit. Charge the headers only.
+            assert_eq!(inflation, 1024 - 16);
+            let mut inflation = clip.len() as u64;
+            let mut budget = 512;
+            assert_eq!(
+                probe_compressed(&clip[..], clip.len() as u64, &mut budget, &mut inflation),
+                identifier(ID)
+            );
+            // A successful compressed skip charges the whole discarded track.
+            assert_eq!(inflation, 0);
+        }
+        let mut invalid = boxed(b"moov", &track);
+        invalid.extend_from_slice(meta);
+        invalid[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut budget = 512;
+        assert_eq!(
+            probe(
+                &invalid[..],
+                invalid.len() as u64,
+                &mut budget,
+                |_, _| panic!("escaped parent")
+            ),
+            None
+        );
     }
 
     #[test]
