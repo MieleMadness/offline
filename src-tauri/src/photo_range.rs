@@ -90,7 +90,47 @@ impl PhotoRange {
     }
 }
 
-pub(super) fn has_movies<R: Read + Seek>(zip: &ZipArchive<R>) -> bool {
+// A temporary 128 KiB filter avoids constructing eight possible MOV names
+// for every still during the metadata scan. A collision only costs an exact
+// ZIP lookup. The filter never establishes a match or rules out an asset ID.
+pub(super) struct MovieStems {
+    slots: Vec<u64>,
+    hash: std::collections::hash_map::RandomState,
+}
+
+impl MovieStems {
+    fn slot(&self, stem: &str) -> (usize, u64) {
+        use std::hash::BuildHasher;
+        let bit = self.hash.hash_one(stem) as usize;
+        ((bit >> 6) % self.slots.len(), 1u64 << (bit & 63))
+    }
+
+    pub(super) fn collect<R: Read + Seek>(zip: &ZipArchive<R>) -> Option<Self> {
+        let mut stems = None;
+        for name in zip.file_names() {
+            let Some((stem, ext)) = name.rsplit_once('.') else {
+                continue;
+            };
+            if !ext.eq_ignore_ascii_case("mov") {
+                continue;
+            }
+            let filter = stems.get_or_insert_with(|| Self {
+                slots: vec![0; 16 * 1024],
+                hash: Default::default(),
+            });
+            let (slot, mask) = filter.slot(stem);
+            filter.slots[slot] |= mask;
+        }
+        stems
+    }
+
+    fn possible(&self, stem: &str) -> bool {
+        let (slot, mask) = self.slot(stem);
+        self.slots[slot] & mask != 0
+    }
+}
+
+fn has_movies<R: Read + Seek>(zip: &ZipArchive<R>) -> bool {
     zip.file_names().any(|name| {
         name.rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mov"))
@@ -103,10 +143,14 @@ pub(super) fn eligible<R: Read + Seek>(
     zip: &ZipArchive<R>,
     path: &str,
     location: Option<PhotoRange>,
+    stems: Option<&MovieStems>,
 ) -> Option<PhotoRange> {
     let mut location = location?;
     if location.has_movies {
         let (stem, ext) = path.rsplit_once('.')?;
+        if stems.is_some_and(|filter| !filter.possible(stem)) {
+            return Some(location);
+        }
         if matches!(
             ext.to_ascii_lowercase().as_str(),
             "heic" | "heif" | "jpeg" | "jpg"
@@ -149,7 +193,7 @@ impl PageRanges {
                     Some((
                         row.zip_index,
                         row.path.clone(),
-                        eligible(zip, &row.path, location)?,
+                        eligible(zip, &row.path, location, None)?,
                     ))
                 })
                 .collect(),
@@ -243,6 +287,34 @@ mod tests {
         assert!(directory.location(2, "été/c.png").is_none());
         assert!(directory.location(2, "Été/c.png").is_some());
         assert!(directory.location(0, "a.png").is_none());
+    }
+
+    #[test]
+    fn stem_filter_preserves_exact_case_ambiguity_and_renamed_lookup() {
+        let mut zip = fixture(&[
+            ("été/a.jpg", b"a"),
+            ("été/a.MoV", b"clip"),
+            ("été/A.jpg", b"b"),
+            ("two.jpg", b"c"),
+            ("two.MOV", b"x"),
+            ("two.mov", b"y"),
+        ]);
+        let mut filter = MovieStems::collect(&zip).unwrap();
+        assert!(filter.possible("été/a"));
+        let dir = PhotoDirectory::build(&mut zip, 1024).unwrap().unwrap();
+        let matched = dir.location(0, "été/a.jpg").unwrap();
+        assert_eq!(
+            super::super::MOV_SUFFIXES[matched.sibling.unwrap() as usize],
+            "MoV"
+        );
+        let unrelated = dir.location(2, "été/A.jpg").unwrap();
+        assert!(unrelated.has_movies && unrelated.sibling.is_none());
+        assert!(dir.location(3, "two.jpg").unwrap().sibling.is_none());
+        filter.slots.fill(u64::MAX);
+        assert!(eligible(&zip, "été/A.jpg", Some(unrelated), Some(&filter))
+            .unwrap()
+            .sibling
+            .is_none());
     }
 
     #[test]
