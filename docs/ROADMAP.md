@@ -28,13 +28,13 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.73.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.74.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
 - [x] Recognize [named JSON and HTML albums](IMPORT_FORMATS.md#local-video-and-albums) separately from folders. Search titles and filenames, preserve mixed media, show missing counts and return to the last session page.
 - [x] Add [on-demand video playback](ACCEPTANCE.md#local-video-playback) in the connected gallery, albums and newly imported post and message references. Check generated MP4 and WebM in Windows, including seek, closing and source revocation. Limit whole-file reads to 64 MiB.
-- [x] [Measure gallery memory](ACCEPTANCE.md#thumbnail-memory) on 72 distinct JPEGs. Use smaller thumbnails, limit concurrent reads and discard queued work and pixels outside the preload margin or on unmount. Cap JPEG, PNG, GIF and WebP previews at 25 megapixels before browser decode.
+- [x] [Measure gallery memory](ACCEPTANCE.md#thumbnail-memory) on 72 distinct JPEGs. Use smaller thumbnails, limit concurrent reads, cancel queued work outside the preload margin and clear pixels on unmount. Cap JPEG, PNG, GIF and WebP previews at 25 megapixels before browser decode.
 - [x] Check the mixed album interface, full-size viewer, video dialog and cleanup in the isolated Windows suite. Test H.264 with MOV and M4V file type markers locally.
 - [x] [Stream large local videos](ACCEPTANCE.md#large-video-streaming) above 64 MiB through 4 GiB from stored and DEFLATE entries. Verify forward and backward seeking, bounded range responses and access revocation. Cover mixed albums, posts and messages.
 - [x] Recognize numbered and nested album exports, HTML heading fallbacks, 3GP/3GPP video links and additional camera brands. Exercise player recovery after an undecodable clip.
@@ -54,7 +54,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Extend Live Photo matching](ACCEPTANCE.md#large-live-photo-collections) to 16,384 MOVs. Skip unrelated track tables, preserve read limits and test competing identifiers beyond position 2,048.
 - [x] [Reduce verification and first-page indexing time](ACCEPTANCE.md#archive-opening-and-first-page). Verify full-source fingerprints, import directory reuse, buffered ZIP reads and mixed galleries with 100,000 photos.
 - [x] [Reduce WebView2 memory after gallery closure](ACCEPTANCE.md#gallery-memory-after-close). Compare private memory in the GPU and renderer processes, check canvas cleanup and verify keyboard navigation through full-size photos.
-- [ ] Repeat the 30-pass test with varied photos, high display scaling and integrated graphics. Investigate two late thumbnail observations during fast scrolling and the timing of GPU process memory release.
+- [x] [Prevent late thumbnails during extended fast scrolling](ACCEPTANCE.md#extended-fast-scrolling) in the 100,000-entry fixture. Verify 30 passes with varied images, then test 150% scaling and slower thumbnail delivery separately.
+- [ ] Repeat extended scrolling on integrated graphics, measure cold first-page readiness on slower drives and track when GPU process memory returns after closing.
 - [ ] Measure release-build startup on slow drives and multi-gigabyte ZIPs. Profile deep-folder validation and the cost of reopening oversized directories.
 - [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives and archives with over 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals and cold reads across extended sessions.

@@ -7,6 +7,48 @@ export function thumbnailVisible(card:VerticalBounds,panel:VerticalBounds|undefi
   return top<bottom && card.bottom>top && card.top<bottom;
 }
 
+// The gallery mounts at most 24 tiles. Give the next row time for two
+// batches of reads and reuse finished pixels on a fast direction change.
+// A page or profile change always clears them immediately.
+export function observeThumbnail(target:Element, panel:Element|null, galleryTile:boolean,
+  canvas:HTMLCanvasElement, start:(squarePixels?:number)=>()=>void, onExit:()=>void) {
+  const gallery=galleryTile && !!panel;
+  const rootMargin=panel ? (gallery ? "320px 0px" : "160px 0px") : "320px";
+  let stop:(()=>void)|undefined;
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  let disposed=false;
+  function release(){
+    timer=undefined;
+    stop?.();
+    stop=undefined;
+    onExit();
+  }
+  const observer=new IntersectionObserver(records=>{
+    if (disposed) return;
+    const record=records.at(-1);
+    if (!record) return;
+    if (record.isIntersecting) {
+      clearTimeout(timer);
+      timer=undefined;
+      // Read dimensions from the observer to avoid a fresh layout.
+      const {width,height}=record.boundingClientRect;
+      const pixels=galleryTile && Math.abs(width-height)<1 ? width*window.devicePixelRatio : undefined;
+      stop??=start(pixels);
+    } else if (stop && timer===undefined) {
+      // Never delay cancellation of queued, failed or in-flight work.
+      if (gallery && !canvas.hidden && canvas.width>0 && canvas.height>0) timer=setTimeout(release,400);
+      else release();
+    }
+  },{root:panel,rootMargin});
+  observer.observe(target);
+  return ()=>{
+    disposed=true;
+    clearTimeout(timer);
+    observer.disconnect();
+    stop?.();
+  };
+}
+
 const EDGE=512;
 export function thumbnailDimensions(width:number,height:number) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<1 || height<1 ||

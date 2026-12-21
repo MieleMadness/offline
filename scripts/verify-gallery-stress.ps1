@@ -14,12 +14,18 @@ param(
     [switch]$TrackPadding,
     [ValidateRange(0,16383)][int]$ExtraMovies=0,
     [switch]$ImportFirst,
+    [switch]$VariedPhotos,
+    [switch]$ExtendedScroll,
+    [ValidateRange(0,100)][int]$ReadDelayMs=0,
+    [switch]$HighDpi,
+    [switch]$RequireReady,
     [switch]$MeasureClose,
     [switch]$CheckViewer,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
 $ErrorActionPreference='Stop'
+if (($ExtendedScroll -or $ReadDelayMs -or $HighDpi -or $RequireReady) -and ($Frames -eq 'Off' -or $StartupOnly)) { throw 'Frame checks require -Frames Auto or Software and a full run.' }
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 if ($exe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug workspace_qa example.' }
 Add-Type -AssemblyName System.Drawing
@@ -32,6 +38,10 @@ $env:OFFLINE_SYNTHETIC_ROOT=$qa.FullName
 $env:WEBVIEW2_USER_DATA_FOLDER=Join-Path $qa 'isolated-webview'
 $env:OFFLINE_GALLERY_FRAMES=if ($Frames -eq "Auto") { "Auto" } elseif ($Frames -eq "Software") { "Software" } else { "Off" }
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=if ($Frames -eq 'Auto') { $null } else { '--disable-gpu' }
+if ($HighDpi) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=("$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS --force-device-scale-factor=1.5").Trim() }
+$env:OFFLINE_REQUIRE_READY=if ($RequireReady) { '1' } else { '0' }
+$env:OFFLINE_READ_DELAY_MS=[string]$ReadDelayMs
+$env:OFFLINE_EXTENDED_SCROLL=if ($ExtendedScroll) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_STRESS="$Count,$Passes,$ReopenEvery"
 if ($DisjointPaths) {
     $UniquePaths=$true
@@ -70,6 +80,25 @@ try {
         $header=[Convert]::FromHexString('ffd8ffe100794578696600004d4d002a00000008000187690004000000010000001a000000000001927c0007000000450000002c000000004170706c6520694f530000014d4d000100110002000000250000002000000000')
         $assetJpeg=[byte[]]($header+$assetId+0+$images[2][2..($images[2].Length-1)])
     }
+    # Only the three pages exercised by the benchmark need distinct JPEGs.
+    # Keep the same dimensions, names and source counts as the small fixture.
+    $random=[Random]::new(74)
+    function New-VariedGalleryJpeg([int]$index) {
+        $size=@(@(320,240),@(720,1280),@(1920,1080),@(4032,3024))[$index%4]
+        $bitmap=[Drawing.Bitmap]::new($size[0],$size[1])
+        $graphics=[Drawing.Graphics]::FromImage($bitmap)
+        $brush=[Drawing.SolidBrush]::new([Drawing.Color]::Black)
+        $stream=[IO.MemoryStream]::new()
+        try {
+            $graphics.Clear([Drawing.Color]::SteelBlue)
+            foreach($shape in 1..512) {
+                $brush.Color=[Drawing.Color]::FromArgb($random.Next(256),$random.Next(256),$random.Next(256))
+                $graphics.FillEllipse($brush,$random.Next($size[0]),$random.Next($size[1]),$random.Next(8,260),$random.Next(8,260))
+            }
+            $bitmap.Save($stream,[Drawing.Imaging.ImageFormat]::Jpeg)
+            return ,$stream.ToArray()
+        } finally { $stream.Dispose(); $brush.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
+    }
     $path=Join-Path $qa 'fictional.zip'
     $archive=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
     try {
@@ -81,6 +110,9 @@ try {
             $entry=$archive.CreateEntry("$root$prefix$folder/shot-$i.jpg",[IO.Compression.CompressionLevel]::Fastest).Open()
             try {
                 $bytes=$images[$i%4]
+                if ($VariedPhotos -and ($i -lt 24 -or ($i -ge $Count/2 -and $i -lt $Count/2+24) -or $i -ge $Count-24)) {
+                    $bytes=New-VariedGalleryJpeg $i
+                }
                 if ($AssetPhotos -and $i -eq 2) { $bytes=$assetJpeg }
                 $entry.Write($bytes,0,$bytes.Length)
             } finally { $entry.Dispose() }

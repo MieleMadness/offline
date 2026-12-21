@@ -1,7 +1,7 @@
 import {afterEach, expect, it, vi} from "vitest";
-import {drawThumbnail,thumbnailCrop,thumbnailDimensions,thumbnailQueue,thumbnailVisible} from "./thumbnails";
+import {drawThumbnail,observeThumbnail,thumbnailCrop,thumbnailDimensions,thumbnailQueue,thumbnailVisible} from "./thumbnails";
 
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 
 it("keeps thumbnail aspect ratio within a 512 pixel edge and never upscales",()=>{
   expect(thumbnailDimensions(1920,1280)).toEqual({width:512,height:341});
@@ -94,4 +94,76 @@ it("draws the visible gallery pixels and preserves rectangular and full-resoluti
   expect(create).toHaveBeenCalledTimes(2);
   expect(close).toHaveBeenCalledTimes(2);
   expect(source.data).toBe("YWJj");
+});
+
+function watchTile(gallery=true){
+  vi.useFakeTimers();
+  vi.stubGlobal("window",{devicePixelRatio:1.5});
+  let emit!:(entries:Partial<IntersectionObserverEntry>[])=>void;
+  const disconnect=vi.fn();
+  const panel={} as Element;
+  vi.stubGlobal("IntersectionObserver",class {
+    constructor(callback:typeof emit,options:IntersectionObserverInit){
+      emit=callback;
+      expect(options.root).toBe(panel);
+      expect(options.rootMargin).toBe(gallery?"320px 0px":"160px 0px");
+    }
+    observe(){}
+    disconnect=disconnect;
+  });
+  const canvas={width:0,height:0} as HTMLCanvasElement;
+  const stop=vi.fn(()=>{canvas.width=canvas.height=0});
+  const start=vi.fn(()=>stop), exit=vi.fn();
+  const dispose=observeThumbnail({} as Element,panel,gallery,canvas,start,exit);
+  const enter=()=>emit([{isIntersecting:true,boundingClientRect:{width:220,height:220} as DOMRectReadOnly}]);
+  const leave=()=>emit([{isIntersecting:false}]);
+  return {canvas,stop,start,exit,dispose,enter,leave,disconnect};
+}
+
+it("reuses a completed gallery thumbnail on reversal and releases it after scrolling away",()=>{
+  const {canvas,start,stop,exit,dispose,enter,leave}=watchTile();
+  enter();
+  expect(start).toHaveBeenCalledWith(330);
+  canvas.width=canvas.height=330;
+  leave();
+  vi.advanceTimersByTime(300);
+  enter();
+  vi.advanceTimersByTime(500);
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
+  expect(canvas.width).toBe(330);
+  leave();
+  vi.advanceTimersByTime(400);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(exit).toHaveBeenCalledTimes(1);
+  expect(canvas.width).toBe(0);
+  enter();
+  expect(start).toHaveBeenCalledTimes(2);
+  dispose();
+});
+
+it("cancels unfinished work immediately and clears pending releases on profile or page change",()=>{
+  const {canvas,start,stop,exit,dispose,enter,leave,disconnect}=watchTile();
+  enter(); leave();
+  expect(stop).toHaveBeenCalledTimes(1);
+  enter();
+  canvas.width=canvas.height=256;
+  leave(); dispose();
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(canvas.height).toBe(0);
+  enter();
+  vi.runAllTimers();
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(stop).toHaveBeenCalledTimes(2);
+  expect(exit).toHaveBeenCalledOnce();
+});
+
+it("keeps inline photo cleanup immediate",()=>{
+  const {canvas,start,stop,enter,leave,dispose}=watchTile(false);
+  enter();
+  expect(start).toHaveBeenCalledWith(undefined);
+  canvas.width=canvas.height=240;
+  leave();
+  expect(stop).toHaveBeenCalledOnce();
+  dispose();
 });

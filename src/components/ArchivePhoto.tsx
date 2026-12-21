@@ -1,4 +1,4 @@
-import {drawThumbnail, scheduleThumbnail, thumbnailVisible} from "../thumbnails";
+import {drawThumbnail, observeThumbnail, scheduleThumbnail, thumbnailVisible} from "../thumbnails";
 import {VideoButton} from "./Video";
 import {videoPath} from "../media-library";
 import { useEffect, useRef, useState } from "react";
@@ -80,28 +80,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
     }
     if (!surface || typeof IntersectionObserver==="undefined") return start();
 
-    let stop:(()=>void)|undefined;
-    let disposed=false;
-    const observer=new IntersectionObserver(records=>{
-      if (disposed) return;
-      const record=records.at(-1);
-      if (record?.isIntersecting) {
-        // Use the observer snapshot so decoding never forces another layout.
-        const {width,height}=record.boundingClientRect;
-        const pixels=galleryTile && Math.abs(width-height)<1 ? width*window.devicePixelRatio : undefined;
-        stop??=start(pixels);
-      } else if (stop) {
-        stop();
-        stop=undefined;
-        setStatus("waiting");
-      }
-    },{root:panel,rootMargin:panel?"160px 0px":"320px"});
-    observer.observe(target);
-    return ()=>{
-      disposed=true;
-      observer.disconnect();
-      stop?.();
-    };
+    return observeThumbnail(target,panel,galleryTile,surface,start,()=>setStatus("waiting"));
   }, [sourceToken, member, zipIndex, galleryTile]);
 
   useEffect(() => {

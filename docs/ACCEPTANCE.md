@@ -1,5 +1,46 @@
 # Offline — Family archive acceptance checklist
 
+## Extended fast scrolling
+
+Use a local Windows session with a built frontend. Build the debug host with the embedded app so it can run without a development server.
+
+```powershell
+npm run build
+cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --example workspace_qa
+$exe = 'src-tauri/target/debug/examples/workspace_qa.exe'
+$common = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-Count','100000','-ReopenEvery','2','-VariedPhotos','-ExtendedScroll','-CheckViewer','-MeasureClose')
+pwsh @common -Passes 6 -Frames Auto -ReadDelayMs 30
+pwsh @common -Passes 30 -Frames Auto -RequireReady
+pwsh @common -Passes 6 -Frames Auto -ReadDelayMs 30 -HighDpi -RequireReady
+pwsh @common -Passes 6 -Frames Software -ReadDelayMs 30 -RequireReady
+```
+
+The ZIP contains 100,000 entries. Each of the three pages visited uses 24 different generated JPEGs, ranging from 320 × 240 to 4032 × 3024. The remaining entries reuse the small fixture. The host loads the production thumbnail component, follows the [frame measurement procedure](#gallery-frame-measurements) and repeats the six-second fast segment five times without a settling pause. Each batch must travel at least 85% of the scroll range. The 45 fast round trips are on the last page. A tile counts as late each time a callback sees at least a quarter of its height without a ready canvas. One tile can count several times. `-RequireReady` fails if any such observation occurs in steady or fast scrolling.
+
+Use the first gallery command with the same test scripts and host for both thumbnail implementations. The test bundle counts thumbnail requests and holds each real ZIP response for 30 ms before delivery during the frame test. This exercises the two-read queue under controlled delay. The production app has no delay or instrumentation. The original issue was intermittent without added delay. A separate six-pass reference run on v0.73.0 had zero late observations.
+
+| Six passes, RTX 3060, 125% scaling, 30 ms added delay | v0.73.0 | v0.74.0 |
+| --- | ---: | ---: |
+| Fast thumbnail requests | 720 | 4 |
+| Late / visible tile observations | 1,085 / 22,708 | 0 / 22,692 |
+| Fast callbacks with an incomplete tile | 708 / 1,803 | 0 / 1,801 |
+| Fast callbacks per second | 60.0 | 60.0 |
+| Peak ready tiles during fast scrolling | 18 | 24 |
+| WebView2 peak private memory | 745.9 MiB | 447.4 MiB |
+| WebView2 private memory 15 seconds after closing | 725.2 MiB | 415.7 MiB |
+
+The gallery looks 320 CSS pixels beyond the scrolling panel in each direction. A completed thumbnail that leaves this area gets a 400 ms grace period for reversals. All 24 tiles on the page may briefly be ready. Requests outside the margin are canceled or their late results discarded. Component cleanup clears pixels immediately, including during the grace period. The test checks distant rows after stopping, then verifies full-size image dimensions, focus return and the source fingerprint.
+
+Three further v0.74.0 runs used `-RequireReady`. Each completed 45 fast round trips at 60 callbacks per second with four thumbnail requests during fast scrolling and no late tiles in either scroll segment.
+
+| Graphics and scale | Passes | Added delay | Fast tile observations | WebView2 private memory 15 s after close |
+| --- | ---: | ---: | ---: | ---: |
+| RTX 3060, 125% | 30 | None | 22,692 | 432.0 MiB |
+| RTX 3060, 150% | 6 | 30 ms | 22,704 | 434.6 MiB |
+| Microsoft Basic Render Driver, 125% | 6 | 30 ms | 22,700 | 145.6 MiB |
+
+The 30-pass case reopened the gallery 14 times before the frame test. Memory can still remain above the pre-open level. These tests cover repeated scrolling after the initial viewport loads. They do not establish cold-start latency, physical frame presentation, or performance on integrated graphics and real external drives.
+
 ## Gallery memory after close
 
 Build the Windows debug workspace_qa example and run each case in a new PowerShell process. For a comparison, use the same measurement scripts with each version of the thumbnail component. The 100,000 entries repeat four synthetic JPEGs from 320 × 240 through 4032 × 3024. Each pass visits a 24-photo page at the beginning, end or middle. The test closes and reopens the gallery every two passes, reverses direction rapidly and samples steady and fast scrolling.
@@ -230,7 +271,7 @@ Local debug run with a 950 × 640 CSS pixel panel. Auto reported the NVIDIA GeFo
 | 50,000 | Software, panel margin | 60.1 | 60.0 | 19.1 ms | 0/360 | 20 |
 | 100,000 | Software, panel margin | 60.0 | 60.0 | 17.8 ms | 0/361 | 20 |
 
-A 320-pixel panel margin also eliminated incomplete samples but reached 24 ready canvases. The selected 160-pixel panel margin kept the same readiness with fewer loaded cards. The original window margin was clipped by the inner panel. The improvement is earlier thumbnail readiness. Callback rates were similar across all runs.
+A 320-pixel panel margin also eliminated incomplete samples but reached 24 ready canvases. In that short test the v0.65.0 choice of a 160-pixel panel margin kept the same readiness with fewer loaded cards. See [extended fast scrolling](#extended-fast-scrolling) for the later tradeoff under delayed reads. The original window margin was clipped by the inner panel. The improvement is earlier thumbnail readiness. Callback rates were similar across all runs.
 
 Each final Auto steady run had one interval over 50 ms (55.6 and 55.1 ms). No final fast interval exceeded 25 ms. These are individual measurements, with no timing pass threshold. The QA host loads the card component directly from source. The production app keeps automatic graphics selection.
 

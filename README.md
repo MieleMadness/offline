@@ -2,7 +2,7 @@
 
 **Offline** — *Your memories, on your terms.*
 
-**Photo scrolling (v0.65.0, unreleased).** The Photos gallery loads nearby rows before they enter the scrolling panel and prioritizes visible cards. WebView2 picks the graphics path automatically. [Frame measurements and limitations](docs/ACCEPTANCE.md#gallery-frame-measurements).
+**Photo scrolling (v0.74.0, unreleased).** The gallery gives visible photos priority and loads nearby rows earlier. If you quickly scroll back, it can reuse thumbnails from the current page for 400 milliseconds. Leaving the gallery clears those tiles. [Windows scrolling tests and limitations](docs/ACCEPTANCE.md#extended-fast-scrolling).
 
 **Large galleries and iPhone display (v0.64.0, unreleased).** An open gallery can reuse eligible ZIP directories with up to 120,000 entries. Windows prepares smaller JPEG thumbnails before display. Compatible HEIC photos follow EXIF rotation and reflection when the container does not specify its own transform. The viewer labels recognized HDR sources and shows a standard-range JPEG. [Photo compatibility](docs/IMPORT_FORMATS.md#iphone-photo-previews).
 
