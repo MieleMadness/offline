@@ -1,5 +1,5 @@
-# Measure one generated search, repeated model lifetimes or archive switches.
-# Requires the verified local bundle, fixture and (unless CPU-only) Windows GPU performance counters.
+# Measure generated searches, model lifetimes, archive switches or cancellation.
+# Archive cancellation only needs the test binary. Other modes use the verified local model.
 [CmdletBinding()]
 param(
     # Optional trusted local release test executable for before/after comparisons.
@@ -18,9 +18,15 @@ param(
     # Test the experimental allocator on an eligible four-thread CPU search.
     [switch]$PerImageArena,
     # Use a dynamic block base of two for four-thread CPU vision only.
-    [switch]$LargerVisionBlocks
+    [switch]$LargerVisionBlocks,
+    # Test replacement searches during a ZIP read or active model inference.
+    [ValidateSet('Archive', 'Inference')]
+    [string]$Cancellation
 )
 $ErrorActionPreference = 'Stop'
+if ($Cancellation -and (!$CpuOnly -or $StartupOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions)) {
+    throw 'Use -Cancellation with -CpuOnly and no other test mode.'
+}
 if ($StartupOnly -and (!$CpuOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions)) {
     throw 'Use -StartupOnly with -CpuOnly and the normal desktop policy.'
 }
@@ -33,7 +39,7 @@ if ($PerImageArena -and (!$CpuOnly -or $SwitchArchives -or $RepeatSessions)) {
 if ($SwitchArchives -and $RepeatSessions) {
     throw 'Choose one of -SwitchArchives or -RepeatSessions.'
 }
-if ((!$StartupOnly -and !$env:OP_VARIETY_DIR) -or !$env:OFFLINE_TEST_GEMMA) {
+if ($Cancellation -ne 'Archive' -and ((!$StartupOnly -and !$env:OP_VARIETY_DIR) -or !$env:OFFLINE_TEST_GEMMA)) {
     throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated fixture and verified bundle.'
 }
 if ($env:OFFLINE_TEST_INTRA_THREADS -or $env:OFFLINE_TEST_PADDED -or
@@ -61,7 +67,15 @@ if ($SwitchArchives) {
     # This fixture otherwise forces one thread even on larger machines.
     $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_INTRA_THREADS'] = '4'
 }
-$worker.StartInfo.Arguments = "worker::batch_tests::${test} --exact --ignored --test-threads=1 --nocapture"
+$test = "worker::batch_tests::$test"
+if ($Cancellation -eq 'Archive') {
+    $test = 'tests::desktop_tests::large_directory_scan_cancellation'
+} elseif ($Cancellation -eq 'Inference') {
+    $test = 'worker::batch_tests::cancellation_tests::cancellation_under_load'
+    # Count only the external tasks requested with -BackgroundWorkers.
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_HASHERS'] = '0'
+}
+$worker.StartInfo.Arguments = "$test --exact --ignored --test-threads=1 --nocapture"
 $worker.StartInfo.CreateNoWindow = $true
 $worker.StartInfo.RedirectStandardOutput = $true
 $worker.StartInfo.RedirectStandardError = $true
@@ -148,6 +162,12 @@ try {
     if ($errors) { Write-Warning $errors }
     if ($worker.ExitCode -or $log -notmatch 'test result: ok\. 1 passed') {
         throw 'Expected one passing native search test.'
+    }
+    if ($Cancellation -eq 'Archive' -and ([regex]::Matches($log, 'member stop at ')).Count -ne 4) {
+        throw 'Expected all four interrupted member reads and replacement scans.'
+    }
+    if ($Cancellation -eq 'Inference' -and ($log -notmatch 'stop to graph end ' -or $log -notmatch 'switch to ranked result ')) {
+        throw 'Expected an interrupted graph and a ranked replacement result.'
     }
     if ($StartupOnly -and $log -notmatch 'startup profile ') {
         throw 'Expected a native test executable reporting model startup.'

@@ -27,7 +27,9 @@ impl<R: Read, F: Fn() -> bool> Read for ScanReader<R, F> {
         if (self.stopped)() {
             return Err(io::Error::other("Photo scan cancelled"));
         }
-        self.reader.read(bytes)
+        // Bound both stored member reads and output from highly compressed data.
+        let limit = bytes.len().min(64 * 1024);
+        self.reader.read(&mut bytes[..limit])
     }
 }
 
@@ -40,10 +42,14 @@ impl<R: Seek, F: Fn() -> bool> Seek for ScanReader<R, F> {
     }
 }
 
-#[cfg(feature = "native-ai-host")]
-pub(crate) fn open(file: &mut File) -> Result<ZipArchive<impl Read + Seek + '_>, String> {
-    let reader = PhotoReader::new(file).map_err(|_| "Cannot locate the original ZIP position.")?;
-    ZipArchive::new(reader).map_err(|_| "The original ZIP is damaged or unsupported.".into())
+// The ZIP decoder can expand a single small input buffer into a large image.
+// Poll on the decompressed side as well, retaining the caller's size limit.
+pub(crate) fn read_member(
+    reader: impl Read,
+    stopped: impl Fn() -> bool,
+    bytes: &mut Vec<u8>,
+) -> io::Result<usize> {
+    ScanReader { reader, stopped }.read_to_end(bytes)
 }
 
 // Parsing a central directory asks for the position and seeks back to that
@@ -114,6 +120,36 @@ mod tests {
         };
         assert!(ZipArchive::new(reader).is_err());
         assert!((100..120).contains(&calls.get()));
+    }
+
+    #[test]
+    fn cancellation_bounds_stored_and_expanded_member_reads() {
+        use std::{cell::Cell, io::Write};
+        use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+        let data = vec![42; 512 * 1024];
+        for method in [CompressionMethod::Stored, CompressionMethod::Deflated] {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file(
+                "member",
+                SimpleFileOptions::default().compression_method(method),
+            )
+            .unwrap();
+            zip.write_all(&data).unwrap();
+            let mut zip = ZipArchive::new(zip.finish().unwrap()).unwrap();
+            let calls = Cell::new(0);
+            let stop = || {
+                calls.set(calls.get() + 1);
+                calls.get() > 2
+            };
+            let mut partial = Vec::with_capacity(data.len());
+            let result = read_member(zip.by_index(0).unwrap(), stop, &mut partial);
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Other);
+            assert!(!partial.is_empty() && partial.len() <= 128 * 1024);
+            let mut retry = Vec::new();
+            read_member(zip.by_index(0).unwrap(), || false, &mut retry).unwrap();
+            assert_eq!(retry, data);
+        }
     }
 
     #[test]

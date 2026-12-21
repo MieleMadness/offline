@@ -83,8 +83,20 @@ impl Owner {
         self.interrupt(None);
     }
 
+    fn cancelled(&self, ticket: &AtomicBool) -> bool {
+        self.stopped.load(Ordering::Acquire) || ticket.load(Ordering::Acquire)
+    }
+
+    // The ZIP reader already owns the verified source. Poll only atomics here,
+    // without taking a registry or mailbox lock inside each read and seek.
+    fn read_stop(self: &Arc<Self>, ticket: &Arc<AtomicBool>) -> impl Fn() -> bool + Send + 'static {
+        let owner = self.clone();
+        let ticket = ticket.clone();
+        move || owner.cancelled(&ticket)
+    }
+
     fn check(&self, cancelled: &AtomicBool) -> Result<(), String> {
-        if self.stopped.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire) {
+        if self.cancelled(cancelled) {
             return Err("Native photo search cancelled".into());
         }
         self.sources.check_native(&self.token)
@@ -351,28 +363,40 @@ fn run(
                     engine.insert(search)
                 }
             };
+            let background = matches!(job.input, Input::BackgroundPhoto(..));
             let vector = match job.input {
                 Input::Query(text) => search.query(&text, check),
-                Input::Photo(member, index) => search.photo(&member, index, check),
                 Input::DesktopSearch(text, members) => {
                     let run = owner.begin_run(&job.cancelled)?;
                     let query = search.query_with_run(&text, Some(&run), check)?;
                     let active = || owner.check(&job.cancelled);
                     return stream_search(query, &members, &job.reply, active, |member, index| {
                         // Read through the registered handle even for a cache hit.
-                        let bytes = sources
-                            .native_photo(&owner.token, member, index)
-                            .map_err(|_| UNREADABLE)?;
+                        let read = sources.native_photo_checked(
+                            &owner.token,
+                            member,
+                            index,
+                            owner.read_stop(&job.cancelled),
+                        );
+                        active()?;
+                        let bytes = read.map_err(|_| UNREADABLE)?;
                         cache.resolve(bytes, active, |rgb| {
                             search.encode_photo(rgb, Some(&run), check)
                         })
                     });
                 }
-                Input::BackgroundPhoto(member, index) => {
-                    let rgb = search.prepare_photo(&member, index, check)?;
-                    serve_pending_query(&slot, &job.owner, |text, cancelled| {
-                        search.query(text, |_| job.owner.check(cancelled))
-                    });
+                Input::Photo(member, index) | Input::BackgroundPhoto(member, index) => {
+                    let rgb = search.prepare_photo(
+                        &member,
+                        index,
+                        check,
+                        owner.read_stop(&job.cancelled),
+                    )?;
+                    if background {
+                        serve_pending_query(&slot, &job.owner, |text, cancelled| {
+                            search.query(text, |_| job.owner.check(cancelled))
+                        });
+                    }
                     job.owner.check(&job.cancelled)?;
                     search.encode_photo(rgb, None, check)
                 }
@@ -823,6 +847,77 @@ mod tests {
         assert!(owner.active.lock().unwrap().is_none());
         assert!(current.load(Ordering::Acquire));
         owner.sources.close_native(&owner.token);
+    }
+
+    #[test]
+    fn stop_during_member_scan_releases_the_same_verified_handle_for_retry() {
+        use std::{
+            cell::Cell,
+            io::{Cursor, Write},
+        };
+        use zip::{write::SimpleFileOptions, ZipWriter};
+
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for n in 0..200 {
+            zip.start_file(format!("{n}.txt"), stored).unwrap();
+        }
+        let mut png = Cursor::new(Vec::new());
+        image::RgbImage::new(4, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        zip.start_file("photo.png", stored).unwrap();
+        zip.write_all(png.get_ref()).unwrap();
+        let fixture = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+        let sources = Arc::new(MediaSources::default());
+        let token = fixture.connect(&sources);
+        let owner = Arc::new(Owner {
+            sources: sources.clone(),
+            token: token.clone(),
+            stopped: AtomicBool::new(false),
+            active: Mutex::new(None),
+        });
+        let (_, result) = mpsc::channel();
+        let ticket = PhotoTicket {
+            owner: owner.clone(),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            result,
+        };
+        let stop = owner.read_stop(&ticket.cancelled);
+        // Pause at a known point inside central directory parsing. Drop the real
+        // ticket from the caller, then let the blocking thread observe Stop.
+        let (entered, wait) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let timeout = Duration::from_secs(10);
+        thread::scope(|scope| {
+            let calls = Cell::new(0);
+            let reading = scope.spawn(|| {
+                sources.native_photo_checked(&token, "photo.png", 200, move || {
+                    calls.set(calls.get() + 1);
+                    if calls.get() == 100 {
+                        entered.send(()).unwrap();
+                        paused.recv_timeout(timeout).unwrap();
+                    }
+                    stop()
+                })
+            });
+            wait.recv_timeout(timeout).unwrap();
+            drop(ticket);
+            resume.send(()).unwrap();
+            assert_eq!(
+                reading.join().unwrap().unwrap_err(),
+                "Native photo search cancelled"
+            );
+        });
+        let retry = Arc::new(AtomicBool::new(false));
+        let read =
+            || sources.native_photo_checked(&token, "photo.png", 200, owner.read_stop(&retry));
+        assert_eq!(read().unwrap(), png.into_inner());
+        owner.stop();
+        assert_eq!(read().unwrap_err(), "Native photo search cancelled");
+        sources.close_native(&token);
+        assert!(read().unwrap_err().contains("closed"));
     }
 
     #[test]

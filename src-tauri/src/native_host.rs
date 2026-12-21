@@ -2,7 +2,7 @@
 pub use crate::faces::MediaSources;
 use crate::faces::bound_source;
 use crate::desktop_photos::reader;
-use crate::media::read_ai_image_bytes;
+use crate::media::read_ai_image_bytes_checked;
 
 /// For a blocking worker. The capability remains subject to close and workspace reset.
 impl MediaSources {
@@ -22,13 +22,32 @@ impl MediaSources {
     /// Keep the existing ZIP handle, member/index, encoding and size checks.
     /// Only the admitted compressed image leaves the archive reader.
     pub fn native_photo(&self, token: &str, member: &str, index: usize) -> Result<Vec<u8>, String> {
+        self.native_photo_checked(token, member, index, || false)
+    }
+
+    /// Check ticket cancellation as well as source revocation during ZIP I/O.
+    /// The predicate runs under the source file lock and must only poll flags.
+    pub fn native_photo_checked(
+        &self,
+        token: &str,
+        member: &str,
+        index: usize,
+        stopped: impl Fn() -> bool + Send + 'static,
+    ) -> Result<Vec<u8>, String> {
         let source = self.source(token)?;
+        let owner = source.clone();
         let member = member.to_owned();
-        let image = tauri::async_runtime::block_on(
-            source.read(move |file| read_ai_image_bytes(reader::open(file)?, &member, Some(index))),
-        )?;
-        source.check()?;
-        Ok(image.bytes)
+        tauri::async_runtime::block_on(source.read(move |file| {
+            let cancelled = || stopped() || owner.check().is_err();
+            let result = reader::scan(file, cancelled).and_then(|zip| {
+                read_ai_image_bytes_checked(zip, &member, Some(index), Some(&cancelled))
+            });
+            // The ZIP library can translate cancellation into a generic format error.
+            if stopped() {
+                return Err("Native photo search cancelled".into());
+            }
+            result.map(|image| image.bytes)
+        }))
     }
 }
 

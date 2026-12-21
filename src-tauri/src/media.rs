@@ -295,10 +295,12 @@ impl ImageBytes {
 }
 
 fn read_image<R: Read + Seek>(zip: ZipArchive<R>, path: &str, index: Option<usize>) -> Result<ArchiveImage, String> {
-    read_image_bytes(zip, path, index).map(ImageBytes::into_response)
+    read_image_bytes(zip, path, index, None).map(ImageBytes::into_response)
 }
 
-fn read_image_bytes<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ImageBytes, String> {
+fn read_image_bytes<R: Read + Seek>(
+    mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>, stopped: Option<&dyn Fn() -> bool>,
+) -> Result<ImageBytes, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
     let index = if let Some(index) = preferred_index {
@@ -344,8 +346,11 @@ fn read_image_bytes<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferre
         return Err("This image is above the 4 MiB preview safety limit.".into());
     }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.by_ref().take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes)
-        .map_err(|_| "The archived image could not be read.".to_string())?;
+    let mut limited = entry.by_ref().take(MAX_IMAGE_BYTES + 1);
+    match stopped {
+        Some(stop) => crate::desktop_photos::reader::read_member(limited, stop, &mut bytes),
+        None => limited.read_to_end(&mut bytes),
+    }.map_err(|_| "The archived image could not be read.".to_string())?;
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("This image exceeds the 4 MiB preview safety limit.".into());
     }
@@ -374,7 +379,13 @@ pub(crate) fn read_ai_image<R: Read + Seek>(
 pub(crate) fn read_ai_image_bytes<R: Read + Seek>(
     zip: ZipArchive<R>, path: &str, index: Option<usize>,
 ) -> Result<ImageBytes, String> {
-    let image = read_image_bytes(zip, path, index)?;
+    read_ai_image_bytes_checked(zip, path, index, None)
+}
+
+pub(crate) fn read_ai_image_bytes_checked<R: Read + Seek>(
+    zip: ZipArchive<R>, path: &str, index: Option<usize>, stopped: Option<&dyn Fn() -> bool>,
+) -> Result<ImageBytes, String> {
+    let image = read_image_bytes(zip, path, index, stopped)?;
     if !matches!(image.mime, "image/jpeg" | "image/png") {
         return Err("AI similarity supports JPEG and PNG images only.".into());
     }

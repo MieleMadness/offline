@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Native ZIP search cancellation
+
+- Stop a pending photo read during ZIP directory parsing and extraction. Keep cancellation separate from unreadable images and let the next request reuse the verified handle.
+- Pin shared library 0.1.20 for diagnostic verification timings. Add reproducible archive and inference cancellation modes to the Windows measurement script.
+
 ## Unreleased · CPU tokenizer initialization
 
 - Pin shared library 0.1.19. Parse merge pairs directly from the verified tokenizer bytes and release the input before building the lookup tables. Report median and slowest tokenizer initialization in the Windows comparison script.

@@ -14,11 +14,11 @@ const INPUTS: &[(&str, &str)] = &[
     ),
     (
         "miele-photo-ai-native/Cargo.toml",
-        "21b13a5c2dcbe4e91e41ae9f08aa4e7ee64d07695f2f84471bff56943f73906e",
+        "0bf25cebc426eb0726e8f29e8d7eb00d0f81c2f8b26b09bbdc2b3d9356a31e0a",
     ),
     (
         "miele-photo-ai-native/src/lib.rs",
-        "ff9c0e5c65ed30f377e49703df765c25b44ec84eeeae0e19b19b70d50e45e29e",
+        "7603414ad3b5d980908decff991478b8a419dbdb24e3a004996aaad307f5df60",
     ),
     (
         "miele-photo-ai-native/src/directml_probe.rs",
@@ -34,11 +34,11 @@ const INPUTS: &[(&str, &str)] = &[
     ),
     (
         "miele-photo-ai-native/src/startup.rs",
-        "ecfeae4763e1e9ab9396256f3e4eab770742a76405350dffab81612938f34862",
+        "45d40366b4a5486bb13676a841effcefbb67068ff9dfb2cb46a7f1c1b97c0deb",
     ),
     (
         "miele-photo-ai-native/src/tokenizer.rs",
-        "93ace6bba11086c3ea9d50e92e5ddd27877d1fe09c6a1b8128bf350fbb202b4c",
+        "823d6b9f149ccefdf4b219441424ca8be717ed629aff7ce150363eecfe4baf47",
     ),
     (
         "miele-photo-ai-native/src/weights.rs",
@@ -70,7 +70,7 @@ fn main() {
             manifest.display()
         );
     }
-    let root = Path::new("../.open-photo/0.1.19");
+    let root = Path::new("../.open-photo/0.1.20");
     println!("cargo:rerun-if-changed={}", root.display());
     for (file, expected) in INPUTS {
         let bytes = fs::read(root.join(file)).expect("run scripts/prepare-native-ai.mjs first");

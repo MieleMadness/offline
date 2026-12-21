@@ -173,6 +173,40 @@ fn large_directory_scan_cancellation() {
             stopped.elapsed()
         );
     }
+    // A cache hit also reopens the directory to validate the member. Time the
+    // handoff from an in-progress member read to a new scan on the same handle.
+    for delay in [0, 2, 5, 10] {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let (entered, wait) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let first = std::cell::Cell::new(true);
+            let reading = scope.spawn(|| {
+                sources.native_photo_checked(&token, "photos/0.jpg", 60_000, move || {
+                    if first.replace(false) {
+                        entered.send(()).unwrap();
+                    }
+                    flag.load(Ordering::Acquire)
+                })
+            });
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            std::thread::sleep(Duration::from_millis(delay));
+            let now = Instant::now();
+            stop.store(true, Ordering::Release);
+            assert_eq!(
+                reading.join().unwrap().unwrap_err(),
+                "Native photo search cancelled"
+            );
+            let drained = now.elapsed();
+            let id = start(&sources, &photos, &token, LIMIT);
+            println!(
+                "member stop at {delay} ms, drained {drained:?}, next ticket {:?}",
+                now.elapsed()
+            );
+            cancel(&id);
+        });
+    }
     for _ in 0..3 {
         let begin = Instant::now();
         let id = start(&sources, &photos, &token, LIMIT);

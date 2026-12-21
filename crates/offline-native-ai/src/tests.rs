@@ -99,6 +99,53 @@ fn incompatible_vectors_and_oversized_inputs_are_rejected() {
     assert!(validate_native_query(&"é".repeat(501)).is_err());
     assert!(miele_photo_ai_core::validate_query(&"x".repeat(501)).is_err());
 }
+
+#[test]
+fn png_side_limit_is_inclusive_on_both_axes() {
+    // Stay well below the pixel limit so each case isolates one side.
+    for (w, h) in [(20_000, 1), (1, 20_000), (20_001, 1), (1, 20_001)] {
+        let mut png = Cursor::new(Vec::new());
+        let pixels = RgbImage::from_pixel(w, h, image::Rgb([19, 73, 128]));
+        pixels.write_to(&mut png, ImageFormat::Png).unwrap();
+        let result = decode(png.get_ref());
+        if w.max(h) == 20_000 {
+            assert_eq!(result.unwrap(), pixels);
+        } else {
+            assert_eq!(result.unwrap_err(), "Image outside native photo limits");
+        }
+    }
+}
+
+#[test]
+fn animated_png_is_rejected_even_with_a_valid_default_image() {
+    use image::AnimationDecoder;
+
+    // Synthetic 1x1 APNG. The default frame is red, the second is blue.
+    // One chunk per line with uncompressed DEFLATE payloads.
+    let png = b"\x89PNG\r\n\x1a\n\
+        \0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90\x77\x53\xde\
+        \0\0\0\x08acTL\0\0\0\x02\0\0\0\0\xf3\x8d\x93\x70\
+        \0\0\0\x1afcTL\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\x0a\0\0\x5a\x7f\x30\xd0\
+        \0\0\0\x0fIDAT\x78\x01\x01\x04\0\xfb\xff\0\xff\0\0\x03\x01\x01\0\x8d\x1d\xe5\x82\
+        \0\0\0\x1afcTL\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\x0a\0\0\xc1\x0c\xda\x04\
+        \0\0\0\x13fdAT\0\0\0\x02\x78\x01\x01\x04\0\xfb\xff\0\0\0\xff\x01\x03\x01\0\xb3\x51\x2b\x87\
+        \0\0\0\0IEND\xae\x42\x60\x82";
+    let frames = image::codecs::png::PngDecoder::new(Cursor::new(png))
+        .unwrap()
+        .apng()
+        .unwrap()
+        .into_frames()
+        .collect_frames()
+        .unwrap();
+    assert_eq!(frames.len(), 2);
+    assert_eq!(frames[0].buffer().get_pixel(0, 0).0, [255, 0, 0, 255]);
+    assert_eq!(frames[1].buffer().get_pixel(0, 0).0, [0, 0, 255, 255]);
+    assert_eq!(
+        decode(png).unwrap_err(),
+        "Animated PNG is not supported for native photo search"
+    );
+}
+
 #[test]
 fn cancellation_precedes_bundle_access_and_releases_admission() {
     let f = Fixture::create();

@@ -6,14 +6,14 @@ import {dirname, join, resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
 
-const revision = "f2006a1867138d068cd0eca033d5c4fe01a4acaf";
+const revision = "3d227eb6781a56c8c1c969996449040a20dd2035";
 const trees = {
   "miele-photo-ai-core": "b3ff452cc470a2ab2062eed9738ca1951f7a5631",
-  "miele-photo-ai-native": "a0b41f7d1602acc22dd293fa13ea354ab54239af",
+  "miele-photo-ai-native": "3de9e322a73c2e14abcabcc8e7143dadb5b16950",
 };
 const source = process.argv[2];
 assert.ok(source, "Pass the path to the local Open Photo Git checkout or mirror");
-const root = fileURLToPath(new URL("../crates/.open-photo/0.1.19/", import.meta.url));
+const root = fileURLToPath(new URL("../crates/.open-photo/0.1.20/", import.meta.url));
 const git = (...args) => execFileSync("git", ["--no-lazy-fetch", "-C", resolve(source), ...args]);
 for (const [name, tree] of Object.entries(trees)) {
   assert.equal(git("rev-parse", revision + ":crates/" + name).toString().trim(), tree);
