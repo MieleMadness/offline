@@ -131,14 +131,26 @@ fn classify(path: &str) -> &'static str {
 }
 
 pub(crate) fn scan_zip<R: Read + Seek>(
-    archive: ZipArchive<R>,
+    mut archive: ZipArchive<R>,
     archive_name: String,
 ) -> Result<ArchiveReport, String> {
-    scan_zip_checked(archive, archive_name, |_, _| Ok(()))
+    scan_zip_checked(&mut archive, archive_name, |_, _| Ok(()))
+}
+
+// Inspect the local header without constructing a DEFLATE decoder. Keep the
+// same supported-method and encryption restrictions as the content reader.
+pub(crate) fn checked_metadata<R: Read + Seek>(
+    archive: &mut ZipArchive<R>, index: usize,
+) -> Result<zip::read::ZipFile<'_, R>, ()> {
+    let entry = archive.by_index_raw(index).map_err(|_| ())?;
+    if entry.encrypted() || !matches!(entry.compression(), zip::CompressionMethod::Stored | zip::CompressionMethod::Deflated) {
+        return Err(());
+    }
+    Ok(entry)
 }
 
 pub(crate) fn scan_zip_checked<R: Read + Seek>(
-    mut archive: ZipArchive<R>,
+    archive: &mut ZipArchive<R>,
     archive_name: String,
     mut check: impl FnMut(usize, usize) -> Result<(), String>,
 ) -> Result<ArchiveReport, String> {
@@ -164,9 +176,7 @@ pub(crate) fn scan_zip_checked<R: Read + Seek>(
 
     for index in 0..archive.len() {
         check(index, archive.len())?;
-        // by_index reads the ZIP directory metadata. No uncompression is performed.
-        let entry = archive
-            .by_index(index)
+        let entry = checked_metadata(archive, index)
             .map_err(|_| "The ZIP contains unreadable file metadata.")?;
         if entry.is_dir() {
             continue;
@@ -244,6 +254,21 @@ mod tests {
         }
         let buffer = output.finish().expect("finish zip").into_inner();
         ZipArchive::new(Cursor::new(buffer)).expect("open synthetic zip")
+    }
+
+    #[test]
+    fn metadata_only_reads_reject_encryption_unsupported_methods_and_bad_headers() {
+        let archive = fixture(&[("a.jpg", b"data")]);
+        let central = archive.central_directory_start() as usize;
+        let original = archive.into_inner().into_inner();
+        for (offset, value) in [(central + 8, 1), (central + 10, 98), (0, 0)] {
+            let mut bytes = original.clone();
+            bytes[offset] = value;
+            let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+            assert!(zip.by_index(0).is_err());
+            assert!(checked_metadata(&mut zip, 0).is_err());
+            assert!(scan_zip_checked(&mut zip, "unsafe.zip".into(), |_, _| Ok(())).is_err());
+        }
     }
 
     /// Generated archives are loaded only in explicit fictional-acceptance runs.

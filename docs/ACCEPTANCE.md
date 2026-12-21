@@ -1,5 +1,29 @@
 # Offline — Family archive acceptance checklist
 
+## Archive opening and first page
+
+Use the same synthetic Windows debug host and fixture generator on both revisions. The first three runs reconnect a saved profile. The last one reserves a fresh import, verifies the full source fingerprint, checks all inventory counts and the 5,000-row preview limit, then opens the gallery on the returned connection.
+
+```powershell
+$exe = 'src-tauri/target/debug/examples/workspace_qa.exe'
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -ExtraMovies 2047 -StartupOnly
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -AssetPhotos -ImportFirst -StartupOnly
+```
+
+| 100,000 photos | Verify and open v0.71.0 | Verify and open v0.72.0 | First page v0.71.0 | First page v0.72.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Short paths | 9,740 ms | 358 ms | 4,973 ms | 584 ms |
+| Unrelated deep folders | 7,610 ms | 753 ms | 6,572 ms | 2,520 ms |
+| Unrelated deep folders and 2,049 MOVs | 9,756 ms | 758 ms | 10,858 ms | 2,649 ms |
+
+Each timing is a single observation. Verification includes the full SHA-256 pass and opening the ZIP. The first page includes indexing and returning 24 records. These exclude fixture generation, thumbnail decoding, and display. The generator writes the ZIP immediately before each run, so the filesystem cache can influence results. These debug measurements do not predict cold-drive or optimized installer performance.
+
+The fresh import with two MOVs took 6,001 ms for verification, inventory and social preview plus 2,642 ms for the first photo page. The mixed reconnect found the renamed Live Photo in 144 ms. Sampled peak native private memory changed from 54 to 71 MiB for short paths, 252 to 223 MiB for deep paths and 257 to 253 MiB for the mixed reconnect. Short-lived peaks can fall between samples.
+
+The source remains read-locked on Windows. Check SHA-256 equivalence across chunk boundaries, cancellation, unsupported compression, encrypted entries, damaged headers, exact MOV case and duplicate suppression. A temporary 128 KiB filter skips impossible sibling names. Possible matches still require an exact ZIP lookup and renamed Apple assets remain eligible. Test distant reads after a second operation moves the shared file cursor. Recheck repeated gallery close and reopen, full-size viewing, video seeking and source revocation.
+
 ## Thumbnails above the reader limit
 
 Use the Windows debug workspace example and the synthetic generator described below. BeyondBudget exceeds 40 MiB of ZIP directory metadata at 100,000 photos. UniquePaths varies every leaf folder. This exceeded the 32 MiB path budget in v0.67.0. See [unique photo folders](#unique-photo-folders) for the current comparison.

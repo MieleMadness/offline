@@ -1,4 +1,8 @@
 //! Opt-in public-model downloads and SHA-bound, read-locked original ZIPs.
+#[path = "zip_input.rs"]
+mod zip_input;
+#[path = "source_hash.rs"]
+mod source_hash;
 use crate::media::library::stream::VideoStream;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,7 +48,7 @@ fn hash_checked(file: &mut File, mut check: impl FnMut(u64, u64) -> Result<(), S
     let mut done = 0;
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Could not seek local source.")?;
-    let mut digest = Sha256::new();
+    let mut digest = source_hash::SourceHash::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         check(done, total)?;
@@ -55,11 +59,11 @@ fn hash_checked(file: &mut File, mut check: impl FnMut(u64, u64) -> Result<(), S
             break;
         }
         done += count as u64;
-        digest.update(&buffer[..count]);
+        digest.update(&buffer[..count])?;
     }
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Could not rewind local source.")?;
-    Ok(format!("{:x}", digest.finalize()))
+    digest.finish()
 }
 pub(crate) fn open_locked(path: &str) -> Result<File, String> {
     if !Path::new(path)
@@ -80,12 +84,17 @@ pub(crate) fn open_locked(path: &str) -> Result<File, String> {
     })
 }
 pub(crate) fn bound_source(path: &str, expected: &str) -> Result<File, String> {
+    verified_media(path, expected).map(|(file, _)| file)
+}
+
+fn verified_media(path: &str, expected: &str) -> Result<(File, Option<MediaZip>), String> {
     let mut file = open_locked(path)?;
     if hash(&mut file)? != expected {
         return Err("This ZIP does not match the workspace's verified original.".to_owned());
     }
-    open_verified_zip(&mut file)?;
-    Ok(file)
+    let zip = open_verified_zip(&mut file)?;
+    let directory = retain_small(&file, zip);
+    Ok((file, directory))
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,18 +123,20 @@ pub async fn read_profile_archive(
         let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
         let name = Path::new(&path).file_name().and_then(|name| name.to_str())
             .unwrap_or("Archive.zip").to_owned();
-        let report = crate::archive::scan_zip_checked(open_verified_zip(&mut file)?, name,
+        let mut directory = open_verified_zip(&mut file)?;
+        let report = crate::archive::scan_zip_checked(&mut directory, name,
             |n, total| job.report("inventory", n as u64, total as u64))?;
         job.report("organize", 0, 1)?;
-        let social = crate::social::scan_checked(open_verified_zip(&mut file)?, |n, total| {
+        let social = crate::social::scan_checked(&mut directory, |n, total| {
             job.report(if total == 0 { "organize" } else { "preview" }, n as u64, total as u64)
         })?;
         job.report("preview", 1, 1)?;
-        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file))
+        let directory = retain_small(&file, directory);
+        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file, directory))
     }).await;
     imports.stop(Some(&job_id));
-    let (archive, file) = result.map_err(|_| "Archive verification interrupted.")??;
-    Ok(ConnectedImport { archive, token: sources.register(file, generation)? })
+    let (archive, file, directory) = result.map_err(|_| "Archive verification interrupted.")??;
+    Ok(ConnectedImport { archive, token: sources.register_media(file, directory, generation)? })
 }
 
 #[derive(Default)]
@@ -143,10 +154,12 @@ pub(crate) struct VerifiedSource {
     closed: AtomicBool,
 }
 
-// Coalesce the small sequential reads used to parse ZIP metadata. Keep
-// read-ahead small because each local header may require a distant seek.
-// ZIP members seek to absolute offsets under the verified source lock.
-type MediaZip = zip::ZipArchive<std::io::BufReader<File>>;
+pub(crate) type MediaZip = zip::ZipArchive<zip_input::ZipInput<File>>;
+
+fn retain_small(file: &File, zip: MediaZip) -> Option<MediaZip> {
+    let keep = reusable_directory(zip.len(), zip.central_directory_start(), file.metadata().ok()?.len());
+    keep.then_some(zip)
+}
 
 pub(crate) struct MediaFile {
     thumbnails: crate::media::Thumbnails,
@@ -218,10 +231,9 @@ impl MediaFile {
         let mut slot = gallery.map(|reader| reader.lock()).transpose()
             .map_err(|_| "Gallery reader unavailable.")?;
         if let Some(zip) = slot.as_deref_mut().and_then(Option::as_mut) { return read(zip, None); }
-        let file = self.file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
+        let file = &mut self.file;
         let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
-        let mut zip = MediaZip::new(std::io::BufReader::with_capacity(1024, file))
-            .map_err(|_| "The original ZIP is damaged or unsupported.")?;
+        let mut zip = open_verified_zip(file)?;
         let keep = reusable_directory(zip.len(), zip.central_directory_start(), length);
         let keep_gallery = slot.is_some() && gallery_budget(zip.len(), zip.central_directory_start(), length);
         let result = read(&mut zip, (!keep && !keep_gallery).then_some(&mut self.file));
@@ -346,7 +358,12 @@ impl MediaSources {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn register(&self, file: File, generation: usize) -> Result<String, String> {
+        self.register_media(file, None, generation)
+    }
+
+    fn register_media(&self, file: File, directory: Option<MediaZip>, generation: usize) -> Result<String, String> {
         let mut active = self.active.lock().map_err(|_| "Source session unavailable.")?;
         if generation != self.generation() {
             return Err("The workspace closed during verification.".into());
@@ -356,7 +373,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory: None}), closed: AtomicBool::new(false),
+            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -383,8 +400,10 @@ impl MediaSources {
     }
 }
 
-pub(crate) fn open_verified_zip(file: &mut File) -> Result<zip::ZipArchive<&mut File>, String> {
-    zip::ZipArchive::new(file).map_err(|_| "The original ZIP is damaged or unsupported.".into())
+pub(crate) fn open_verified_zip(file: &mut File) -> Result<MediaZip, String> {
+    let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
+    let reader = file.try_clone().map_err(|_| "The verified photo source is unavailable.")?;
+    MediaZip::new(zip_input::ZipInput::new(reader, length)).map_err(|_| "The original ZIP is damaged or unsupported.".into())
 }
 
 #[tauri::command]
@@ -395,9 +414,9 @@ pub async fn open_media_source(
         return Err("Re-import this workspace to verify its original ZIP.".into());
     }
     let generation = sources.generation();
-    let file = tauri::async_runtime::spawn_blocking(move || bound_source(&path, &expected))
+    let (file, directory) = tauri::async_runtime::spawn_blocking(move || verified_media(&path, &expected))
         .await.map_err(|_| "Source verification interrupted.")??;
-    sources.register(file, generation)
+    sources.register_media(file, directory, generation)
 }
 
 #[tauri::command]
@@ -647,6 +666,30 @@ mod tests {
         sources.reset();
         assert!(sources.source(&token).is_err());
         assert!(sources.register(File::open(&path).unwrap(), generation).is_err());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn verified_directory_survives_initial_scans_and_hash_cancellation() {
+        let path = fixture("[]");
+        let mut file = File::open(&path).unwrap();
+        let result = hash_checked(&mut file, |done, _| {
+            if done > 0 { return Err("cancelled".into()); }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err(), "cancelled");
+        let expected = hash(&mut file).unwrap();
+        drop(file);
+        let (bound, directory) = verified_media(path.to_str().unwrap(), &expected).unwrap();
+        let mut zip = directory.unwrap();
+        let report = crate::archive::scan_zip_checked(&mut zip, "synthetic.zip".into(), |_, _| Ok(())).unwrap();
+        assert_eq!(serde_json::to_value(report).unwrap()["totalFiles"], 1);
+        crate::social::scan_checked(&mut zip, |_, _| Ok(())).unwrap();
+        let mut text = String::new();
+        zip.by_index(0).unwrap().read_to_string(&mut text).unwrap();
+        assert_eq!(text, "[]");
+        drop(zip);
+        drop(bound);
         fs::remove_file(path).unwrap();
     }
 

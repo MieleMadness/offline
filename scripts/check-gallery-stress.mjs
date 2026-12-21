@@ -66,8 +66,26 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   await evaluate(ui.outputFiles[0].text+';true');
   await mark('Before open');
   const opening=performance.now();
-  const token=await invoke('open_media_source',{path:fixture,expected});
-  console.error('Verify source ms',Math.round(performance.now()-opening));
+  let token;
+  if(process.env.OFFLINE_GALLERY_IMPORT==='1'){
+    // Keep the full inventory in WebView2, as the app does. Return only counts
+    // and the ephemeral source token to the harness.
+    const result=await evaluate(`(async()=>{
+      const call=window.__TAURI_INTERNALS__.invoke;
+      const {archive,token}=await call('read_profile_archive',{jobId:await call('reserve_import'),path:${JSON.stringify(fixture)}});
+      return {token,hash:archive.sourceSha256,total:archive.report.totalFiles,shown:archive.report.entries.length};
+    })()`);
+    console.error('Profile import ms',Math.round(performance.now()-opening));
+    const movies=process.env.OFFLINE_GALLERY_LIVE==='1'?1:0;
+    const assets=process.env.OFFLINE_GALLERY_ASSETS==='1'?1+Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES):0;
+    assert.equal(result.total,count+movies+assets);
+    assert.equal(result.shown,5000);
+    assert.equal(result.hash,expected);
+    token=result.token;
+  }else{
+    token=await invoke('open_media_source',{path:fixture,expected});
+    console.error('Verify source ms',Math.round(performance.now()-opening));
+  }
   const unique=process.env.OFFLINE_GALLERY_UNIQUE==='1';
   const rootAt=i=>process.env.OFFLINE_GALLERY_DISJOINT==='1'?'Root-'+i+'/'+prefix:prefix;
   const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';

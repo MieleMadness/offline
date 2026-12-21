@@ -1,6 +1,6 @@
 [package]
 name = "offline"
-version = "0.71.0"
+version = "0.72.0"
 description = "Private desktop explorer for personal data exports"
 authors = ["Offline contributors"]
 edition = "2021"
@@ -31,7 +31,7 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = ["Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT"] }
+windows = { version = "=0.62.2", features = ["Graphics_Imaging", "Storage_Streams", "Win32_System_WinRT", "Win32_Security_Cryptography"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 webview2-com = "=0.39.1"

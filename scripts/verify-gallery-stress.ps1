@@ -13,6 +13,7 @@ param(
     [switch]$DuplicateAsset,
     [switch]$TrackPadding,
     [ValidateRange(0,16383)][int]$ExtraMovies=0,
+    [switch]$ImportFirst,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -44,6 +45,7 @@ $env:OFFLINE_GALLERY_LIVE=if ($LivePhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
 $prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
+$env:OFFLINE_GALLERY_IMPORT=if ($ImportFirst) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_STARTUP=if ($StartupOnly) { '1' } else { '0' }
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.

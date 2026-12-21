@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.72.0 · Faster archive opening and gallery indexing (unreleased)
+
+- Verify the complete source with Windows SHA-256 when available, retaining the portable fallback and cancellation checks.
+- Reuse a parsed ZIP directory for inventory and social preview, and retain small verified directories for subsequent media access. Buffer nearby reads without relying on a shared file cursor.
+- Inspect metadata without creating image decompressors. Filter impossible MOV siblings before exact matching and preserve Apple identifier lookup across folders.
+- Test initial profile import separately from reconnecting a saved profile in the Windows gallery harness.
+
 ## v0.71.0 · Larger Live Photo collections (unreleased)
 
 - Look for matching Apple identifiers in up to 16,384 MOV entries per verified connection. Suppress duplicates found across the inspected set, including those after position 2,048.

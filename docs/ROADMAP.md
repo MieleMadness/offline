@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.71.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.72.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -52,6 +52,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Speed up unrelated deep paths](ACCEPTANCE.md#unrelated-photo-folders) using verified ZIP name positions when shared paths exceed 32 MiB. Check translated names and thumbnail identity.
 - [x] [Speed up full-size gallery images and Live Photo access](ACCEPTANCE.md#full-size-images-and-live-photos) above the ZIP reader limits. Verify MOV name and identifier matching, ambiguity handling and clip integrity.
 - [x] [Extend Live Photo matching](ACCEPTANCE.md#large-live-photo-collections) to 16,384 MOVs. Skip unrelated track tables, preserve read limits and test competing identifiers beyond position 2,048.
+- [x] [Reduce verification and first-page indexing time](ACCEPTANCE.md#archive-opening-and-first-page). Verify full-source fingerprints, import directory reuse, buffered ZIP reads and mixed galleries with 100,000 photos.
+- [ ] Measure release-build startup on slow drives and multi-gigabyte ZIPs. Profile deep-folder validation and the cost of reopening oversized directories.
 - [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives and archives with over 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals, renderer memory after close and cold reads across extended sessions.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.

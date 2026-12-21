@@ -77,11 +77,11 @@ fn scan_photo_members<R: Read + Seek>(
     if zip.len() > MAX_ZIP_ENTRIES {
         return Err("The ZIP exceeds the supported directory limit.".into());
     }
-    let movies = ranges && photo_range::has_movies(zip);
+    let stems = if ranges { photo_range::MovieStems::collect(zip) } else { None };
     let end = zip.central_directory_start();
     for index in 0..zip.len() {
         // Directory metadata only: no images are decompressed by this command.
-        let item = zip.by_index(index)
+        let item = crate::archive::checked_metadata(zip, index)
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
         if item.is_dir() { continue; }
         if preview_extension(item.name()).is_none() { continue; }
@@ -90,7 +90,7 @@ fn scan_photo_members<R: Read + Seek>(
         }
         let size = item.size();
         let header = item.central_header_start();
-        let location = if ranges { PhotoRange::from_entry(&item, end, movies) } else { None };
+        let location = if ranges { PhotoRange::from_entry(&item, end, stems.is_some()) } else { None };
         drop(item);
         // Require every accepted path to round-trip to this same ZIP slot.
         // This avoids keeping another copy of every name during the scan.
@@ -99,7 +99,7 @@ fn scan_photo_members<R: Read + Seek>(
             return Err("The archive has ambiguous duplicate photo names.".into());
         }
         if size <= image_limit(name) {
-            visit(name, size, index, photo_range::eligible(zip, name, location), header);
+            visit(name, size, index, photo_range::eligible(zip, name, location, stems.as_ref()), header);
         }
     }
     Ok(())
