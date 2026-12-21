@@ -39,22 +39,37 @@ export function thumbnailQueue() {
 }
 export const scheduleThumbnail=thumbnailQueue();
 
-export async function drawThumbnail(response:ArchiveImageResponse,canvas:HTMLCanvasElement,active:()=>boolean) {
-  // Use the same allowed file types and byte bounds as the full-size viewer.
+// Match the gallery's centered object-fit: cover without storing the clipped
+// sides. Keep headroom for small changes in card width and respect HiDPI.
+export function thumbnailCrop(width:number,height:number,pixels:number) {
+  const size=thumbnailDimensions(width,height);
+  const side=Math.min(width,height);
+  const edge=Math.min(size.width,size.height,Math.max(256,Math.ceil(pixels)));
+  return {x:(width-side)/2,y:(height-side)/2,side,edge};
+}
+
+export async function drawThumbnail(response:ArchiveImageResponse,canvas:HTMLCanvasElement,
+  active:()=>boolean,squarePixels?:number) {
   validatePhoto(response);
+  if(!active()) return;
   const raw=atob(response.data);
   const bytes=new Uint8Array(raw.length);
   for(let i=0;i<bytes.length;i++) bytes[i]=raw.charCodeAt(i);
   const bitmap=await createImageBitmap(new Blob([bytes],{type:response.mime}));
   try {
     if (!active()) return;
-    const {width,height}=thumbnailDimensions(bitmap.width,bitmap.height);
-    canvas.width=width;
-    canvas.height=height;
-    const context=canvas.getContext("2d");
+    const crop=squarePixels && Number.isFinite(squarePixels) && squarePixels>0
+      ? thumbnailCrop(bitmap.width,bitmap.height,squarePixels) : undefined;
+    const size=crop ? {width:crop.edge,height:crop.edge} : thumbnailDimensions(bitmap.width,bitmap.height);
+    canvas.width=size.width;
+    canvas.height=size.height;
+    // Prefer CPU backing for single-draw square tiles. WebView2 otherwise
+    // retains many GPU surfaces even after the corresponding canvases close.
+    const context=crop ? canvas.getContext("2d",{willReadFrequently:true}) : canvas.getContext("2d");
     if(!context) throw new Error("Could not draw this photo.");
     context.imageSmoothingQuality="high";
-    context.drawImage(bitmap,0,0,width,height);
+    if(crop) context.drawImage(bitmap,crop.x,crop.y,crop.side,crop.side,0,0,crop.edge,crop.edge);
+    else context.drawImage(bitmap,0,0,size.width,size.height);
   } finally {
     bitmap.close();
   }

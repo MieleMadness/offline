@@ -1,5 +1,35 @@
 # Offline — Family archive acceptance checklist
 
+## Gallery memory after close
+
+Build the Windows debug workspace_qa example and run each case in a new PowerShell process. For a comparison, use the same measurement scripts with each version of the thumbnail component. The 100,000 entries repeat four synthetic JPEGs from 320 × 240 through 4032 × 3024. Each pass visits a 24-photo page at the beginning, end or middle. The test closes and reopens the gallery every two passes, reverses direction rapidly and samples steady and fast scrolling.
+
+```powershell
+$exe = 'src-tauri/target/debug/examples/workspace_qa.exe'
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -Passes 6 -ReopenEvery 2 -Frames Auto -MeasureClose
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -Passes 10 -ReopenEvery 2 -Frames Auto -MeasureClose -CheckViewer
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -Passes 6 -ReopenEvery 2 -Frames Software -MeasureClose -CheckViewer
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -Passes 30 -ReopenEvery 2 -Frames Auto -MeasureClose -CheckViewer
+```
+
+The matched six-pass runs used automatic graphics on one Windows PC with an RTX 3060 and a 1320 × 820 WebView. The host samples private bytes about every 200 ms. Renderer and GPU process memory are subsets of the WebView2 total. These figures exclude the native host and do not measure dedicated video memory. The verified ZIP stays connected through the final gallery sample. The test never forces garbage collection.
+
+| Private memory in MiB | v0.72.0 | v0.73.0 |
+| --- | ---: | ---: |
+| WebView2 before opening | 214.2 | 218.8 |
+| WebView2 sampled peak | 613.5 | 385.9 |
+| WebView2 about 1 second after closing | 572.2 | 375.0 |
+| WebView2 after 6 seconds | 566.2 | 373.1 |
+| WebView2 after 15 seconds | 566.2 | 371.2 |
+| GPU process after 15 seconds | 424.1 | 229.9 |
+| Renderer after 15 seconds | 79.9 | 81.0 |
+
+The new run stayed 152.4 MiB above its starting point after 15 seconds, down from 352.0 MiB. Both versions recorded 60 animation callbacks per second during fast scrolling with zero missing visible thumbnails. Callback timing does not establish physical display latency.
+
+The ten-pass automatic and six-pass software runs also checked opaque square tiles, full-size landscape and portrait image widths, arrow navigation and focus return after Escape. After 15 seconds the ten-pass automatic run measured 411.7 MiB and the six-pass software run measured 158.7 MiB. Both verified cleared canvases, rejected closed sessions and an unchanged ZIP fingerprint. Memory rose across intermediate closes in both runs.
+
+A 30-pass automatic run with 14 reopenings also verified both image dimensions and keyboard controls. WebView2 started at 219.9 MiB, peaked at 484.4 MiB after 20 passes and fell to 381.3 MiB after 26. After the final close it measured 392.5 MiB at the first sample, 273.4 MiB at 6 seconds and 271.6 MiB at 15 seconds. Steady scrolling had one 53.6 ms interval. Fast scrolling averaged 60 callbacks per second with two tiles still loading across 4,492 visible tile observations. These samples show delayed memory reclamation. Repeat with varied photos, high display scaling and integrated graphics before drawing conclusions about a steady limit.
+
 ## Archive opening and first page
 
 Use the same synthetic Windows debug host and fixture generator on both revisions. The first three runs reconnect a saved profile. The last one reserves a fresh import, verifies the full source fingerprint, checks all inventory counts and the 5,000-row preview limit, then opens the gallery on the returned connection.
