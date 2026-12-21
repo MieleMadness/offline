@@ -1,5 +1,5 @@
 import {afterEach, expect, it, vi} from "vitest";
-import {drawThumbnail,thumbnailDimensions,thumbnailQueue,thumbnailVisible} from "./thumbnails";
+import {drawThumbnail,thumbnailCrop,thumbnailDimensions,thumbnailQueue,thumbnailVisible} from "./thumbnails";
 
 afterEach(()=>vi.unstubAllGlobals());
 
@@ -37,7 +37,7 @@ it("closes temporary bitmaps on draw, stale profile and unavailable canvas",asyn
   const response={mime:"image/jpeg",data:"YWJj"};
   await drawThumbnail(response,canvas,()=>true);
   expect(drawImage).toHaveBeenCalledWith(expect.anything(),0,0,256,512);
-  await drawThumbnail(response,canvas,()=>false);
+  await drawThumbnail(response,canvas,vi.fn().mockReturnValueOnce(true).mockReturnValue(false),220);
   await expect(drawThumbnail(response,{getContext:()=>null} as unknown as HTMLCanvasElement,()=>true)).rejects.toThrow();
   expect(drawImage).toHaveBeenCalledTimes(1);
   expect(close).toHaveBeenCalledTimes(3);
@@ -65,4 +65,33 @@ it("prioritizes cards inside the scrolling panel over adjacent preloads",()=>{
   expect(thumbnailVisible({top:599,bottom:800},panel,820)).toBe(true);
   expect(thumbnailVisible({top:600,bottom:800},undefined,820)).toBe(true);
   expect(thumbnailVisible({top:100,bottom:450},panel,90)).toBe(false);
+});
+
+it("uses the centered square for gallery tiles without enlarging small previews",()=>{
+  expect(thumbnailCrop(512,384,210)).toEqual({x:64,y:0,side:384,edge:256});
+  expect(thumbnailCrop(384,512,310.5)).toEqual({x:0,y:64,side:384,edge:311});
+  expect(thumbnailCrop(321,240,350)).toEqual({x:40.5,y:0,side:240,edge:240});
+  expect(thumbnailCrop(2048,2048,768).edge).toBe(512);
+  expect(()=>thumbnailCrop(6000,6000,120)).toThrow();
+});
+
+it("draws the visible gallery pixels and preserves rectangular and full-resolution source data",async()=>{
+  const close=vi.fn(), drawImage=vi.fn();
+  const bitmap={width:512,height:288,close};
+  const create=vi.fn(async()=>bitmap);
+  vi.stubGlobal("createImageBitmap",create);
+  const getContext=vi.fn(()=>({drawImage}));
+  const canvas={getContext} as unknown as HTMLCanvasElement;
+  const source={mime:"image/jpeg",data:"YWJj"};
+  await drawThumbnail(source,canvas,()=>true,200);
+  expect(getContext).toHaveBeenCalledWith("2d",{willReadFrequently:true});
+  expect(drawImage).toHaveBeenCalledWith(bitmap,112,0,288,288,0,0,256,256);
+  expect([canvas.width,canvas.height]).toEqual([256,256]);
+  await drawThumbnail(source,canvas,()=>true);
+  expect(drawImage).toHaveBeenLastCalledWith(bitmap,0,0,512,288);
+  expect([canvas.width,canvas.height]).toEqual([512,288]);
+  await drawThumbnail(source,canvas,()=>false,200);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(source.data).toBe("YWJj");
 });

@@ -256,7 +256,7 @@ function Gallery({report, query, sourceToken, onConnect, busy, sourceSha256,
             disabled={!sourceToken || !current}
             aria-label={"View archived photo " + fileName(entry.path) + " full size"}
             onClick={() => openPhoto(index)}>
-            <ArchivePhoto sourceToken={sourceToken} member={entry.path} zipIndex={entry.zipIndex}
+            <ArchivePhoto galleryTile sourceToken={sourceToken} member={entry.path} zipIndex={entry.zipIndex}
               caption={fileName(entry.path)}/>
           </button>
         </article>)}

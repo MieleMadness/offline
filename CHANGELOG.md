@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.73.0 · Lower gallery memory use (unreleased)
+
+- Draw only the centered area visible in square gallery tiles and request software-backed canvases for these thumbnails. Keep full-size images and rectangular previews unchanged.
+- Track WebView2, renderer and GPU process memory through repeated gallery closures. Add synthetic Windows checks for full-size viewing and keyboard focus.
+- In the matched six-pass test with 100,000 synthetic photos, [WebView2 private memory](docs/ACCEPTANCE.md#gallery-memory-after-close) fell from 566 to 371 MiB at 15 seconds after close. Longer sessions still need testing.
+
 ## v0.72.0 · Faster archive opening and gallery indexing (unreleased)
 
 - Verify the complete source with Windows SHA-256 when available, retaining the portable fallback and cancellation checks.

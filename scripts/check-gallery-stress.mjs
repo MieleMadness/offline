@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // visibility, scheduling, image decode and canvas disposal.
 export async function stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command}) {
   const [count,passes,reopenEvery=0]=process.env.OFFLINE_GALLERY_STRESS.split(',').map(Number);
-  assert.ok([50000,100000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=10);
+  assert.ok([50000,100000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=30);
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const mark=async label=>{
     const h=await command('Runtime.getHeapUsage',{});
@@ -28,7 +28,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     export function mount(token,entries){
       old=rows();
       host.scrollTop=0;
-      app.render(entries.map(row=><ArchivePhoto key={row.zipIndex} sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>));
+      app.render(entries.map(row=><ArchivePhoto galleryTile key={row.zipIndex} sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>));
     }
     export function move(row){host.scrollTop=row*210;}
     export function state(){
@@ -47,7 +47,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       app.render(<div className="soc-photo-grid" style={{gridTemplateColumns:"repeat(4,minmax(0,1fr))"}}>
         {entries.map(row=><article className="soc-photo-card" key={row.zipIndex}>
           <button type="button" className="soc-photo-open">
-            <ArchivePhoto sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>
+            <ArchivePhoto galleryTile sourceToken={token} member={row.path} zipIndex={row.zipIndex}/>
           </button>
         </article>)}
       </div>);
@@ -61,7 +61,12 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       return host.scrollTop===0 && cards.length===24 && host.querySelector(".soc-photo-grid")!==null &&
         cards.every(c=>c.parentElement.getBoundingClientRect().top>=host.clientHeight || (!c.hidden && c.width>0));
     }
-    export function dispose(){old=rows();app.unmount();host.remove();return state()}
+    export function dispose(){
+      old=rows();app.unmount();host.remove();
+      const final=state();
+      old=[];
+      return final;
+    }
   `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ScrollQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
   await evaluate(ui.outputFiles[0].text+';true');
   await mark('Before open');
@@ -248,16 +253,83 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     const {runFrames}=await import('./gallery-frames.mjs');
     const {entries}=await page(count-24);
     await runFrames({evaluate,entries,token});
+    if(process.env.OFFLINE_GALLERY_VIEWER==='1'){
+      const tiles=await evaluate(`Array.from(document.querySelectorAll('#frame-panel canvas:not([hidden])')).filter(c=>c.width).map(c=>{
+        const ctx=c.getContext('2d');
+        return [c.width,c.height,ctx.getImageData(c.width/2,c.height/2,1,1).data[3]];
+      })`);
+      assert.ok(tiles.length>0 && tiles.every(([w,h,a])=>w===h && w<=512 && a===255),'expected opaque square gallery tiles');
+    }
   }
   assert.deepEqual(await evaluate('ScrollQA.dispose()'),[0,0,false,true]);
+  if(process.env.OFFLINE_GALLERY_VIEWER==='1') await checkViewer({build,root,evaluate,token,entries:first.entries.slice(0,2)});
   await invoke('end_photo_gallery',{sessionId});
   await assert.rejects(page(0),/no longer open/);
   await pause(1200);
   await mark('After gallery');
+  if(process.env.OFFLINE_GALLERY_CLOSE==='1'){
+    await pause(4100);
+    await mark('Gallery closed 6s');
+    await pause(8300);
+    await mark('Gallery closed 15s');
+  }
   await invoke('close_media_source',{token});
   await assert.rejects(invoke('read_archive_image',{token,index:last.zipIndex,member:last.path,thumbnail:true}),/closed/);
   await pause(1500);
   await mark('After source');
   assert.equal(await fingerprint(),expected);
   console.error('Gallery stress passed');
+}
+
+// Exercise the production viewer after scrolling. Leave this opt-in so the
+// matched close measurements exclude full-size image decoding.
+async function checkViewer({build,root,evaluate,token,entries}){
+  const ui=await build({stdin:{resolveDir:root,loader:'tsx',contents:`
+    import {createRoot} from 'react-dom/client';
+    import {useState} from 'react';
+    import PhotoViewer from './src/components/PhotoViewer';
+    const host=document.createElement('div');
+    document.body.appendChild(host);
+    const app=createRoot(host);
+    function Test({token,entries}){
+      const [index,setIndex]=useState(null);
+      return <>
+        <button id="qa-open" onClick={()=>setIndex(0)}>Open still</button>
+        {index!==null && <PhotoViewer sourceToken={token} entry={entries[index]} index={index}
+          total={entries.length} loading={false} onClose={()=>setIndex(null)}
+          onNavigate={delta=>setIndex(i=>i+delta)}/>}
+      </>;
+    }
+    export function start(token,entries){app.render(<Test token={token} entries={entries}/>);}
+    export function dispose(){app.unmount();host.remove();}
+  `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ViewerQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
+  await evaluate(ui.outputFiles[0].text+';true');
+  const waitFor=async(expression)=>{
+    for(let i=0;i<150;i++){
+      if(await evaluate(expression))return;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    throw Error('Viewer state did not settle: '+expression);
+  };
+  const key=name=>evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}',bubbles:true,cancelable:true}))`);
+  await evaluate(`ViewerQA.start(${JSON.stringify(token)},${JSON.stringify(entries)});true`);
+  try{
+    await waitFor('!!document.getElementById("qa-open")');
+    await evaluate('document.getElementById("qa-open").focus();document.getElementById("qa-open").click();true');
+    await waitFor('document.activeElement.classList.contains("soc-viewer-close")');
+    const image=(width,height)=>waitFor(`(()=>{
+      const img=document.querySelector(".soc-viewer-image img");
+      return img?.naturalWidth===${width} && img.naturalHeight===${height};
+    })()`);
+    await image(320,240);
+    await key('ArrowRight');
+    await image(720,1280);
+    await key('ArrowLeft');
+    await image(320,240);
+    await key('Escape');
+    await waitFor('document.activeElement.id==="qa-open" && !document.querySelector(".soc-viewer-close")');
+    console.error('Full-size dimensions, navigation and focus passed');
+  }finally{
+    await evaluate('ViewerQA.dispose();true');
+  }
 }

@@ -2,8 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [ValidateSet(50000,100000)][int]$Count=100000,
-    [ValidateRange(1,10)][int]$Passes=3,
-    [ValidateRange(0,10)][int]$ReopenEvery=0,
+    [ValidateRange(1,30)][int]$Passes=3,
+    [ValidateRange(0,30)][int]$ReopenEvery=0,
     [switch]$LongPaths,
     [switch]$BeyondBudget,
     [switch]$UniquePaths,
@@ -14,6 +14,8 @@ param(
     [switch]$TrackPadding,
     [ValidateRange(0,16383)][int]$ExtraMovies=0,
     [switch]$ImportFirst,
+    [switch]$MeasureClose,
+    [switch]$CheckViewer,
     [switch]$StartupOnly,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -46,6 +48,8 @@ $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
 $prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
 $env:OFFLINE_GALLERY_IMPORT=if ($ImportFirst) { '1' } else { '0' }
+$env:OFFLINE_GALLERY_VIEWER=if ($CheckViewer) { '1' } else { '0' }
+$env:OFFLINE_GALLERY_CLOSE=if ($MeasureClose) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_STARTUP=if ($StartupOnly) { '1' } else { '0' }
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
@@ -125,7 +129,7 @@ try {
         while (!$owned.WaitForExit(200)) {
             if ($timer.Elapsed.TotalSeconds -gt 600) { throw 'Gallery benchmark timeout' }
             if ($timer.ElapsedMilliseconds -ge $nextRefresh) {
-                $all=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -Property ProcessId,ParentProcessId
+                $all=Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -Property ProcessId,ParentProcessId,CommandLine
                 $parents=@($owned.Id)
                 foreach($depth in 1..4) {
                     $parents=@($all | Where-Object { $parents -contains $_.ParentProcessId } | Select-Object -ExpandProperty ProcessId)
@@ -133,14 +137,26 @@ try {
                     if ($depth -eq 1) { $webIds=@() }
                     $webIds+=$parents
                 }
+                $roles=@{}
+                foreach ($child in $all) {
+                    if ($child.ProcessId -in $webIds -and $child.CommandLine -match '--type=(renderer|gpu-process)\b') {
+                        $roles[[int]$child.ProcessId]=$Matches[1]
+                    }
+                }
                 $nextRefresh=$timer.ElapsedMilliseconds+1500
             }
             $owned.Refresh()
             if ($owned.HasExited) { break }
             $native=$owned.PrivateMemorySize64
             $web=0L
+            $renderer=0L
+            $gpu=0L
             if ($webIds.Count) {
-                foreach($p in Get-Process -Id $webIds -ErrorAction SilentlyContinue) { $web+=$p.PrivateMemorySize64 }
+                foreach($p in Get-Process -Id $webIds -ErrorAction SilentlyContinue) {
+                    $web+=$p.PrivateMemorySize64
+                    if ($roles[$p.Id] -eq 'renderer') { $renderer+=$p.PrivateMemorySize64 }
+                    if ($roles[$p.Id] -eq 'gpu-process') { $gpu+=$p.PrivateMemorySize64 }
+                }
             }
             $peak=[Math]::Max($peak,$native)
             $webPeak=[Math]::Max($webPeak,$web)
@@ -176,7 +192,7 @@ try {
                     } else { Write-Output 'No WebView 3D engine counters found' }
                 }
                 $last=$phase
-                Write-Output "$phase nativePrivate=$native webPrivate=$web"
+                Write-Output "$phase nativePrivate=$native webPrivate=$web rendererPrivate=$renderer gpuPrivate=$gpu"
             }
         }
         $owned.WaitForExit()

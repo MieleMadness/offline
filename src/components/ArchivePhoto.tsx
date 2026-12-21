@@ -9,16 +9,16 @@ import { fileName } from "../archive";
 
 /** The active Library owns the verified ZIP token. Source paths and decoded images never persist. */
 interface PhotoProps {
-  sourceToken: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean;
+  sourceToken: string | null; member: string; caption?: string; compact?: boolean; fullSize?: boolean; galleryTile?: boolean;
   onMotion?: () => void; zipIndex?: number; onSettled?: () => void;
 }
 
 export function ArchivePhoto(props: PhotoProps) {
   // Never paint the preceding source's decoded pixels while effects are switching.
-  return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex, props.fullSize])} {...props}/>;
+  return <PhotoFrame key={JSON.stringify([props.sourceToken, props.member, props.zipIndex, props.fullSize, props.galleryTile])} {...props}/>;
 }
 
-function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, zipIndex, onSettled, onMotion }: PhotoProps) {
+function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = false, galleryTile = false, zipIndex, onSettled, onMotion }: PhotoProps) {
   const label=caption ?? "Archived photo: "+fileName(member);
   const canvas=useRef<HTMLCanvasElement>(null);
   const node = useRef<HTMLDivElement>(null);
@@ -42,7 +42,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
 
     // Each trip through the viewport has its own lifetime. A late ZIP read
     // from the previous visit must never draw over a newly mounted card.
-    function start() {
+    function start(squarePixels?:number) {
       let active=true;
       const fetchImage=async()=>{
         if (!active) return;
@@ -52,7 +52,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
             token, member, index:zipIndex??null, thumbnail:!!surface,
           });
           if (!active) return;
-          if (surface) await drawThumbnail(response,surface,()=>active);
+          if (surface) await drawThumbnail(response,surface,()=>active,squarePixels);
           else setUrl(imageDataUrl(response));
           if (active) {
             const path=motionFor(member,response.motion,response.assetMatch);
@@ -84,8 +84,12 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
     let disposed=false;
     const observer=new IntersectionObserver(records=>{
       if (disposed) return;
-      if (records.at(-1)?.isIntersecting) {
-        stop??=start();
+      const record=records.at(-1);
+      if (record?.isIntersecting) {
+        // Use the observer snapshot so decoding never forces another layout.
+        const {width,height}=record.boundingClientRect;
+        const pixels=galleryTile && Math.abs(width-height)<1 ? width*window.devicePixelRatio : undefined;
+        stop??=start(pixels);
       } else if (stop) {
         stop();
         stop=undefined;
@@ -98,7 +102,7 @@ function PhotoFrame({ sourceToken, member, caption, compact = false, fullSize = 
       observer.disconnect();
       stop?.();
     };
-  }, [sourceToken, member, zipIndex]);
+  }, [sourceToken, member, zipIndex, galleryTile]);
 
   useEffect(() => {
     if (status === "failed") onSettled?.();
