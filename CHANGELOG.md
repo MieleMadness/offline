@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU vision graph initialization
+
+- Pin shared library 0.1.18. Load 65 vision constants together and share one external range across 113 projections. Report median, sample standard deviation and slowest vision graph startup in the Windows comparison script.
+
 ## Unreleased · CPU text graph initialization
 
 - Pin shared library 0.1.17. Reduce the number of external tensors the text model opens at startup. Report median, standard deviation and slowest text graph initialization in the Windows benchmark reader.

@@ -126,6 +126,7 @@ function summarize(files) {
     const metric = key => runs.map(r => r.startup[key]);
     const setup = runs.map(r => r.load - r.verification);
     const text = metric("text");
+    const vision = metric("vision");
     summary.startup = {
       setupMeanSeconds: mean(setup),
       setupSampleSDSeconds: Math.sqrt(variance(setup)),
@@ -135,7 +136,10 @@ function summarize(files) {
       textGraphMedianSeconds: median(text),
       textGraphSampleSDSeconds: Math.sqrt(variance(text)),
       slowestTextGraphSeconds: Math.max(...text),
-      visionGraphMeanSeconds: mean(metric("vision")),
+      visionGraphMeanSeconds: mean(vision),
+      visionGraphMedianSeconds: median(vision),
+      visionGraphSampleSDSeconds: Math.sqrt(variance(vision)),
+      slowestVisionGraphSeconds: Math.max(...vision),
       environmentMeanSeconds: mean(metric("environment")),
       cpuSeconds: mean(metric("cpu")),
       activeProcessors: mean(metric("active")),

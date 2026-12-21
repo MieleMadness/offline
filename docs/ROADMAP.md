@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 20, 2026 · [CPU vision graph initialization](NATIVE_PHOTO_ADAPTER.md)
+
+The streamed CPU vision model now reads 65 constants together and shares one external range across 113 projections. Across 32 isolated starts on one Windows PC with eight and ten competing tasks, mean vision initialization fell 79% and 84%. Total model load fell 13% and 21%, and startup CPU time fell 24% and 27%. Peak working set at readiness rose about 1 MiB. Across 16 full searches, mean first search time changed by less than 0.5%, CPU utilization held near the previous level and peak working set fell 2–4 MiB. The slowest complete searches took longer. Cross-device and installed acceptance remain open.
+
 ## December 20, 2026 · [CPU text graph initialization](NATIVE_PHOTO_ADAPTER.md)
 
 The shared CPU text graph now reads its small constants together and shares one external range for the 146 projection matrices. In 32 fresh model starts on one Windows PC, mean text initialization fell 83% at both eight and ten competing tasks. Total model load fell 15–16%, startup CPU time fell 26% and peak working set at readiness stayed near 236 MiB. In 12 full desktop searches, CPU time per search was similar and peak working set stayed within about 2 MiB of the previous build. Average CPU utilization during the shorter first searches rose by 1.8 and 0.3 percentage points respectively. Cross-device timing and installed acceptance remain open.

@@ -103,7 +103,7 @@ test("compare isolated startup with overlapping graph and tokenizer times", t =>
     "phase load " + seconds * 1000000 + " us",
     "startup profile " + JSON.stringify({
       bundle_verification_ms: 500, environment_ms: 50, text_graph_ms: seconds * 1000 - 1000,
-      vision_graph_ms: 900, tokenizer_ms: seconds * 1000 - 600,
+      vision_graph_ms: seconds * 500, tokenizer_ms: seconds * 1000 - 600,
     }),
     "after startup release working set 2048 private 1024 peak working set 4194304 bytes",
     "test result: ok. 1 passed",
@@ -123,6 +123,11 @@ test("compare isolated startup with overlapping graph and tokenizer times", t =>
   assert.equal(previous.startup.textGraphSampleSDSeconds, Math.sqrt(2));
   assert.equal(previous.startup.slowestTextGraphSeconds, 3);
   assert.equal(updated.startup.textGraphSampleSDSeconds, 0);
+  assert.equal(previous.startup.visionGraphMeanSeconds, 1.5);
+  assert.equal(previous.startup.visionGraphMedianSeconds, 1.5);
+  assert.equal(previous.startup.visionGraphSampleSDSeconds, Math.sqrt(0.5));
+  assert.equal(previous.startup.slowestVisionGraphSeconds, 2);
+  assert.equal(updated.startup.visionGraphSampleSDSeconds, 0);
   assert.equal(previous.startup.activeProcessors, 0.75);
   assert.equal(previous.meanPrivateAfterReleaseMiB, 1024 / 2 ** 20);
   assert.equal(previous.startup.meanPeakCommitMiB, 8);
@@ -134,6 +139,8 @@ test("compare isolated startup with overlapping graph and tokenizer times", t =>
     samples[3].replace("startup CPU", "missing"),
     samples[3].replace("tokenizer_ms", "missing"),
     samples[3].replace("text_graph_ms", "missing"),
+    samples[3].replace("vision_graph_ms", "missing"),
+    samples[3].replace('"vision_graph_ms":1000', '"vision_graph_ms":1500'),
     samples[3].replace('"text_graph_ms":1000', '"text_graph_ms":1500'),
     samples[3].replace("1400", "4900"),
     samples[3].replace("500000 us", "400000 us"),
