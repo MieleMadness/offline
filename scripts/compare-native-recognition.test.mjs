@@ -118,6 +118,10 @@ test("compare isolated startup with overlapping graph and tokenizer times", t =>
   assert.equal(previous.modelLoadSampleSDSeconds, Math.sqrt(2));
   assert.equal(previous.startup.setupMeanSeconds, 2.5);
   assert.equal(previous.startup.tokenizerMeanSeconds, 2.4);
+  assert.equal(previous.startup.tokenizerMedianSeconds, 2.4);
+  assert.equal(previous.startup.tokenizerSampleSDSeconds, Math.sqrt(2));
+  assert.equal(previous.startup.slowestTokenizerSeconds, 3.4);
+  assert.equal(updated.startup.tokenizerMedianSeconds, 1.4);
   assert.equal(previous.startup.textGraphMeanSeconds, 2);
   assert.equal(previous.startup.textGraphMedianSeconds, 2);
   assert.equal(previous.startup.textGraphSampleSDSeconds, Math.sqrt(2));

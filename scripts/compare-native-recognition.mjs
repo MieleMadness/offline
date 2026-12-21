@@ -125,13 +125,16 @@ function summarize(files) {
   if (runs.every(r => r.startup)) {
     const metric = key => runs.map(r => r.startup[key]);
     const setup = runs.map(r => r.load - r.verification);
+    const tokenizer = metric("tokenizer");
     const text = metric("text");
     const vision = metric("vision");
     summary.startup = {
       setupMeanSeconds: mean(setup),
       setupSampleSDSeconds: Math.sqrt(variance(setup)),
-      tokenizerMeanSeconds: mean(metric("tokenizer")),
-      tokenizerSampleSDSeconds: Math.sqrt(variance(metric("tokenizer"))),
+      tokenizerMeanSeconds: mean(tokenizer),
+      tokenizerMedianSeconds: median(tokenizer),
+      tokenizerSampleSDSeconds: Math.sqrt(variance(tokenizer)),
+      slowestTokenizerSeconds: Math.max(...tokenizer),
       textGraphMeanSeconds: mean(text),
       textGraphMedianSeconds: median(text),
       textGraphSampleSDSeconds: Math.sqrt(variance(text)),

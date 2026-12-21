@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased · CPU tokenizer initialization
+
+- Pin shared library 0.1.19. Parse merge pairs directly from the verified tokenizer bytes and release the input before building the lookup tables. Report median and slowest tokenizer initialization in the Windows comparison script.
+
 ## Unreleased · CPU vision graph initialization
 
 - Pin shared library 0.1.18. Load 65 vision constants together and share one external range across 113 projections. Report median, sample standard deviation and slowest vision graph startup in the Windows comparison script.
