@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'vitest';
-import {summarize} from './gallery-frames.mjs';
+import {combineSamples,summarize} from './gallery-frames.mjs';
 
 test('weights callbacks by total elapsed time and uses the idle refresh budget',()=>{
   const samples={gaps:[60,10,10,20],visible:32,missing:3,partial:2,peak:12};
@@ -17,4 +17,12 @@ test('refuses empty, stalled and invalid measurements',()=>{
     assert.throws(()=>summarize({gaps,visible:4}));
   }
   assert.throws(()=>summarize({gaps:[10],visible:0}));
+});
+
+test('keeps late tiles and the highest canvas count across fast reversals',()=>{
+  const a={gaps:[16,18],missing:2,partial:1,visible:21,peak:16};
+  const b={gaps:[20],missing:1,partial:1,visible:13,peak:20};
+  assert.deepEqual(combineSamples([a,b]),{
+    gaps:[16,18,20],missing:3,partial:2,visible:34,peak:20,
+  });
 });

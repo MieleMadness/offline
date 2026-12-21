@@ -9,7 +9,7 @@ export async function probe(){
     requestAnimationFrame(next);
     setTimeout(()=>resolve(n),1000);
   });
-  return {renderer,ticks,visibility:document.visibilityState,width:innerWidth,height:innerHeight};
+  return {renderer,ticks,scale:devicePixelRatio,visibility:document.visibilityState,width:innerWidth,height:innerHeight};
 }
 
 // Evaluated inside the isolated WebView. Read geometry once per run so
@@ -73,7 +73,21 @@ export function summarize({gaps,missing,visible,partial,peak},budget){
   };
 }
 
+export function combineSamples(runs){
+  const total={gaps:[],missing:0,visible:0,partial:0,peak:0};
+  for(const run of runs){
+    total.gaps.push(...run.gaps);
+    total.missing+=run.missing;
+    total.visible+=run.visible;
+    total.partial+=run.partial;
+    total.peak=Math.max(total.peak,run.peak);
+  }
+  return total;
+}
+
 export async function runFrames({evaluate,entries,token}){
+  const delay=Number(process.env.OFFLINE_READ_DELAY_MS||0);
+  await evaluate(`window.galleryProbe={reads:0,delay:${delay}};true`);
   await evaluate(`ScrollQA.expand(${JSON.stringify(token)},${JSON.stringify(entries)});true`);
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   for(let i=0;i<100 && !await evaluate('ScrollQA.ready()');i++) await wait(100);
@@ -87,14 +101,28 @@ export async function runFrames({evaluate,entries,token}){
     throw Error('Expected bounded offscreen preloading in the gallery panel');
   if(!base.p50ms || base.intervals<10) throw Error('Insufficient idle callbacks');
   console.error('Idle',idle.width,idle.height,'range',idle.range,JSON.stringify(base));
+  if(!await evaluate('window.galleryProbe.reads')) throw Error('Thumbnail probe inactive');
   console.error('Frames begin');
   await wait(1200);
+  const extended=process.env.OFFLINE_EXTENDED_SCROLL==='1';
   for(const [name,cycles] of [['steady',3],['fast',9]]){
-    const result=await run(6000,cycles);
-    if(result.furthest<result.range*.85) throw Error('Insufficient scroll travel');
-    console.error('Frames',name,JSON.stringify(summarize(result,base.p50ms)));
+    // Keep each call below the host's 30 s command deadline. No settling
+    // delay between fast runs, and require full travel in every batch.
+    await evaluate('window.galleryProbe.reads=0');
+    const runs=[];
+    for(let i=0;i<(extended && name==='fast'?5:1);i++){
+      const result=await run(6000,cycles);
+      if(result.furthest<result.range*.85) throw Error('Insufficient scroll travel');
+      runs.push(result);
+    }
+    const reads=await evaluate('window.galleryProbe.reads');
+    const stats=summarize(combineSamples(runs),base.p50ms);
+    console.error('Frames',name,JSON.stringify({...stats,reads,delay}));
+    if(process.env.OFFLINE_REQUIRE_READY==='1' && stats.missing)
+      throw Error(name+' scrolling had '+stats.missing+' late tile observations');
   }
-  await wait(500);
+  // Allow the 400 ms reversal window plus time for observer delivery.
+  await wait(600);
   if(!await evaluate('ScrollQA.released()')) throw Error('Distant cards retained canvas pixels');
   if(!await evaluate('ScrollQA.ready()')) throw Error('Final viewport did not recover');
   console.error('Frames end');

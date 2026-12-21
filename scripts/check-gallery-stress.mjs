@@ -16,7 +16,25 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     const {probe}=await import('./gallery-frames.mjs');
     console.error('Frame mode',mode,JSON.stringify(await evaluate('('+probe.toString()+')()')));
   }
-  const ui=await build({stdin:{resolveDir:root,loader:'tsx',contents:`
+  // Delay delivery only in the synthetic card bundle. Keep the real ZIP
+  // read and the two production queue slots in the measured path.
+  const thumbnailProbe={name:'thumbnail-probe',setup(builder){
+    builder.onResolve({filter:/^@tauri-apps\/api\/core$/},args=>{
+      if(args.importer.endsWith('ArchivePhoto.tsx')) return {path:'thumbnail-probe',namespace:'qa'};
+    });
+    builder.onLoad({filter:/^thumbnail-probe$/,namespace:'qa'},()=>({resolveDir:root,contents:`
+      import {invoke as native} from '@tauri-apps/api/core';
+      export async function invoke(cmd,args){
+        const probe=window.galleryProbe;
+        if(!probe || cmd!=='read_archive_image' || !args.thumbnail) return native(cmd,args);
+        probe.reads++;
+        const response=await native(cmd,args);
+        if(probe.delay) await new Promise(resolve=>setTimeout(resolve,probe.delay));
+        return response;
+      }
+    `}));
+  }};
+  const ui=await build({plugins:[thumbnailProbe],stdin:{resolveDir:root,loader:'tsx',contents:`
     import {createRoot} from "react-dom/client";
     import {ArchivePhoto} from "./src/components/ArchivePhoto";
     const host=document.createElement("div");

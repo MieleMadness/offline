@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.74.0 · Faster gallery scrolling (unreleased)
+
+- Start loading gallery rows earlier and reuse completed thumbnails on quick direction changes. Keep the two-read limit and release pending work when a tile moves away.
+- Add [extended scrolling checks](docs/ACCEPTANCE.md#extended-fast-scrolling) with 72 varied synthetic photos, simulated read delays, display scaling and an optional failure on any late visible tile.
+- In a matched Windows test with 30 ms of added delay, fast scrolling across 45 round trips needed four thumbnail requests, down from 720. All 24 tiles on the current page can briefly stay ready.
+
 ## v0.73.0 · Lower gallery memory use (unreleased)
 
 - Draw only the centered area visible in square gallery tiles and request software-backed canvases for these thumbnails. Keep full-size images and rectangular previews unchanged.
