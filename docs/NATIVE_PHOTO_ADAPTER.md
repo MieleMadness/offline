@@ -1,5 +1,83 @@
 # Offline native photo search adapter
 
+## December 21, 2026 · Repeated restarts under CPU load
+
+A new Windows CPU check runs synthetic ZIP cancellation, source switching, seven consecutive restarts and full desktop vector comparisons. Across three loaded runs all 21 consecutive restarts recovered and all 24 search passes matched the Open Photo reference. The slowest repeated interruption took 159.51 ms and the slowest return to image processing took 1.11 s. One verification took 30.02 s, including 29.38 s outside the timed reads and hash updates. The cause remains open. These are measurements on one PC with the same worker. Cross-device and installed acceptance remain open.
+
+### What the desktop check measures
+
+The Offline command `scripts/test-native-desktop.ps1` runs the existing release test worker against the eight-photo Open Photo reference. The worker verifies the model, generated files, decoded orientation and RGB hashes. A full pass compares one query and eight 512-component image vectors with the reference at a tolerance of 1e-5. Seven repeat passes check every image again with a different query. The worker must load just once, encode each image once, release the model and reject requests after closing. The test uses a two-second idle timeout. The application still uses five minutes.
+
+The single interruption test checks stale tickets, a retry, a source switch and the ranking from the replacement archive. The consecutive restart test runs on a separate process and keeps the same archive open. Six requests stop after delays of 40, 125, 250, 500, 250 and 125 ms during vision. A seventh interrupts the image-text calculation. The test checks the final vector, a cached repeat and one model load. Each run reports all seven pairs of timings. Stop ends when the worker observes the interrupted calculation. Retry ends when replacement vision begins. Both start from the same cancellation request.
+
+`ticketMs` measures the worst time from stopping an active ZIP member read to accepting the replacement ticket in a synthetic 60,008-entry archive. `stopMs` and `retryMs` take the worst graph and replacement times across the single stop and seven repeated stops. `pollMaxMs` is the longest poll during the single interruption and switch test. These measure separate events. None measures UI rendering.
+
+`cpuMs` measures worker CPU time on the first full search. `cpuPercent` divides it by elapsed time and the available processor count. `peakWorkingMiB` is the full search process high-water mark. `peakPrivateMiB` is the highest private commit sample across all four processes. Sampling at a nominal 100 ms can miss spikes. `retainedPrivateMiB` is private commit in the full search process five seconds after release. The memory counters overlap.
+
+### Local inputs
+
+All trials ran serially on one Windows PC with 12 logical processors and four automatic CPU inference threads. We used the existing worker from Offline `f90723c27f9e5719d278f228c4b1aef337dae429`, shared package 0.1.20 pinned to Open Photo `3d227eb6781a56c8c1c969996449040a20dd2035`, and the original generated batch through 25 MP. The sampler starts each process after every competing task has hashed a 1 MiB buffer. Filesystem caches, power state and other system activity were uncontrolled. No resource ceilings were supplied.
+
+- Test worker SHA-256 `DAAD3AA60917852BE239580E60ED1EC820484052FD885088DC0298CDE226ACC9`
+- Open Photo reference SHA-256 `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`
+
+### Results in execution order
+
+All 12 member interruptions, three source switches and 21 consecutive restarts passed. All three first searches and 21 repeat searches matched with a maximum absolute vector difference of 1.20 × 10⁻⁷ or less. A separate seven-restart test with no added load took 2.28–28.76 ms to stop and 263.58–346.34 ms to resume vision.
+
+| Competing tasks | Eight | Ten | Eight, repeat |
+| --- | ---: | ---: | ---: |
+| Longest member read drain (ms) | 7.01 | 20.64 | 3.25 |
+| Slowest replacement ticket (ms) | 110.78 | 92.16 | 56.41 |
+| Single stop (ms) | 18.69 | 17.23 | 14.41 |
+| Single retry to vision (ms) | 583.8 | 556.6 | 405.0 |
+| Slowest stop of seven (ms) | 159.51 | 155.59 | 32.04 |
+| Slowest retry of seven (ms) | 1106.0 | 836.8 | 426.0 |
+| Longest switch test poll (ms) | 0.1625 | 0.0312 | 0.1182 |
+| Archive switch to ranked result (s) | 12.21 | 11.12 | 7.21 |
+| First full search (s) | 76.17 | 83.47 | 52.54 |
+| Slowest repeat search (ms) | 273.9 | 245.2 | 138.7 |
+| First search CPU (s) | 152.52 | 154.80 | 150.27 |
+| First search CPU utilization | 16.7% | 15.5% | 23.8% |
+| Peak working set (MiB) | 588.2 | 589.1 | 590.3 |
+| Sampled peak private (MiB) | 332.1 | 334.1 | 335.3 |
+| Private after release (MiB) | 21.2 | 20.4 | 20.4 |
+
+Single-stop trials missed the longer delays during repeated cancellations. Even the same eight-task workload varied substantially between trials. The first search took 23.63 s less on the repeat while worker CPU time fell only 2.25 s. The runs used the same executable throughout. They establish neither a change in search speed nor a performance budget.
+
+### A long delay during verification
+
+In the first eight-task restart process, loading took 32.364 s. Verification accounted for 30.019 s, with 222 ms in reads, 419 ms updating hashes and 29.378 s elsewhere. The longest read took 30.35 ms. The delay preceded the restart requests. The first report retained only the aggregate breakdown. It cannot pinpoint a file, system call or cause, or establish whether this was the same problem as the earlier 7.47 s delay.
+
+For the ten-task run we added `outsideFilesMs` for work outside individual file timers and `maxFileOtherMs` for the largest remaining time in any one file. `maxFileOtherIndex` is the zero-based manifest position, using the first in case of ties. These times are part of `otherMs`. They can include directory and metadata checks, open and close, cancellation callbacks, copying and scheduling delays. All three ten-task verifications took 850–1,005 ms.
+
+The final sampler also measures the longest gap between its own samples in each process. Six isolated starts at eight tasks took 1.243–1.982 s. Verification took 519–741 ms and the longest sampling intervals were 139–155 ms. On the last full check the gaps peaked at 126 ms for archive cancellation, 142 ms for switching, 350 ms for restarts and 147 ms for searches. This measures sampler cadence. It cannot establish the duration of a particular worker pause. The verification stall did not recur in those follow-ups.
+
+### Validation and remaining work
+
+Four Node tests cover the reader, resource ceilings, command exit codes and rejection of incomplete or inconsistent evidence. A forced one-second timeout stopped the generated test worker. The final check ran end to end with eight competing tasks. The earlier runs used the same Rust worker with fewer sampler fields as described above. No runtime, model pin, index, desktop version or release gate changed. Check the next stall with the added timing breakdown and compare on additional Windows hardware. Installed application testing and resource acceptance remain separate.
+
+### Reproduce the Windows CPU check
+
+Use a trusted release **test worker** built from the adapter with diagnostics. Keep the matching runtime available. The standard app launcher cannot run these tests. The check does not compile, package, fetch models or write a report to disk.
+
+Use Open Photo's existing generated `desktop-batch-v1` fixture and the verified Gemma bundle. To make a fresh reference, set `OPENPHOTO_GEMMA_BUNDLE` to that bundle and `OP_VARIETY_DIR` to a new directory path outside the model. From the Open Photo source tree, run the ignored `ai_gemma::profile_tests::full_batch_archive_reference` library test with the existing locked, offline toolchain and shared build storage. It creates the eight encoded files and `reference.json`. Use the same reference for comparisons. A different reference hash identifies a different input even if the dimensions match.
+
+From Offline, with Node 22 and PowerShell available, set `OP_VARIETY_DIR` to the generated batch, `OFFLINE_TEST_GEMMA` to the verified bundle and `$worker` to the trusted test binary. Clear CPU policy overrides. Run the groups serially.
+
+```powershell
+$check = './scripts/test-native-desktop.ps1'
+& $check -TestBinary $worker
+& $check -TestBinary $worker -BackgroundWorkers 8
+& $check -TestBinary $worker -BackgroundWorkers 10
+```
+
+Each invocation runs four fresh processes with the same background task count. Archive cancellation, switching during inference, seven consecutive restarts and the full batch each use a new set of external tasks. For only the restart test, run `./scripts/measure-native-vision-memory.ps1 -CpuOnly -Cancellation Restart -TestBinary $worker -BackgroundWorkers 8`. The sampler allows 360 seconds per worker by default and 1,500 seconds for four-cycle tests. `-TimeoutSeconds` overrides the sampler timeout. The tests retain their own deadlines.
+
+The JSON report contains hashes of the test executable and the reference, CPU counts, timings, memory observations and maximum vector difference. It excludes raw logs, media names, model paths and machine identifiers. The hashes help compare inputs. They do not attest to the origin of a supplied executable. Check the revision separately.
+
+Optional `-Limits` accepts a PowerShell hashtable of positive numeric ceilings named exactly as in `metrics`. For example, `-Limits @{ stopMs = $approvedStopMs; retainedPrivateMiB = $approvedPrivateMiB }` applies two local thresholds. The command prints the measured report and fails if any limit is exceeded. Without supplied limits, `exceeded` is empty and no resource budget has been certified. Failed worker assertions, mixed policies, missing timings and invalid measurements fail the check. Test the reader with `node --test scripts/native-desktop-report.test.mjs`.
+
 ## December 21, 2026 · Stop during ZIP member reads and measure model verification
 
 Offline now checks Stop while reading a selected ZIP member, including while decompressing it. In 12 trials on a generated 60,008-entry ZIP, interrupted reads returned within 12.8 ms and a replacement scan produced a ticket within 106 ms. In the two tests with eight and ten competing tasks, active inference stopped in 24.9 and 25.2 ms. The replacement image calculations began in 458 and 435 ms. Seven separate restarts on one archive took 6.6–75.4 ms to interrupt and 404–609 ms to resume image calculations. All eight full searches and 56 repeat queries matched the reference within 1.2 × 10⁻⁷. First-search times were mixed and CPU time was slightly higher. The earlier 7.47 s verification delay did not recur. Shared library 0.1.20 adds diagnostic timings to help investigate future stalls. Cross-device and installed acceptance remain open.

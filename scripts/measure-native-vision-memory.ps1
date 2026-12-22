@@ -19,9 +19,12 @@ param(
     [switch]$PerImageArena,
     # Use a dynamic block base of two for four-thread CPU vision only.
     [switch]$LargerVisionBlocks,
-    # Test replacement searches during a ZIP read or active model inference.
-    [ValidateSet('Archive', 'Inference')]
-    [string]$Cancellation
+    # Interrupt a ZIP read, switch during inference, or restart seven times on the same ZIP.
+    [ValidateSet('Archive', 'Inference', 'Restart')]
+    [string]$Cancellation,
+    # Wall clock limit for the test process, excluding build and background setup.
+    [ValidateRange(1, 2147483647)]
+    [int]$TimeoutSeconds = 360
 )
 $ErrorActionPreference = 'Stop'
 if ($Cancellation -and (!$CpuOnly -or $StartupOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions)) {
@@ -38,6 +41,10 @@ if ($PerImageArena -and (!$CpuOnly -or $SwitchArchives -or $RepeatSessions)) {
 }
 if ($SwitchArchives -and $RepeatSessions) {
     throw 'Choose one of -SwitchArchives or -RepeatSessions.'
+}
+# Allow four full passes with the existing per-pass native deadlines.
+if (($SwitchArchives -or $RepeatSessions) -and !$PSBoundParameters.ContainsKey('TimeoutSeconds')) {
+    $TimeoutSeconds = 1500
 }
 if ($Cancellation -ne 'Archive' -and ((!$StartupOnly -and !$env:OP_VARIETY_DIR) -or !$env:OFFLINE_TEST_GEMMA)) {
     throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated fixture and verified bundle.'
@@ -70,8 +77,9 @@ if ($SwitchArchives) {
 $test = "worker::batch_tests::$test"
 if ($Cancellation -eq 'Archive') {
     $test = 'tests::desktop_tests::large_directory_scan_cancellation'
-} elseif ($Cancellation -eq 'Inference') {
-    $test = 'worker::batch_tests::cancellation_tests::cancellation_under_load'
+} elseif ($Cancellation) {
+    $case = if ($Cancellation -eq 'Restart') { 'repeated_same_archive_restarts' } else { 'cancellation_under_load' }
+    $test = "worker::batch_tests::cancellation_tests::$case"
     # Count only the external tasks requested with -BackgroundWorkers.
     $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_HASHERS'] = '0'
 }
@@ -79,6 +87,9 @@ $worker.StartInfo.Arguments = "$test --exact --ignored --test-threads=1 --nocapt
 $worker.StartInfo.CreateNoWindow = $true
 $worker.StartInfo.RedirectStandardOutput = $true
 $worker.StartInfo.RedirectStandardError = $true
+# Rust prints UTF-8 microsecond durations even on legacy Windows code pages.
+$worker.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
+$worker.StartInfo.StandardErrorEncoding = [Text.Encoding]::UTF8
 if ($CpuOnly) {
     $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_DIRECTML')
 } else {
@@ -97,6 +108,7 @@ if ($LargerVisionBlocks) {
 $stop = [Threading.ManualResetEventSlim]::new()
 $ready = [Threading.CountdownEvent]::new($BackgroundWorkers)
 $jobs = @()
+$started = $false
 try {
     for ($i = 0; $i -lt $BackgroundWorkers; $i++) {
         $shell = [PowerShell]::Create()
@@ -116,7 +128,9 @@ try {
         [void]$shell.BeginInvoke()
     }
     if (!$ready.Wait(30000)) { throw 'Background load failed to start.' }
-    [void]$worker.Start()
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $started = $worker.Start()
+    if (!$started) { throw 'Native test worker did not start.' }
     $stdout = $worker.StandardOutput.ReadToEndAsync()
     $stderr = $worker.StandardError.ReadToEndAsync()
     $instance = "pid_$($worker.Id)_*"
@@ -124,7 +138,18 @@ try {
     [long]$peakPrivate = 0
     [long]$peakDedicated = 0
     [long]$peakShared = 0
-    while (!$worker.HasExited) {
+    # Observe gaps on the sampler clock, independently of timestamps inside
+    # the worker. Include the final wait if the worker exits during a pause.
+    $previousSample = $timer.ElapsedMilliseconds
+    $longestGap = 0L
+    while ($true) {
+        $now = $timer.ElapsedMilliseconds
+        $longestGap = [Math]::Max($longestGap, ($now - $previousSample))
+        $previousSample = $now
+        if ($worker.HasExited) { break }
+        if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+            throw "Native test worker exceeded $TimeoutSeconds seconds."
+        }
         $worker.Refresh()
         try {
             $peakPrivate = [Math]::Max($peakPrivate, $worker.PrivateMemorySize64)
@@ -148,7 +173,7 @@ try {
                 $peakShared = [Math]::Max($peakShared, $shared)
             }
         }
-        if ($worker.WaitForExit(100)) { break }
+        [void]$worker.WaitForExit(100)
     }
     $worker.WaitForExit()
     foreach ($shell in $jobs) {
@@ -156,6 +181,7 @@ try {
     }
     $stop.Set()
     "Background workers $BackgroundWorkers"
+    "Longest sampler interval $longestGap ms"
     $log = $stdout.GetAwaiter().GetResult()
     $log
     $errors = $stderr.GetAwaiter().GetResult()
@@ -168,6 +194,13 @@ try {
     }
     if ($Cancellation -eq 'Inference' -and ($log -notmatch 'stop to graph end ' -or $log -notmatch 'switch to ranked result ')) {
         throw 'Expected an interrupted graph and a ranked replacement result.'
+    }
+    if ($Cancellation -eq 'Restart') {
+        $retries = [regex]::Matches($log, '(?m)^(retry \d+|image-text) interruption \S+ next vision \S+\r?$')
+        $order = $retries | ForEach-Object { $_.Groups[1].Value }
+        if (($order -join ',') -ne 'retry 1,retry 2,retry 3,retry 4,retry 5,retry 6,image-text') {
+            throw 'Expected six vision interruptions and one image-text interruption on the same archive.'
+        }
     }
     if ($StartupOnly -and $log -notmatch 'startup profile ') {
         throw 'Expected a native test executable reporting model startup.'
@@ -207,8 +240,18 @@ try {
     }
 } finally {
     $stop.Set()
-    foreach ($shell in $jobs) { $shell.Dispose() }
-    $ready.Dispose()
-    $stop.Dispose()
-    $worker.Dispose()
+    try {
+        # Disposing a Process only closes its handle. Stop our own test on sampler failure.
+        if ($started -and !$worker.HasExited) {
+            try { $worker.Kill() } catch {
+                if (!$worker.HasExited) { throw }
+            }
+            if (!$worker.WaitForExit(5000)) { throw 'Native test worker failed to stop.' }
+        }
+    } finally {
+        foreach ($shell in $jobs) { $shell.Dispose() }
+        $ready.Dispose()
+        $stop.Dispose()
+        $worker.Dispose()
+    }
 }

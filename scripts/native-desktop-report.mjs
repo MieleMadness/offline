@@ -1,0 +1,181 @@
+// Read only the four fresh CPU sampler results from test-native-desktop.ps1.
+// Emit a fixed numeric schema. Never echo logs, fixture names or local paths.
+import {readFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
+
+function check(value, label) {
+  if (!value) throw new Error("Invalid desktop measurement: " + label);
+}
+
+function one(log, pattern) {
+  const found = [...log.matchAll(pattern)];
+  check(found.length === 1, pattern.source);
+  return found[0].slice(1);
+}
+
+function ms(duration) {
+  const [, value, unit] = /^(\d+(?:\.\d+)?)(ns|µs|us|ms|s)$/.exec(duration) ?? [];
+  const time = Number(value) * ({ns: 1e-6, µs: 1e-3, us: 1e-3, ms: 1, s: 1000})[unit];
+  check(Number.isFinite(time), "duration");
+  return time;
+}
+
+function positive(value) {
+  const n = Number(value);
+  check(Number.isSafeInteger(n) && n > 0, "counter");
+  return n;
+}
+
+const mib = bytes => positive(bytes) / 1048576;
+
+const tests = {
+  Archive: "tests::desktop_tests::large_directory_scan_cancellation",
+  Inference: "worker::batch_tests::cancellation_tests::cancellation_under_load",
+  Restart: "worker::batch_tests::cancellation_tests::repeated_same_archive_restarts",
+  Search: "worker::batch_tests::full_batch_archive_parity",
+};
+
+function workload(logs, workers) {
+  let policy;
+  const sampledPeakPrivateMiB = {}, longestSampleIntervalMs = {};
+  for (const [mode, name] of Object.entries(tests)) {
+    const log = logs[mode];
+    check(typeof log === "string" && one(log, /^test (\S+) \.\.\./gm)[0] === name, mode);
+    one(log, /^test result: ok\. 1 passed; 0 failed;/gm);
+    check(Number(one(log, /^Background workers (\d+)$/gm)[0]) === workers, "background workers");
+    sampledPeakPrivateMiB[mode] = mib(one(log, /^CPU-only peak private (\d+) bytes$/gm)[0]);
+    const interval = Number(one(log, /^Longest sampler interval (\d+) ms$/gm)[0]);
+    check(Number.isSafeInteger(interval), "sampler interval");
+    longestSampleIntervalMs[mode] = interval;
+    if (mode === "Archive") continue; // Selection can create more than one worker.
+    const [threads, processors] = one(log, /\bautomatic inference threads (\d+) on (\d+) logical processors$/gm).map(positive);
+    check(threads <= processors && (!policy || (threads === policy.threads && processors === policy.processors)), "CPU policy");
+    policy = {threads, processors};
+  }
+  return {...policy, sampledPeakPrivateMiB, longestSampleIntervalMs};
+}
+
+function interruptions({Archive, Inference, Restart}) {
+  const reads = [...Archive.matchAll(/member stop at (\d+) ms, drained (\S+), next ticket (\S+)/g)];
+  check(reads.map(m => m[1]).join() === "0,2,5,10", "archive stops");
+  const archive = reads.map(([, delay, drain, ticket]) => {
+    const drainMs = ms(drain), ticketMs = ms(ticket);
+    check(ticketMs >= drainMs, "replacement ticket");
+    return {delayMs: Number(delay), drainMs, ticketMs};
+  });
+  one(Inference, /thread override None hashers 0/g);
+  const [stopMs, retryMs] = one(Inference, /^stop to graph end (\S+), retry vision (\S+)$/gm).map(ms);
+  const switchMs = ms(one(Inference, /^switch to new vision (\S+)$/gm)[0]);
+  const rankedMs = ms(one(Inference, /^switch to ranked result (\S+)$/gm)[0]);
+  const [close, count, p95, max] = one(Inference, /^close to release (\S+), (\d+) polls p95 (\S+) max (\S+)$/gm);
+  const pollP95Ms = ms(p95), pollMaxMs = ms(max);
+  check(retryMs >= stopMs && rankedMs >= switchMs && pollP95Ms <= pollMaxMs, "inference order");
+  const inference = {stopMs, retryMs, switchMs, rankedMs, closeMs: ms(close), polls: positive(count), pollP95Ms, pollMaxMs};
+  const retries = [...Restart.matchAll(/^(retry \d+|image-text) interruption (\S+) next vision (\S+)$/gm)];
+  check(retries.map(m => m[1]).join() === "retry 1,retry 2,retry 3,retry 4,retry 5,retry 6,image-text", "restart sequence");
+  const restarts = retries.map(([, stage, stop, retry]) => {
+    const stopMs = ms(stop), retryMs = ms(retry);
+    check(retryMs >= stopMs, "restart order");
+    return {stage, stopMs, retryMs};
+  });
+  return {archive, inference, restarts};
+}
+
+function startup(log) {
+  const loadUs = positive(one(log, /^phase load (\d+) us$/gm)[0]);
+  const profile = JSON.parse(one(log, /^startup profile (\{.*\})$/gm)[0]);
+  const {artifacts, wall_us: wall, other_us: overhead} = profile.verification;
+  const counter = n => Number.isSafeInteger(n) && n >= 0;
+  check(Array.isArray(artifacts) && artifacts.length === 10 && counter(wall) && counter(overhead)
+    && wall <= loadUs && Math.floor(wall / 1000) === profile.bundle_verification_ms, "verification clock");
+  let bytes = 0, total = overhead, read = 0, hash = 0, longest = 0;
+  for (const a of artifacts) {
+    check([a.bytes, a.wall_us, a.read_us, a.hash_us, a.other_us, a.max_read_us, a.max_read_offset].every(counter)
+      && a.bytes > 0 && a.read_us + a.hash_us + a.other_us === a.wall_us
+      && a.max_read_us <= a.read_us && a.max_read_offset <= a.bytes, "artifact counters");
+    bytes += a.bytes;
+    total += a.wall_us;
+    read += a.read_us;
+    hash += a.hash_us;
+    longest = Math.max(longest, a.max_read_us);
+  }
+  check(total === wall && bytes === 541792313, "pinned bundle totals");
+  const cpuMs = positive(one(log, /^startup CPU (\d+) us$/gm)[0]) / 1000;
+  // Keep the residual outside the file loop separate. A slow metadata check
+  // must not look like time spent reading the model weights.
+  const slowest = artifacts.reduce((a, b) => a.other_us >= b.other_us ? a : b);
+  return {loadMs: loadUs / 1000, cpuMs, verifyMs: wall / 1000, readMs: read / 1000, hashMs: hash / 1000,
+    outsideFilesMs: overhead / 1000, maxFileOtherMs: slowest.other_us / 1000,
+    maxFileOtherIndex: artifacts.indexOf(slowest),
+    otherMs: (wall - read - hash) / 1000, longestReadMs: longest / 1000};
+}
+
+function parity(log, processors) {
+  const photos = [...log.matchAll(/^received (\S+) at (\S+)$/gm)];
+  check(photos.length === 8 && new Set(photos.map(m => m[1])).size === 8, "distinct photos");
+  const passes = [...log.matchAll(/^pass (\d+) (\S+) max delta (\S+)$/gm)];
+  check(passes.map(m => m[1]).join() === "0,1,2,3,4,5,6,7", "search passes");
+  const times = passes.map(m => ms(m[2]));
+  const deltas = passes.map(m => Number(m[3]));
+  check(deltas.every(d => d >= 0 && d <= 1e-5), "reference comparison");
+  const firstMs = times.shift();
+  const cpuMs = ms(one(log, /^first pass CPU (\S+)$/gm)[0]);
+  check(firstMs > 0 && cpuMs > 0, "first search");
+  const releaseMs = ms(one(log, /^released after (\S+)$/gm)[0]);
+  const [, retained, peak] = one(log, /^idle \+5s working set (\d+) private (\d+) peak working set (\d+) bytes$/gm);
+  return {photos: photos.length, maxDelta: Math.max(...deltas), firstMs, cpuMs,
+    cpuPercent: 100 * cpuMs / firstMs / processors, repeatMs: times,
+    releaseMs, peakWorkingMiB: mib(peak), retainedPrivateMiB: mib(retained)};
+}
+
+// No implicit budgets. Use the worst observation for each supplied ceiling.
+const measurements = {
+  ticketMs: r => Math.max(...r.archive.map(a => a.ticketMs)),
+  stopMs: r => Math.max(r.inference.stopMs, ...r.restarts.map(a => a.stopMs)),
+  retryMs: r => Math.max(r.inference.retryMs, ...r.restarts.map(a => a.retryMs)),
+  pollMaxMs: r => r.inference.pollMaxMs,
+  firstMs: r => r.search.firstMs,
+  cpuMs: r => r.search.cpuMs,
+  cpuPercent: r => r.search.cpuPercent,
+  peakWorkingMiB: r => r.search.peakWorkingMiB,
+  peakPrivateMiB: r => Math.max(...Object.values(r.sampledPeakPrivateMiB)),
+  retainedPrivateMiB: r => r.search.retainedPrivateMiB,
+};
+
+function validate(limits) {
+  check(limits && typeof limits === "object" && !Array.isArray(limits), "limits");
+  for (const [key, ceiling] of Object.entries(limits)) {
+    check(Object.hasOwn(measurements, key) && Number.isFinite(ceiling) && ceiling > 0, "limit");
+  }
+}
+
+export function report({workerSha256, referenceSha256, backgroundWorkers, logs, limits}) {
+  check([workerSha256, referenceSha256].every(h => typeof h === "string" && /^[0-9a-f]{64}$/i.test(h)), "input hashes");
+  check(Number.isInteger(backgroundWorkers) && backgroundWorkers >= 0 && backgroundWorkers <= 12, "load");
+  const policy = workload(logs, backgroundWorkers);
+  const {archive, inference, restarts} = interruptions(logs);
+  const search = parity(logs.Search, policy.processors);
+  const loads = {inference: startup(logs.Inference), restart: startup(logs.Restart), search: startup(logs.Search)};
+  validate(limits);
+  const data = {schema: "offline-desktop-cpu-v1", workerSha256, referenceSha256, backgroundWorkers,
+    ...policy, loads, archive, inference, restarts, search};
+  const metrics = Object.fromEntries(Object.entries(measurements).map(([key, get]) => [key, get(data)]));
+  const exceeded = Object.keys(limits).filter(key => metrics[key] > limits[key]);
+  return {...data, metrics, limits, exceeded};
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    const input = JSON.parse(readFileSync(0, "utf8").replace(/^\uFEFF/, ""));
+    if (process.argv[2] === "--check-limits") {
+      validate(input);
+    } else {
+      const result = report(input);
+      console.log(JSON.stringify(result, null, 2));
+      if (result.exceeded.length) process.exitCode = 1;
+    }
+  } catch (error) {
+    console.error(error.message.startsWith("Invalid desktop measurement:") ? error.message : "Invalid desktop input");
+    process.exitCode = 2;
+  }
+}

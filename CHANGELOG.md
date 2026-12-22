@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Desktop verification under CPU load
+
+- Run ZIP interruption, source switching, seven consecutive restarts and full reference comparisons in one CPU check. Report startup, memory and cancellation timings with optional resource limits.
+- Time out stalled measurement processes, check that every restart finished and track gaps between memory samples.
+
 ## Unreleased · Native ZIP search cancellation
 
 - Stop a pending photo read during ZIP directory parsing and extraction. Keep cancellation separate from unreadable images and let the next request reuse the verified handle.
