@@ -85,7 +85,9 @@ fn scan_photo_members<R: Read + Seek>(
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
         if item.is_dir() { continue; }
         if preview_extension(item.name()).is_none() { continue; }
-        if !safe_zip_member(item.name()) || item.enclosed_name().is_none() {
+        // The strict member grammar rejects every prefix, root and parent
+        // component without allocating a platform PathBuf for each photo.
+        if !safe_zip_member(item.name()) {
             return Err("The archive contains an unsafe photo reference.".into());
         }
         let size = item.size();
@@ -239,21 +241,17 @@ impl PhotoDirectory {
         Ok((overflow.is_none().then_some(directory), page))
     }
 
-    // Preserve entry positions while packing. Even if the strings overflow,
-    // finish validation and retain the original match list in one pass.
+    // Validate the entire ZIP and collect matches before planning any path storage.
     fn prepare<R: Read + Seek>(
         zip: &mut ZipArchive<R>, path_budget: usize, offset: usize, limit: usize,
         query: &str, folder: Option<&str>,
     ) -> Result<(Self, PhotoPage, Option<Vec<u64>>), String> {
-        let mut headers = Vec::new();
+        let mut headers = Vec::with_capacity(zip.len().min(MAX_ZIP_ENTRIES));
         let needle = query.trim().to_lowercase();
         let mut page = PhotoPage::new(offset, limit);
         let mut matches = (!needle.is_empty() || folder.is_some())
             .then(|| PhotoMatches::new(needle.clone(), folder));
-        let mut photos = Vec::new();
-        let mut paths = String::new();
-        let mut recent = std::collections::VecDeque::<std::ops::Range<u32>>::new();
-        let mut fits = true;
+        let mut photos = Vec::with_capacity(zip.len().min(MAX_ZIP_ENTRIES));
         scan_photo_members(zip, true, |path, bytes, index, location, header| {
             headers.push(header);
             if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
@@ -263,43 +261,61 @@ impl PhotoDirectory {
             photos.push(IndexedPhoto {
                 folder: 0..0, name: 0..0, bytes: bytes as u32, index: index as u32, location,
             });
-            if !fits { return; }
+        })?;
+        // Plan the layout against the ZIP's existing names before allocating.
+        // For unrelated folders we can stop as soon as the budget is exceeded
+        // without first copying and then discarding 32 MiB of path strings.
+        let paths = Self::pack_paths(zip, &mut photos, path_budget.min(MAX_INDEX_PATH_BYTES))?;
+        let overflow = paths.is_none().then_some(headers);
+        Ok((Self { paths: paths.unwrap_or_default(), photos, matches }, page, overflow))
+    }
+
+    fn pack_paths<R: Read + Seek>(
+        zip: &ZipArchive<R>, photos: &mut [IndexedPhoto], budget: usize,
+    ) -> Result<Option<String>, String> {
+        let mut recent = std::collections::VecDeque::<(&str, usize)>::with_capacity(16);
+        let mut used = 0;
+        for photo in photos.iter_mut() {
+            let path = zip.name_for_index(photo.index as usize).ok_or("The photo name is unavailable.")?;
             let parent = &path[..path.rfind('/').map_or(0, |i| i + 1)];
-            // Prefer an exact parent, then reuse its ancestor when just
-            // the last folder differs. Both splits are at slash boundaries.
+            // An exact parent takes precedence over its ancestor. Every
+            // boundary is a slash, including in a multibyte UTF-8 path.
             let ancestor = &parent[..parent.trim_end_matches('/').rfind('/').map_or(0, |i| i + 1)];
             let mut known = None;
-            for range in &recent {
-                let previous = &paths[range.start as usize..range.end as usize];
+            for &(previous, start) in &recent {
                 if previous == parent {
-                    known = Some(range.clone());
+                    known = Some((start, parent.len()));
                     break;
                 }
                 if known.is_none() && !ancestor.is_empty() && previous.starts_with(ancestor) {
-                    known = Some(range.start..range.start + ancestor.len() as u32);
+                    known = Some((start, ancestor.len()));
                 }
             }
-            let needed = path.len() - known.as_ref().map_or(0, |r| r.len());
-            if paths.len() + needed > path_budget.min(MAX_INDEX_PATH_BYTES) {
-                fits = false;
-                paths = String::new();
-                return;
-            }
-            let folder = if let Some(range) = known { range } else {
-                let start = paths.len() as u32;
-                paths.push_str(parent);
-                let range = start..paths.len() as u32;
+            let (start, prefix) = known.unwrap_or_else(|| {
                 if recent.len() == 16 { recent.pop_front(); }
-                recent.push_back(range.clone());
-                range
-            };
-            let start = paths.len() as u32;
-            paths.push_str(&path[folder.len()..]);
-            let photo = photos.last_mut().expect("just added");
-            photo.folder = folder;
-            photo.name = start..paths.len() as u32;
-        })?;
-        Ok((Self { paths, photos, matches }, page, (!fits).then_some(headers)))
+                recent.push_back((parent, used));
+                used += parent.len();
+                (used - parent.len(), parent.len())
+            });
+            photo.folder = start as u32..(start + prefix) as u32;
+            let tail = used;
+            used += path.len() - prefix;
+            if used > budget { return Ok(None); }
+            photo.name = tail as u32..used as u32;
+        }
+
+        let mut paths = String::with_capacity(used);
+        for photo in photos {
+            let path = zip.name_for_index(photo.index as usize).ok_or("The photo name is unavailable.")?;
+            // A newly introduced prefix starts at the end of the last row.
+            if paths.len() == photo.folder.start as usize {
+                paths.push_str(path);
+            } else {
+                paths.push_str(&path[photo.folder.len()..]);
+            }
+            debug_assert_eq!(paths.len(), photo.name.end as usize);
+        }
+        Ok(Some(paths))
     }
 
     fn parts<'a>(paths: &'a str, photo: &IndexedPhoto) -> (&'a str, &'a str) {
@@ -589,9 +605,26 @@ fn supported_mime(path: &str, bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn safe_zip_member(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 4096 && !name.chars().any(char::is_control)
-        && !name.contains('\\') && !name.starts_with('/')
-        && !name.split('/').any(|s| s.is_empty() || s == "." || s == ".." || s.contains(':'))
+    if name.is_empty() || name.len() > 4096 { return false; }
+    // ZIP paths use '/' on every platform. Reject absolute paths, Windows
+    // prefixes, empty components, traversal and control characters before
+    // using any name. Unicode C1 controls require a character-level check.
+    let bytes = name.as_bytes();
+    let mut start = 0;
+    let mut unicode = false;
+    for (i, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'/' => {
+                if matches!(&bytes[start..i], b"" | b"." | b"..") { return false; }
+                start = i + 1;
+            }
+            b'\\' | b':' | 0..=31 | 127 => return false,
+            128.. => unicode = true,
+            _ => {}
+        }
+    }
+    !matches!(&bytes[start..], b"" | b"." | b"..")
+        && (!unicode || !name.chars().any(char::is_control))
 }
 
 fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ArchiveImage, String> {
@@ -1037,6 +1070,41 @@ mod tests {
         file.get_mut().truncate(10);
         assert!(rows.page(&mut file, 0, 5, "", None).is_err());
         assert!(rows.location(&mut file, 0, &names[0]).is_none());
+    }
+
+    #[test]
+    fn gallery_paths_reject_unsafe_components_and_preserve_ordinary_unicode() {
+        for path in ["", "/", "/a.jpg", "../a.jpg", "a/../b.jpg", "a/./b.jpg",
+            "a//b.jpg", "a/", ".", "..", "a/.", "a/..", "C:/a.jpg", "x/a:b.png",
+            "\\\\server\\share\\bad.jpg", "a\\b.jpg", "a/\0.jpg", "a/\u{1f}.jpg",
+            "a/\u{7f}.jpg", "a/\u{85}.jpg", "a/\u{9f}.png"] {
+            assert!(!safe_zip_member(path), "{path:?}");
+        }
+        let deep = format!("{}{}", "a/".repeat(2046), ".jpg");
+        assert!(safe_zip_member(&deep));
+        assert!(!safe_zip_member(&format!("a{deep}")));
+        for path in ["a.jpg", ".a.jpg", ".../b.jpg", "photos/Été 東京/😀.png", &deep] {
+            assert!(safe_zip_member(path));
+            let mut archive = fixture(&[(path, PNG)]);
+            assert!(archive.by_index_raw(0).unwrap().enclosed_name().is_some());
+        }
+    }
+
+    #[test]
+    fn path_planning_handles_eviction_shared_ancestors_and_exact_budgets() {
+        let mut names: Vec<_> = (0..19).map(|n| format!("root-{n}/東京/one.png")).collect();
+        names.extend(["root-0/東京/two.png", "root-0/春/three.png", "root-0/東京/four.png",
+            "top.png", "other.png"].iter().map(|s| s.to_string()));
+        let files: Vec<_> = names.iter().map(|name| (name.as_str(), PNG)).collect();
+        let mut zip = fixture(&files);
+        let mut packed = PhotoDirectory::build(&mut zip, MAX_INDEX_PATH_BYTES).unwrap().unwrap();
+        let used = packed.paths.len();
+        let page = packed.page(0, 100, "", None).unwrap();
+        assert_eq!(page.entries.iter().map(|r| &r.path).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
+        assert!(PhotoDirectory::build(&mut zip, used).unwrap().is_some());
+        let (overflow, last) = PhotoDirectory::build_page(&mut zip, used-1, names.len()-1, 1, "", None).unwrap();
+        assert!(overflow.is_none());
+        assert_eq!(last.entries[0].path, "other.png");
     }
 
     #[test]

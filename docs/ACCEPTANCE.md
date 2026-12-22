@@ -1,8 +1,38 @@
 # Offline — Family archive acceptance checklist
 
+## First indexing at the ZIP entry limit
+
+Use the optimized [gallery test host](#reopening-oversized-galleries). Run the same test scripts with each version. The fixture generator creates one temporary ZIP per run. At 250,000 photos the ZIP already reaches the entry limit, so the script refuses extra members.
+
+```powershell
+$exe = 'src-tauri/target/release/examples/workspace_qa.exe'
+$gallery = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto')
+pwsh @gallery -Count 100000 -DisjointPaths -PathRepeats 42
+pwsh @gallery -Count 250000 -DisjointPaths
+pwsh @gallery -Count 200000 -UniquePaths
+pwsh @gallery -Count 200000 -DisjointPaths -ExtraMovies 2047
+```
+
+The gallery validates each photo name without constructing a Windows path for it. It plans prefix sharing against the existing ZIP directory before copying any names. When the packed names would exceed 32 MiB, it goes straight to verified offsets. The tests cover traversal and control characters, Unicode, prefix eviction, exact storage limits, oversized names and malformed headers.
+
+The Windows offset table uses 32 bytes per ordinary photo, or 8,000,000 bytes for 250,000 photos. It stores ZIP slot and length together, uses positions relative to the central directory and keeps full 64-bit positions in a separate list when needed. Translated names and extra positions count toward the same 8 MiB reuse budget. A table above that limit works during the visit and is discarded at gallery close. The 8 MiB limit applies only to this reusable photo table. It does not cap peak process memory or the ZIP parser.
+
+| Synthetic ZIP | First index v0.75.0 | First index v0.76.0 | First visible photos v0.75.0 | First visible photos v0.76.0 |
+| --- | ---: | ---: | ---: | ---: |
+| 100,000 unrelated folders, 42 two-folder repetitions | 2,218 ms | 1,630 ms | 2,727 ms | 2,216 ms |
+| 250,000 unrelated folders | 1,969 ms | 1,347 ms | 2,525 ms | 1,738 ms |
+| 200,000 unique folders with shared parents | 1,585 ms | 1,096 ms | 2,119 ms | 1,533 ms |
+| 200,000 unrelated folders and 2,049 MOVs | 1,603 ms | 768 ms | 1,990 ms | 1,121 ms |
+
+The first index includes returning 24 records. First visible photos adds the time for the initially visible canvases. Both exclude verification. With 250,000 photos, indexing on two later visits dropped from 1,443 and 1,910 ms to 16 and 15 ms. Sampled peak private memory of the native process in that case was 497 MiB before and 473 MiB afterward.
+
+Each cell is one local observation with a recently generated ZIP. Computer load and filesystem cache state varied. For example, the unchanged verification step took 12,321 ms and 1,265 ms in the two 250,000-photo runs. These results do not establish cold-drive performance or a guaranteed speedup. The tests check page identity, closed sessions, unexpected filename/index combinations, searches, folder selection and the last thumbnail.
+
+An initial v0.75.0 run on the 42-repeat fixture reported a final fingerprint mismatch. Its measurements were excluded. The cause was not established. The test now also computes an independent Windows SHA-256 fingerprint before and after running the host. Both checks passed on all eight runs included in the table. The mixed archive also verified Live Photo matching, full-size viewing data and clip access.
+
 ## Reopening oversized galleries
 
-On Windows, the gallery can reuse verified photo offsets when ZIP directories exceed the gallery reader budget and the packed names exceed 32 MiB. The source keeps the immutable table only when the reserved row and translated-name storage fits in 8 MiB. MOV descriptors retain their own limits of 16,384 clips and 2 MiB of names. The table belongs to the same open, read-locked file. Reconnecting always checks the original ZIP again. Closing the gallery drops the visible name list and search results. Closing the source releases its metadata after outstanding operations finish.
+On Windows, the gallery can reuse verified photo offsets when ZIP directories exceed the gallery reader budget and the packed names exceed 32 MiB. The source keeps the immutable table only when the reserved row, wide-offset and translated-name storage fits in 8 MiB. MOV descriptors retain their own limits of 16,384 clips and 2 MiB of names. The table belongs to the same open, read-locked file. Reconnecting always checks the original ZIP again. Closing the gallery drops the visible name list and search results. Closing the source releases its metadata after outstanding operations finish.
 
 For a visible tile the native reader checks the requested ZIP index and exact name against the validated page. A unit test checks that this leaves the file cursor untouched. Off-page requests still check the parsed spelling or original central name. The reader checks image sizes and integrity as before.
 

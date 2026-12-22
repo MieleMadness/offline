@@ -1,7 +1,8 @@
 # Run in a separate PowerShell process with an isolated workspace_qa example.
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
-    [ValidateSet(50000,100000)][int]$Count=100000,
+    [ValidateSet(50000,100000,200000,250000)][int]$Count=100000,
+    [ValidateRange(1,100)][int]$PathRepeats=12,
     [ValidateRange(1,30)][int]$Passes=3,
     [ValidateRange(0,30)][int]$ReopenEvery=0,
     [switch]$LongPaths,
@@ -28,6 +29,12 @@ param(
 )
 $ErrorActionPreference='Stop'
 if (($ExtendedScroll -or $ReadDelayMs -or $HighDpi -or $RequireReady) -and ($Frames -eq 'Off' -or $StartupOnly)) { throw 'Frame checks require -Frames Auto or Software and a full run.' }
+if ($Count -eq 250000 -and ($PayloadGiB -or $LivePhotos -or $AssetPhotos -or $ExtraMovies)) {
+    throw 'The 250,000-entry fixture has no room for extra ZIP members.'
+}
+if ($PathRepeats -ne 12 -and !($BeyondBudget -or $UniquePaths -or $DisjointPaths)) {
+    throw 'Choose -UniquePaths, -DisjointPaths or -BeyondBudget to vary folder depth.'
+}
 if ($TimeReopen -and !$StartupOnly) { throw 'Use -TimeReopen with -StartupOnly.' }
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 if ($exe -notmatch '[\\/](?:debug|release)[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug or release workspace_qa example.' }
@@ -58,7 +65,7 @@ if ($AssetPhotos) { $LivePhotos=$true }
 $env:OFFLINE_GALLERY_ASSETS=if ($AssetPhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_LIVE=if ($LivePhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
-$prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 12) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
+$prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * $PathRepeats) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
 $env:OFFLINE_GALLERY_IMPORT=if ($ImportFirst) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_VIEWER=if ($CheckViewer) { '1' } else { '0' }
@@ -161,6 +168,9 @@ try {
         }
     } finally { $archive.Dispose() }
     Write-Output "Mixed gallery $Count entries, $((Get-Item $path).Length) ZIP bytes"
+    # Independently cross-check the driver's before/after fingerprint. Keep
+    # this outside the timed phases and open no handles during the test.
+    $before=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     $owned=Start-Process -FilePath $exe -ArgumentList workspace -WindowStyle Hidden -PassThru -RedirectStandardError $log
     try {
         $null=$owned.Handle
@@ -243,6 +253,9 @@ try {
             }
         }
         $owned.WaitForExit()
+        $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($after -ne $before) { throw 'The synthetic archive changed during the gallery test.' }
+        Write-Output 'Independent ZIP fingerprint unchanged'
         Write-Output "Peak private bytes native=$peak WebView2=$webPeak"
         if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Gallery stress passed' -Quiet)) {
             throw "Gallery stress failed with host exit code $($owned.ExitCode)"

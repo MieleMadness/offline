@@ -47,19 +47,85 @@ impl<'a, R: Read + Seek> Window<'a, R> {
     }
 }
 
+// Zip slots fit in 18 bits and validated names have 1..=4096 bytes.
+// Keep the full payload range OR the size needed for the ZIP fallback.
+// Ordinary rows then fit the same 8 MiB budget even at 250,000 photos.
+enum Image {
+    Range(PhotoRange),
+    Lookup(u32),
+}
+
 struct Row {
-    at: u64,
-    len: u16,
-    translated: bool,
-    index: u32,
-    size: u32,
-    location: Option<PhotoRange>,
+    key: u32,
+    offset: u32,
+    image: Image,
+}
+
+const SLOT_BITS: u32 = 18;
+const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
+const LENGTH_MASK: u32 = 4095;
+const TRANSLATED: u32 = 1 << 30;
+const WIDE: u32 = 1 << 31;
+
+impl Row {
+    fn new(slot: u32, len: usize, image: Image) -> Result<Self, String> {
+        if slot > SLOT_MASK || !(1..=4096).contains(&len) {
+            return Err(INVALID.into());
+        }
+        Ok(Self {
+            key: slot | ((len as u32 - 1) << SLOT_BITS),
+            offset: 0,
+            image,
+        })
+    }
+
+    fn slot(&self) -> usize {
+        (self.key & SLOT_MASK) as usize
+    }
+
+    fn len(&self) -> usize {
+        ((self.key >> SLOT_BITS) & LENGTH_MASK) as usize + 1
+    }
+
+    fn size(&self) -> u32 {
+        match self.image {
+            Image::Range(range) => range.size(),
+            Image::Lookup(bytes) => bytes,
+        }
+    }
+
+    // Offset from the central directory, never from the start of a large
+    // payload. Preserve exact 64-bit positions for unusually wide directories.
+    fn set_position(&mut self, at: u64, base: u64, wide: &mut Vec<u64>) {
+        if let Some(relative) = at.checked_sub(base).and_then(|n| u32::try_from(n).ok()) {
+            self.offset = relative;
+        } else {
+            self.key |= WIDE;
+            self.offset = wide.len() as u32;
+            wide.push(at);
+        }
+    }
+
+    fn position(&self, index: &Index) -> Option<u64> {
+        if self.key & WIDE != 0 {
+            index.wide.get(self.offset as usize).copied()
+        } else {
+            index.base.checked_add(u64::from(self.offset))
+        }
+    }
+
+    fn translation<'a>(&self, index: &'a Index) -> Option<&'a str> {
+        let start = self.offset as usize;
+        index.translated.get(start..start + self.len())
+    }
 }
 
 // Only immutable metadata can cross gallery visits. Never carry a query,
 // result list or current page into a new session.
 pub(super) struct Index {
     rows: Vec<Row>,
+    base: u64,
+    wide: Vec<u64>,
     translated: String,
 }
 
@@ -79,40 +145,45 @@ impl Names {
         headers: Vec<u64>,
         matches: Option<PhotoMatches>,
     ) -> Result<Option<Self>, String> {
+        let base = zip.central_directory_start();
+        let mut wide = Vec::new();
         let mut rows = Vec::with_capacity(photos.len());
         let mut window = Window::new(file);
         let mut translated = String::new();
         for (photo, at) in photos.into_iter().zip(headers) {
             let expected = zip.name_for_index(photo.index as usize).ok_or(INVALID)?;
-            let mut row = Row {
-                at,
-                len: expected.len() as u16,
-                translated: false,
-                index: photo.index,
-                size: photo.bytes,
-                location: photo.location,
-            };
-            let header = window.bytes(row.at, FIXED_CENTRAL_HEADER as usize)?;
+            let image = photo
+                .location
+                .map_or(Image::Lookup(photo.bytes), Image::Range);
+            let mut row = Row::new(photo.index, expected.len(), image)?;
+            let header = window.bytes(at, FIXED_CENTRAL_HEADER as usize)?;
             if !header.starts_with(b"PK\x01\x02") {
                 return Ok(None);
             }
             let raw_len = u16::from_le_bytes([header[28], header[29]]);
-            row.at = row.at.checked_add(FIXED_CENTRAL_HEADER).ok_or(INVALID)?;
+            let at = at.checked_add(FIXED_CENTRAL_HEADER).ok_or(INVALID)?;
             // Legacy encodings and Unicode extra fields can replace the raw name.
             // Keep the parser's exact spelling whenever the bytes differ.
-            if raw_len != row.len || window.bytes(row.at, row.len as usize)? != expected.as_bytes()
+            if raw_len as usize != row.len() || window.bytes(at, row.len())? != expected.as_bytes()
             {
                 if translated.len() + expected.len() > MAX_INDEX_PATH_BYTES {
                     return Ok(None);
                 }
-                row.translated = true;
-                row.at = translated.len() as u64;
+                row.key |= TRANSLATED;
+                row.offset = translated.len() as u32;
                 translated.push_str(expected);
+            } else {
+                row.set_position(at, base, &mut wide);
             }
             rows.push(row);
         }
         Ok(Some(Self {
-            index: Arc::new(Index { rows, translated }),
+            index: Arc::new(Index {
+                rows,
+                base,
+                wide,
+                translated,
+            }),
             matches,
             visible: Vec::new(),
         }))
@@ -120,6 +191,7 @@ impl Names {
 
     pub(super) fn reusable(&self) -> Option<Arc<Index>> {
         let bytes = self.index.rows.capacity() * std::mem::size_of::<Row>()
+            + self.index.wide.capacity() * std::mem::size_of::<u64>()
             + self.index.translated.capacity();
         (bytes <= MAX_REOPEN_BYTES).then(|| Arc::clone(&self.index))
     }
@@ -151,25 +223,25 @@ impl Names {
         query: &str,
         folder: Option<&str>,
     ) -> Result<PhotoPage, String> {
-        let Index { rows, translated } = self.index.as_ref();
+        let index = self.index.as_ref();
         let mut window = Window::new(file);
         let page = indexed_page(
-            rows.len(),
+            index.rows.len(),
             &mut self.matches,
             offset,
             limit,
             query,
             folder,
             |i, path| {
-                let row = &rows[i];
-                let len = row.len as usize;
-                let name = if row.translated {
-                    &translated[row.at as usize..row.at as usize + len]
+                let row = &index.rows[i];
+                let name = if row.key & TRANSLATED != 0 {
+                    row.translation(index).ok_or(INVALID)?
                 } else {
-                    std::str::from_utf8(window.bytes(row.at, len)?).map_err(|_| INVALID)?
+                    let at = row.position(index).ok_or(INVALID)?;
+                    std::str::from_utf8(window.bytes(at, row.len())?).map_err(|_| INVALID)?
                 };
                 path.push_str(name);
-                Ok((u64::from(row.size), row.index as usize))
+                Ok((u64::from(row.size()), row.slot()))
             },
         )?;
         self.remember(&page);
@@ -182,28 +254,27 @@ impl Names {
         index: usize,
         path: &str,
     ) -> Option<PhotoRange> {
-        let row = &self.index.rows[self
+        let i = self
             .index
             .rows
-            .binary_search_by_key(&index, |r| r.index as usize)
-            .ok()?];
-        let location = row.location?;
-        if path.len() != row.len as usize {
+            .binary_search_by_key(&index, Row::slot)
+            .ok()?;
+        let row = &self.index.rows[i];
+        let Image::Range(location) = row.image else {
+            return None;
+        };
+        if path.len() != row.len() {
             return None;
         }
-        if row.translated {
-            return (self
-                .index
-                .translated
-                .get(row.at as usize..row.at as usize + path.len())?
-                == path)
-                .then_some(location);
+        if row.key & TRANSLATED != 0 {
+            return (row.translation(&self.index)? == path).then_some(location);
         }
         if let Ok(i) = self.visible.binary_search_by_key(&index, |entry| entry.0) {
             return (self.visible[i].1 == path).then_some(location);
         }
         let mut raw = vec![0; path.len()];
-        file.seek(SeekFrom::Start(row.at)).ok()?;
+        file.seek(SeekFrom::Start(row.position(&self.index)?))
+            .ok()?;
         file.read_exact(&mut raw).ok()?;
         (raw == path.as_bytes()).then_some(location)
     }
@@ -214,10 +285,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn maximum_photo_count_fits_without_truncating_names_slots_or_large_offsets() {
+        assert!(
+            super::super::MAX_ZIP_ENTRIES * std::mem::size_of::<Row>() <= MAX_REOPEN_BYTES,
+            "row size {}",
+            std::mem::size_of::<Row>()
+        );
+        let mut index = Index {
+            rows: Vec::new(),
+            base: 6_u64 << 30,
+            wide: Vec::new(),
+            translated: String::new(),
+        };
+        for (slot, len) in [(0, 1), (249_999, 4096)] {
+            for delta in [0, u32::MAX as u64, 1_u64 << 32, 2_u64 << 32] {
+                let mut row = Row::new(slot, len, Image::Lookup(0)).unwrap();
+                let at = index.base + delta;
+                row.set_position(at, index.base, &mut index.wide);
+                assert_eq!((row.slot(), row.len(), row.size()), (slot as usize, len, 0));
+                assert_eq!(row.position(&index), Some(at));
+                assert_eq!(row.key & TRANSLATED, 0);
+                assert_eq!(row.key & WIDE != 0, delta > u32::MAX as u64);
+            }
+        }
+        for (slot, len) in [(0, 0), (1, 4097), (SLOT_MASK + 1, 1)] {
+            assert!(Row::new(slot, len, Image::Lookup(1)).is_err());
+        }
+    }
+
+    #[test]
     fn reopening_budget_counts_reserved_space_and_starts_without_filter_state() {
         let mut names = Names {
             index: Arc::new(Index {
                 rows: Vec::with_capacity(1),
+                base: 0,
+                wide: Vec::new(),
                 translated: String::with_capacity(MAX_REOPEN_BYTES),
             }),
             matches: Some(PhotoMatches::new("family".into(), Some("private"))),

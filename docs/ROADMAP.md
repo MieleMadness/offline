@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.75.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.76.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -57,7 +57,8 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Prevent late thumbnails during extended fast scrolling](ACCEPTANCE.md#extended-fast-scrolling) in the 100,000-entry fixture. Verify 30 passes with varied images, then test 150% scaling and slower thumbnail delivery separately.
 - [x] [Measure optimized startup and speed up reopening oversized galleries](ACCEPTANCE.md#reopening-oversized-galleries). Verify a 2.48 GB synthetic ZIP, current-page reads, unchanged source fingerprints and Live Photo matching after reopening.
 - [ ] Run the [extended scrolling checks](ACCEPTANCE.md#mini-pc-follow-up) on a mini PC with integrated graphics. Record the actual renderer, display scale, late tiles and GPU process memory after closing.
-- [ ] Measure cold first-page readiness on slower external drives. Profile first-visit deep-folder validation and archives where the compact table exceeds 8 MiB.
+- [x] [Speed up first indexing at the ZIP entry limit](ACCEPTANCE.md#first-indexing-at-the-zip-entry-limit). Check 250,000 unrelated folders, paths over 80 levels deep and a mixed archive with 2,049 MOVs. Keep ordinary offset rows within 8 MiB and verify fallback above budget.
+- [ ] Repeat cold first-page measurements on slower external drives. Investigate verification-time variation and the initial synthetic fingerprint mismatch. Check large translated-name tables and measured reopening costs for galleries with shared parent folders.
 - [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives and archives with over 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals and cold reads across extended sessions.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.

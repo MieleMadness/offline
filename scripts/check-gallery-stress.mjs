@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 // visibility, scheduling, image decode and canvas disposal.
 export async function stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command}) {
   const [count,passes,reopenEvery=0]=process.env.OFFLINE_GALLERY_STRESS.split(',').map(Number);
-  assert.ok([50000,100000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=30);
+  assert.ok([50000,100000,200000,250000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=30);
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const mark=async label=>{
     const h=await command('Runtime.getHeapUsage',{});
