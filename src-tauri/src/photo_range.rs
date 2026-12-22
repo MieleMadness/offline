@@ -19,6 +19,8 @@ pub(crate) struct PhotoRange {
 }
 
 impl PhotoRange {
+    pub(super) fn size(self) -> u32 { self.size }
+
     pub(super) fn from_entry<R: Read>(
         entry: &ZipFile<'_, R>,
         directory: u64,

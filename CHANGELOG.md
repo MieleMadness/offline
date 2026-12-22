@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.76.0 · First indexing in large photo folders (unreleased)
+
+- Validate gallery paths without creating temporary Windows paths. Calculate shared-folder storage before allocating the packed index.
+- Fit up to 250,000 ordinary verified photo positions within the 8 MiB reopening budget. Preserve exact 64-bit positions for wide directories, translated names, thumbnail identity and movie matching.
+- Add [optimized Windows checks](docs/ACCEPTANCE.md#first-indexing-at-the-zip-entry-limit) for very deep paths and the ZIP entry limit. Independently verify each synthetic file before and after the gallery run.
+
 ## v0.75.0 · Faster reopening of large galleries (unreleased)
 
 - Reuse verified photo positions on the same read-locked Windows ZIP when unrelated folder names exceed the packed index limit. Keep the photo table within 8 MiB for reuse and preserve separate MOV limits.
