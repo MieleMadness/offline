@@ -162,7 +162,7 @@ impl<'a> PhotoSearch<'a> {
         options: SessionOptions,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<Self, String> {
-        sources.check_native(token)?;
+        let check_source = sources.native_load_guard(token)?;
         let lease = Lease::acquire()?;
         // Synthetic test processes only. Never report CPU fallback as a GPU trial.
         #[cfg(all(windows, test))]
@@ -175,7 +175,11 @@ impl<'a> PhotoSearch<'a> {
         };
         let session = Session::load_checked(bundle, options, environment, |point| {
             check(point)?;
-            sources.check_native(token)
+            if point == Checkpoint::ArtifactRead {
+                check_source()
+            } else {
+                sources.check_native(token)
+            }
         })?;
         #[cfg(all(windows, test))]
         {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Model verification under contention
+
+- Stop acquiring the ZIP registry lock before and after every model read. Preserve cancellation, revocation and all model integrity checks.
+- Pin shared library 0.1.21 and attribute verification delays to host callbacks, path checks, opening files, tokenizer capture, closing and residual work. Older timing reports remain readable.
+
 ## Unreleased · Desktop verification under CPU load
 
 - Run ZIP interruption, source switching, seven consecutive restarts and full reference comparisons in one CPU check. Report startup, memory and cancellation timings with optional resource limits.

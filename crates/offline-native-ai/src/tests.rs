@@ -161,6 +161,26 @@ fn cancellation_precedes_bundle_access_and_releases_admission() {
         .unwrap();
         assert_eq!(error, "cancelled");
     }
+
+    // An empty directory reaches the first ArtifactRead without model files.
+    // Check the caller's cancellation and a close inside that same callback.
+    let empty = f.path.with_extension("empty");
+    fs::create_dir(&empty).unwrap();
+    let cancel = PhotoSearch::load(&sources, &token, &empty, |point| {
+        if point == Checkpoint::ArtifactRead {
+            return Err("stop before opening artifact".into());
+        }
+        Ok(())
+    });
+    assert_eq!(cancel.err().unwrap(), "stop before opening artifact");
+    let closed = PhotoSearch::load(&sources, &token, &empty, |point| {
+        if point == Checkpoint::ArtifactRead {
+            sources.close_native(&token);
+        }
+        Ok(())
+    });
+    fs::remove_dir(empty).unwrap();
+    assert!(closed.err().unwrap().contains("closed"));
     #[cfg(windows)]
     assert_eq!(RECLAIMS.load(Ordering::Relaxed), before);
 }

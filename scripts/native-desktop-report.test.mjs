@@ -4,17 +4,20 @@ import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {report} from "./native-desktop-report.mjs";
 
-function fixture() {
+function fixture(configure) {
   const artifacts = Array.from({length: 10}, (_, i) => ({
     bytes: i ? 1 : 541792304, wall_us: 150, read_us: 90, hash_us: 50, other_us: 10,
     max_read_us: 80, max_read_offset: 1,
   }));
-  const profile = {bundle_verification_ms: 1, verification: {wall_us: 1575, other_us: 75, artifacts}};
+  configure?.(artifacts);
+  const wall = artifacts.reduce((total, a) => total + a.wall_us, 75);
+  const profile = {bundle_verification_ms: Math.floor(wall / 1000),
+    verification: {wall_us: wall, other_us: 75, artifacts}};
   const sample = (name, data) => [
     "Background workers 8",
     "Longest sampler interval 130 ms",
     "test " + name + " ... automatic inference threads 4 on 12 logical processors",
-    "phase load 500000 us",
+    "phase load " + Math.max(500000, wall + 100000) + " us",
     "startup CPU 800000 us",
     "startup profile " + JSON.stringify(profile),
     ...data, "test result: ok. 1 passed; 0 failed; 37 filtered out",
@@ -65,6 +68,73 @@ test("reports only measured values and preserves all seven replacements", () => 
     firstMs: 60000, cpuMs: 144000, cpuPercent: 20, peakWorkingMiB: 600,
     peakPrivateMiB: 200, retainedPrivateMiB: 20});
   assert.doesNotMatch(JSON.stringify(r), /sensitive|private-file|startup profile/);
+});
+
+function detailedFixture(change = () => {}) {
+  return fixture(artifacts => {
+    for (const a of artifacts) {
+      Object.assign(a, {check_us: 3, max_check_us: 2, path_us: 1, open_us: 2, capture_us: 1, close_us: 1});
+    }
+    change(artifacts);
+  });
+}
+
+test("keeps the longest checkpoint inside the check total and separates other sources of delay", () => {
+  const input = detailedFixture(artifacts => {
+    const delayed = artifacts[7];
+    delayed.wall_us += 30_000_000;
+    delayed.other_us += 30_000_000;
+    delayed.check_us += 30_000_000;
+    delayed.max_check_us = 30_000_000;
+    delayed.path = "sensitive-file";
+  });
+  const {loads} = report(input);
+  for (const load of Object.values(loads)) {
+    assert.equal(load.maxFileOtherIndex, 7);
+    assert.equal(load.otherMs, 30000.175);
+    assert.equal(load.outsideFilesMs, 0.075);
+    assert.deepEqual(load.fileTiming, {
+      checkMs: 30000.03, maxCheckMs: 30000, pathMs: 0.01, openMs: 0.02,
+      captureMs: 0.01, closeMs: 0.01, residualMs: 0.02,
+      maxFileOtherCategory: "check", maxFileOtherCategoryMs: 30000.003,
+    });
+  }
+  assert.doesNotMatch(JSON.stringify(loads), /sensitive-file/);
+});
+
+test("identifies dominant file timing and preserves unmeasured time or ties", () => {
+  for (const category of ["path", "open", "capture", "close", "residual"]) {
+    const input = detailedFixture(artifacts => {
+      const delayed = artifacts[4];
+      delayed.wall_us += 30_000_000;
+      delayed.other_us += 30_000_000;
+      if (category !== "residual") delayed[category + "_us"] += 30_000_000;
+    });
+    const load = report(input).loads.restart;
+    assert.equal(load.maxFileOtherIndex, 4);
+    assert.equal(load.fileTiming.maxFileOtherCategory, category);
+    assert.ok(load.fileTiming[category + "Ms"] >= 30000);
+  }
+  const tie = detailedFixture(artifacts => { artifacts[0].open_us = 3; });
+  assert.equal(report(tie).loads.search.fileTiming.maxFileOtherCategory, null);
+});
+
+test("rejects partial, invalid or mixed file timing profiles", () => {
+  for (const change of [
+    a => { delete a[7].capture_us; },
+    a => { a[1].max_check_us = 4; },
+    a => { a[9].path_us = 4; },
+    a => { a[2].check_us = -1; },
+    a => { a[1].open_us = null; },
+    a => { a[0].close_us = 0.5; },
+  ]) {
+    assert.throws(() => report(detailedFixture(change)), /file timing/);
+  }
+  const oneField = fixture(a => { a[9].max_check_us = 0; });
+  assert.throws(() => report(oneField), /file timing/);
+  const mixed = detailedFixture();
+  mixed.logs.Inference = fixture().logs.Inference;
+  assert.throws(() => report(mixed), /mixed file timing/);
 });
 
 test("checks only explicit limits and never skips the slowest run", () => {

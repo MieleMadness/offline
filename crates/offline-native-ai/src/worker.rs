@@ -95,10 +95,15 @@ impl Owner {
         move || owner.cancelled(&ticket)
     }
 
-    fn check(&self, cancelled: &AtomicBool) -> Result<(), String> {
+    fn check_ticket(&self, cancelled: &AtomicBool) -> Result<(), String> {
         if self.cancelled(cancelled) {
             return Err("Native photo search cancelled".into());
         }
+        Ok(())
+    }
+
+    fn check(&self, cancelled: &AtomicBool) -> Result<(), String> {
+        self.check_ticket(cancelled)?;
         self.sources.check_native(&self.token)
     }
 }
@@ -307,12 +312,17 @@ fn run(
         let _priority = scheduling::for_job(&job.input);
         #[cfg(test)]
         let clock = matches!(&job.input, Input::DesktopSearch(..)).then(batch_tests::phase_clock);
-        let check = |_point| {
+        let check = |point| {
             #[cfg(test)]
             if let Some(clock) = &clock {
-                batch_tests::measure(clock, _point);
+                batch_tests::measure(clock, point);
             }
-            job.owner.check(&job.cancelled)
+            if point == super::Checkpoint::ArtifactRead {
+                // PhotoSearch polls the admitted source at this same checkpoint.
+                job.owner.check_ticket(&job.cancelled)
+            } else {
+                job.owner.check(&job.cancelled)
+            }
         };
         let result = (|| {
             job.owner.check(&job.cancelled)?;

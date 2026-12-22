@@ -19,6 +19,28 @@ impl MediaSources {
         self.source(token)?.check()
     }
 
+    /// Only for polling during model verification. Admission and each later
+    /// model phase still require a full registry lookup. A weak reference
+    /// follows the exact source without holding a closed ZIP open.
+    pub fn native_load_guard(
+        &self,
+        token: &str,
+    ) -> Result<impl Fn() -> Result<(), String> + '_, String> {
+        let generation = self.generation();
+        let source = self.source(token)?;
+        source.check()?;
+        let admitted = std::sync::Arc::downgrade(&source);
+        Ok(move || {
+            if self.native_registry_poisoned() || self.generation() != generation {
+                return Err("Source session unavailable.".into());
+            }
+            admitted
+                .upgrade()
+                .ok_or_else(|| "The verified ZIP connection is closed.".to_owned())?
+                .check()
+        })
+    }
+
     /// Keep the existing ZIP handle, member/index, encoding and size checks.
     /// Only the admitted compressed image leaves the archive reader.
     pub fn native_photo(&self, token: &str, member: &str, index: usize) -> Result<Vec<u8>, String> {

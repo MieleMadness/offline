@@ -81,11 +81,39 @@ function interruptions({Archive, Inference, Restart}) {
   return {archive, inference, restarts};
 }
 
+const counter = n => Number.isSafeInteger(n) && n >= 0;
+const stages = ["check", "path", "open", "capture", "close"];
+
+// Detailed profiles split each file's other_us. The longest checkpoint is
+// already included in check_us. Directory work outside file timers stays separate.
+function fileTiming(artifacts, slowestIndex) {
+  const fields = [...stages, "max_check"].map(stage => stage + "_us");
+  if (!artifacts.some(a => fields.some(key => Object.hasOwn(a, key)))) return;
+  const rows = artifacts.map(a => {
+    check(fields.every(key => counter(a[key])) && a.max_check_us <= a.check_us, "file timings");
+    const times = stages.map(stage => a[stage + "_us"]);
+    const residual = a.other_us - times.reduce((sum, us) => sum + us, 0);
+    check(residual >= 0, "file timing total");
+    return [...times, residual];
+  });
+
+  const categories = [...stages, "residual"];
+  const totals = Object.fromEntries(categories.map((category, i) =>
+    [category + "Ms", rows.reduce((sum, row) => sum + row[i], 0) / 1000]));
+  const slowest = rows[slowestIndex];
+  const peak = Math.max(...slowest);
+  return {
+    ...totals, maxCheckMs: Math.max(...artifacts.map(a => a.max_check_us)) / 1000,
+    maxFileOtherCategory: slowest.indexOf(peak) === slowest.lastIndexOf(peak)
+      ? categories[slowest.indexOf(peak)] : null,
+    maxFileOtherCategoryMs: peak / 1000,
+  };
+}
+
 function startup(log) {
   const loadUs = positive(one(log, /^phase load (\d+) us$/gm)[0]);
   const profile = JSON.parse(one(log, /^startup profile (\{.*\})$/gm)[0]);
   const {artifacts, wall_us: wall, other_us: overhead} = profile.verification;
-  const counter = n => Number.isSafeInteger(n) && n >= 0;
   check(Array.isArray(artifacts) && artifacts.length === 10 && counter(wall) && counter(overhead)
     && wall <= loadUs && Math.floor(wall / 1000) === profile.bundle_verification_ms, "verification clock");
   let bytes = 0, total = overhead, read = 0, hash = 0, longest = 0;
@@ -104,9 +132,11 @@ function startup(log) {
   // Keep the residual outside the file loop separate. A slow metadata check
   // must not look like time spent reading the model weights.
   const slowest = artifacts.reduce((a, b) => a.other_us >= b.other_us ? a : b);
+  const maxFileOtherIndex = artifacts.indexOf(slowest);
+  const timing = fileTiming(artifacts, maxFileOtherIndex);
   return {loadMs: loadUs / 1000, cpuMs, verifyMs: wall / 1000, readMs: read / 1000, hashMs: hash / 1000,
     outsideFilesMs: overhead / 1000, maxFileOtherMs: slowest.other_us / 1000,
-    maxFileOtherIndex: artifacts.indexOf(slowest),
+    maxFileOtherIndex, ...(timing && {fileTiming: timing}),
     otherMs: (wall - read - hash) / 1000, longestReadMs: longest / 1000};
 }
 
@@ -156,6 +186,8 @@ export function report({workerSha256, referenceSha256, backgroundWorkers, logs, 
   const {archive, inference, restarts} = interruptions(logs);
   const search = parity(logs.Search, policy.processors);
   const loads = {inference: startup(logs.Inference), restart: startup(logs.Restart), search: startup(logs.Search)};
+  check(Object.values(loads).every(load => Boolean(load.fileTiming) === Boolean(loads.search.fileTiming)),
+    "mixed file timing profiles");
   validate(limits);
   const data = {schema: "offline-desktop-cpu-v1", workerSha256, referenceSha256, backgroundWorkers,
     ...policy, loads, archive, inference, restarts, search};

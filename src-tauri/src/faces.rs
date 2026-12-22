@@ -164,6 +164,11 @@ impl VerifiedSource {
 }
 
 impl MediaSources {
+    #[cfg(feature = "native-ai-host")]
+    pub(crate) fn native_registry_poisoned(&self) -> bool {
+        self.active.is_poisoned()
+    }
+
     pub(crate) fn generation(&self) -> usize {
         self.generation.load(Ordering::Acquire)
     }
@@ -391,6 +396,63 @@ mod tests {
         zip.finish().unwrap();
         path
     }
+    #[cfg(feature = "native-ai-host")]
+    #[test]
+    fn native_load_guard_checks_revocation_without_waiting_on_registry() {
+        let path = fixture("synthetic");
+        let sources = MediaSources::default();
+        for reset in [false, true] {
+            let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+            let guard = sources.native_load_guard(&token).unwrap();
+            let source = sources.source(&token).unwrap();
+            let weak = Arc::downgrade(&source);
+
+            let (send, recv) = std::sync::mpsc::channel();
+            let result = std::thread::scope(|scope| {
+                let lock = sources.active.lock().unwrap();
+                scope.spawn(|| send.send(guard()).unwrap());
+                let result = recv.recv_timeout(std::time::Duration::from_secs(5));
+                // Release before joining even if the poll blocked on this lock.
+                drop(lock);
+                result
+            });
+            result.unwrap().unwrap();
+
+            if reset {
+                sources.reset();
+            } else {
+                sources.close(&token);
+            }
+            // Revocation must work even while another read owns the source.
+            assert!(guard().is_err());
+            drop(source);
+            assert!(weak.upgrade().is_none());
+            assert!(guard().is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(feature = "native-ai-host")]
+    #[test]
+    fn native_load_guard_fails_closed_on_registry_poisoning() {
+        let path = fixture("synthetic");
+        {
+            let sources = MediaSources::default();
+            let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+            let guard = sources.native_load_guard(&token).unwrap();
+            std::thread::scope(|scope| {
+                let poison = scope.spawn(|| {
+                    let _lock = sources.active.lock().unwrap();
+                    panic!("simulate a failed registry update");
+                });
+                assert!(poison.join().is_err());
+            });
+            assert!(guard().is_err());
+            assert!(sources.native_load_guard(&token).is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn renderer_reload_drops_live_sources_and_rejects_late_verification() {
         let path = fixture("synthetic");
