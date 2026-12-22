@@ -1,5 +1,50 @@
 # Offline — Family archive acceptance checklist
 
+## Reopening oversized galleries
+
+On Windows, the gallery can reuse verified photo offsets when ZIP directories exceed the gallery reader budget and the packed names exceed 32 MiB. The source keeps the immutable table only when the reserved row and translated-name storage fits in 8 MiB. MOV descriptors retain their own limits of 16,384 clips and 2 MiB of names. The table belongs to the same open, read-locked file. Reconnecting always checks the original ZIP again. Closing the gallery drops the visible name list and search results. Closing the source releases its metadata after outstanding operations finish.
+
+For a visible tile the native reader checks the requested ZIP index and exact name against the validated page. A unit test checks that this leaves the file cursor untouched. Off-page requests still check the parsed spelling or original central name. The reader checks image sizes and integrity as before.
+
+Build the optimized synthetic host and run in a local Windows session. The host is a test example excluded from the installer. Allow space for one temporary ZIP at a time, plus the build and WebView2 profile.
+
+```powershell
+npm run build
+cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol --example workspace_qa
+$exe = 'src-tauri/target/release/examples/workspace_qa.exe'
+$common = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-Count','100000','-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto')
+pwsh @common -DisjointPaths -PayloadGiB 2
+pwsh @common -DisjointPaths -ExtraMovies 2047
+pwsh @common
+pwsh @common -DisjointPaths -PayloadGiB 2 -AssetPhotos -ImportFirst
+pwsh @common -DisjointPaths -ExtraMovies 2047 -DuplicateAsset
+```
+
+The fixture has 100,000 photo entries. The 2.48 GB case includes two additional 1 GiB stored binary members after the photos so verification covers the extra bytes without changing the image indices. Each visit checks the same 24 metadata records and waits for the visible canvases in the four-column test panel. The totals below add indexing and visible thumbnail time, excluding the separate verification step and test pauses. Use the same measurement scripts on each revision.
+
+| Layout and version | Verify and open | First gallery | First reopen | Second reopen |
+| --- | ---: | ---: | ---: | ---: |
+| 2.48 GB unrelated folders, v0.74.0 | 1,740 ms | 906 ms | 598 ms | 598 ms |
+| 2.48 GB unrelated folders, v0.75.0 | 1,621 ms | 780 ms | 180 ms | 164 ms |
+| Unrelated folders and 2,049 MOVs, v0.74.0 | 353 ms | 787 ms | 699 ms | 704 ms |
+| Unrelated folders and 2,049 MOVs, v0.75.0 | 362 ms | 738 ms | 163 ms | 166 ms |
+| Short paths, v0.74.0 | 211 ms | 484 ms | 298 ms | 306 ms |
+| Short paths, v0.75.0 | 207 ms | 466 ms | 300 ms | 303 ms |
+
+On the 2.48 GB ZIP the two reopens spent 450 and 452 ms indexing before the change, then 10 and 11 ms afterward. The short-path control uses the existing shared ZIP reader and showed little change. Each row represents a single run on a recently generated local file. Filesystem caching, processor load and WebView2 initialization affect these timings. Repeat on a cold external drive for slow-storage coverage.
+
+The fresh 2.48 GB import took 1,943 ms for verification, inventory and social preview. The gallery then took 770 ms, 164 ms and 179 ms on consecutive visits. The test verifies the 5,000-entry preview limit and the full fingerprint. Separate MOV checks cover same-folder names, a renamed Live Photo, ambiguous identifiers, clip access after reopening, a wrong ZIP index and distant searches.
+
+### Mini PC follow-up
+
+Use the optimized host above for the same 30-pass check with 14 reopenings. Confirm the reported renderer is the integrated GPU, and record the panel dimensions, actual scale, late tiles and memory samples. A software renderer is a separate comparison. Leave personal archives out of the test.
+
+```powershell
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -Executable $exe -Count 100000 -DisjointPaths -Passes 30 -ReopenEvery 2 -Frames Auto -VariedPhotos -ExtendedScroll -CheckViewer -ReadDelayMs 30 -HighDpi -MeasureClose -RequireReady
+```
+
+The v0.75.0 RTX 3060 run at 150% scaling used an 870 × 547 panel. It recorded four fast thumbnail requests, zero late tiles across 21,352 observations, 60 animation callbacks per second and 419.9 MiB of WebView2 private memory 15 seconds after closing. Different panel dimensions change the visible tile count.
+
 ## Extended fast scrolling
 
 Use a local Windows session with a built frontend. Build the debug host with the embedded app so it can run without a development server.

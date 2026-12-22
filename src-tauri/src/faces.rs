@@ -162,6 +162,7 @@ fn retain_small(file: &File, zip: MediaZip) -> Option<MediaZip> {
 }
 
 pub(crate) struct MediaFile {
+    pub(crate) gallery_index: Option<crate::media::ReopenIndex>,
     thumbnails: crate::media::Thumbnails,
     motion: crate::media::live_photo::MotionIndex,
     file: File,
@@ -184,6 +185,16 @@ type GalleryReader = Mutex<Option<MediaZip>>;
 pub(crate) struct GalleryLease {
     source: std::sync::Weak<VerifiedSource>,
     reader: std::sync::Weak<GalleryReader>,
+}
+
+impl GalleryLease {
+    pub(crate) fn active(&self) -> bool {
+        self.source.upgrade().is_some_and(|source| {
+            source.check().is_ok() && source.gallery.lock().is_ok_and(|current| {
+                current.as_ref().is_some_and(|slot| self.reader.ptr_eq(&Arc::downgrade(slot)))
+            })
+        })
+    }
 }
 
 impl Drop for GalleryLease {
@@ -373,7 +384,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
+            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {gallery_index: None, motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -596,7 +607,7 @@ mod tests {
                 .compression_method(zip::CompressionMethod::Stored)).unwrap();
         }
         drop(writer.finish().unwrap());
-        let mut state = MediaFile {motion: Default::default(), thumbnails: Default::default(), file:File::open(&path).unwrap(), directory:None};
+        let mut state = MediaFile {gallery_index: None, motion: Default::default(), thumbnails: Default::default(), file:File::open(&path).unwrap(), directory:None};
         assert_eq!(state.with_directory(|zip| Ok(zip.len())).unwrap(), MAX_REUSED_ENTRIES+1);
         assert!(state.directory.is_none());
         drop(state);
@@ -608,7 +619,12 @@ mod tests {
         let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
         let source = sources.source(&token).unwrap();
         let previous = source.begin_gallery().unwrap();
+        assert!(previous.active());
+        let retained = previous.reader.upgrade().unwrap();
         let current = source.begin_gallery().unwrap();
+        assert!(!previous.active(), "a retained reader must not authorize reuse after replacement");
+        assert!(current.active());
+        drop(retained);
         drop(previous);
         let reader = current.reader.upgrade().unwrap();
         assert!(source.gallery.lock().unwrap().is_some());

@@ -1,10 +1,12 @@
-//! Session-only names for directories that exceed the packed path budget.
+//! Source-bound names for directories that exceed the packed path budget.
 //! Only the verified ZIP parser supplies offsets. No filenames are extracted.
 use super::{indexed_page, PhotoMatches, PhotoPage, PhotoRange, MAX_INDEX_PATH_BYTES};
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
 use zip::ZipArchive;
 
 const INVALID: &str = "The verified photo directory is unavailable.";
+const MAX_REOPEN_BYTES: usize = 8 * 1024 * 1024;
 const FIXED_CENTRAL_HEADER: u64 = 46;
 
 // A sequential search should read the directory in blocks, without a system
@@ -54,10 +56,17 @@ struct Row {
     location: Option<PhotoRange>,
 }
 
-pub(super) struct Names {
+// Only immutable metadata can cross gallery visits. Never carry a query,
+// result list or current page into a new session.
+pub(super) struct Index {
     rows: Vec<Row>,
     translated: String,
+}
+
+pub(super) struct Names {
+    index: Arc<Index>,
     matches: Option<PhotoMatches>,
+    visible: Vec<(usize, String)>,
 }
 
 impl Names {
@@ -103,10 +112,35 @@ impl Names {
             rows.push(row);
         }
         Ok(Some(Self {
-            rows,
-            translated,
+            index: Arc::new(Index { rows, translated }),
             matches,
+            visible: Vec::new(),
         }))
+    }
+
+    pub(super) fn reusable(&self) -> Option<Arc<Index>> {
+        let bytes = self.index.rows.capacity() * std::mem::size_of::<Row>()
+            + self.index.translated.capacity();
+        (bytes <= MAX_REOPEN_BYTES).then(|| Arc::clone(&self.index))
+    }
+
+    pub(super) fn reopen(index: &Arc<Index>) -> Self {
+        Self {
+            index: Arc::clone(index),
+            matches: None,
+            visible: Vec::new(),
+        }
+    }
+
+    // Only native, fully validated pages reach this method. A visible
+    // thumbnail can then go directly to its payload instead of alternating
+    // between the central directory and image data on every read.
+    pub(super) fn remember(&mut self, page: &PhotoPage) {
+        self.visible = page
+            .entries
+            .iter()
+            .map(|item| (item.zip_index, item.path.clone()))
+            .collect();
     }
 
     pub(super) fn page(
@@ -117,15 +151,11 @@ impl Names {
         query: &str,
         folder: Option<&str>,
     ) -> Result<PhotoPage, String> {
-        let Self {
-            rows,
-            translated,
-            matches,
-        } = self;
+        let Index { rows, translated } = self.index.as_ref();
         let mut window = Window::new(file);
-        indexed_page(
+        let page = indexed_page(
             rows.len(),
-            matches,
+            &mut self.matches,
             offset,
             limit,
             query,
@@ -141,7 +171,9 @@ impl Names {
                 path.push_str(name);
                 Ok((u64::from(row.size), row.index as usize))
             },
-        )
+        )?;
+        self.remember(&page);
+        Ok(page)
     }
 
     pub(super) fn location(
@@ -150,7 +182,8 @@ impl Names {
         index: usize,
         path: &str,
     ) -> Option<PhotoRange> {
-        let row = &self.rows[self
+        let row = &self.index.rows[self
+            .index
             .rows
             .binary_search_by_key(&index, |r| r.index as usize)
             .ok()?];
@@ -160,14 +193,41 @@ impl Names {
         }
         if row.translated {
             return (self
+                .index
                 .translated
                 .get(row.at as usize..row.at as usize + path.len())?
                 == path)
                 .then_some(location);
         }
+        if let Ok(i) = self.visible.binary_search_by_key(&index, |entry| entry.0) {
+            return (self.visible[i].1 == path).then_some(location);
+        }
         let mut raw = vec![0; path.len()];
         file.seek(SeekFrom::Start(row.at)).ok()?;
         file.read_exact(&mut raw).ok()?;
         (raw == path.as_bytes()).then_some(location)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reopening_budget_counts_reserved_space_and_starts_without_filter_state() {
+        let mut names = Names {
+            index: Arc::new(Index {
+                rows: Vec::with_capacity(1),
+                translated: String::with_capacity(MAX_REOPEN_BYTES),
+            }),
+            matches: Some(PhotoMatches::new("family".into(), Some("private"))),
+            visible: vec![(0, "private/photo.jpg".into())],
+        };
+        assert!(names.reusable().is_none());
+        Arc::get_mut(&mut names.index).unwrap().translated = String::new();
+        let next = Names::reopen(&names.reusable().unwrap());
+        assert!(Arc::ptr_eq(&names.index, &next.index));
+        assert!(next.matches.is_none());
+        assert!(next.visible.is_empty());
     }
 }

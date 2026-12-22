@@ -1,4 +1,4 @@
-# Run in a separate PowerShell process with the debug workspace_qa example.
+# Run in a separate PowerShell process with an isolated workspace_qa example.
 param(
     [Parameter(Mandatory=$true)][string]$Executable,
     [ValidateSet(50000,100000)][int]$Count=100000,
@@ -22,12 +22,15 @@ param(
     [switch]$MeasureClose,
     [switch]$CheckViewer,
     [switch]$StartupOnly,
+    [switch]$TimeReopen,
+    [ValidateSet(0,1,2)][int]$PayloadGiB=0,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
 $ErrorActionPreference='Stop'
 if (($ExtendedScroll -or $ReadDelayMs -or $HighDpi -or $RequireReady) -and ($Frames -eq 'Off' -or $StartupOnly)) { throw 'Frame checks require -Frames Auto or Software and a full run.' }
+if ($TimeReopen -and !$StartupOnly) { throw 'Use -TimeReopen with -StartupOnly.' }
 $exe=(Resolve-Path -LiteralPath $Executable).Path
-if ($exe -notmatch '[\\/]debug[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug workspace_qa example.' }
+if ($exe -notmatch '[\\/](?:debug|release)[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug or release workspace_qa example.' }
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -60,6 +63,8 @@ $env:OFFLINE_GALLERY_PREFIX=$prefix
 $env:OFFLINE_GALLERY_IMPORT=if ($ImportFirst) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_VIEWER=if ($CheckViewer) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_CLOSE=if ($MeasureClose) { '1' } else { '0' }
+$env:OFFLINE_GALLERY_REOPEN=if ($TimeReopen) { '1' } else { '0' }
+$env:OFFLINE_PAYLOAD_GIB=[string]$PayloadGiB
 $env:OFFLINE_GALLERY_STARTUP=if ($StartupOnly) { '1' } else { '0' }
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
@@ -143,6 +148,16 @@ try {
             }
             $entry=$archive.CreateEntry("elsewhere/renamed.MOV",[IO.Compression.CompressionLevel]::Fastest).Open()
             try { $entry.Write($renamed,0,$renamed.Length) } finally { $entry.Dispose() }
+        }
+        # Add stored bytes after the image entries so the known image indices
+        # and compression stay identical across verification throughput runs.
+        for ($part=0; $part -lt $PayloadGiB; $part++) {
+            $entry=$archive.CreateEntry("synthetic/payload-$part.bin",[IO.Compression.CompressionLevel]::NoCompression).Open()
+            try {
+                $block=[byte[]]::new(1MB)
+                $random.NextBytes($block)
+                for ($chunk=0; $chunk -lt 1024; $chunk++) { $entry.Write($block,0,$block.Length) }
+            } finally { $entry.Dispose() }
         }
     } finally { $archive.Dispose() }
     Write-Output "Mixed gallery $Count entries, $((Get-Item $path).Length) ZIP bytes"
