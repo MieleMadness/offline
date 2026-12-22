@@ -370,12 +370,19 @@ enum CachedDirectory {
     Scan(PageRanges),
 }
 
+// Bound to MediaFile, never to a path or fingerprint. Only a Windows
+// read-locked source can reuse positions after its gallery closes.
+pub(crate) struct ReopenIndex {
+    index: Arc<photo_names::Index>,
+    movies: Arc<library::stream::Movies>,
+}
+
 pub(crate) struct GallerySession {
     lease: crate::faces::GalleryLease,
     id: String,
     token: String,
     cache: Mutex<Option<CachedDirectory>>,
-    movies: std::sync::OnceLock<library::stream::Movies>,
+    movies: std::sync::OnceLock<Arc<library::stream::Movies>>,
 }
 
 impl GallerySession {
@@ -392,23 +399,40 @@ impl GallerySession {
     fn page(&self, state: &mut crate::faces::MediaFile, offset: usize, limit: usize, query: &str, folder: Option<&str>) -> Result<PhotoPage, String> {
         validate_photo_page(offset, limit, query)?;
         let mut cache = self.cache.lock().map_err(|_| "The photo directory is unavailable.".to_string())?;
+        if !self.lease.active() { return Err("This photo gallery is no longer open.".into()); }
+        if cache.is_none() {
+            if let Some(saved) = &state.gallery_index {
+                let _ = self.movies.set(Arc::clone(&saved.movies));
+                *cache = Some(CachedDirectory::Names(photo_names::Names::reopen(&saved.index)));
+            }
+        }
         if let Some(CachedDirectory::Packed(directory)) = cache.as_mut() {
             return directory.page(offset, limit, query, folder);
         }
         if let Some(CachedDirectory::Names(names)) = cache.as_mut() {
             return names.page(state.gallery_file(), offset, limit, query, folder);
         }
-        state.gallery_page(&self.lease, |zip, overflow| {
+        let mut reusable = None;
+        let page = state.gallery_page(&self.lease, |zip, overflow| {
             if cache.is_none() {
                 if let Some(file) = overflow {
                     let (directory, page, headers) = PhotoDirectory::prepare(
                         zip, MAX_INDEX_PATH_BYTES, offset, limit, query, folder,
                     )?;
-                    let movies = library::stream::Movies::capture(zip);
+                    let movies = Arc::new(library::stream::Movies::capture(zip));
                     *cache = Some(if let Some(headers) = headers {
-                        let fallback = PageRanges::capture(zip, &page);
-                        photo_names::Names::build(zip, file, directory.photos, headers, directory.matches)?
-                            .map_or(CachedDirectory::Scan(fallback), CachedDirectory::Names)
+                        match photo_names::Names::build(zip, file, directory.photos, headers, directory.matches)? {
+                            Some(mut names) => {
+                                names.remember(&page);
+                                if cfg!(windows) {
+                                    reusable = names.reusable().map(|index| ReopenIndex {
+                                        index, movies: Arc::clone(&movies),
+                                    });
+                                }
+                                CachedDirectory::Names(names)
+                            }
+                            None => CachedDirectory::Scan(PageRanges::capture(zip, &page)),
+                        }
                     } else { CachedDirectory::Packed(directory) });
                     let _ = self.movies.set(movies);
                     return Ok(page);
@@ -425,7 +449,9 @@ impl GallerySession {
                 }
                 Some(CachedDirectory::Names(_)) | None => Err("The photo directory is unavailable.".into()),
             }
-        })
+        })?;
+        if let Some(index) = reusable { state.gallery_index = Some(index); }
+        Ok(page)
     }
 }
 
@@ -1011,6 +1037,39 @@ mod tests {
         file.get_mut().truncate(10);
         assert!(rows.page(&mut file, 0, 5, "", None).is_err());
         assert!(rows.location(&mut file, 0, &names[0]).is_none());
+    }
+
+    #[test]
+    fn visible_names_skip_seeks_but_reopened_pages_start_without_queries_or_names() {
+        let mut zip = fixture(&[("red.jpg", PNG), ("red.mov", b"movie"), ("sky.jpg", PNG)]);
+        let mut file = zip.clone().into_inner();
+        let (dir, page, headers) = PhotoDirectory::prepare(&mut zip, 1, 0, 1, "red", None).unwrap();
+        let mut names = photo_names::Names::build(
+            &zip, &mut file, dir.photos, headers.unwrap(), dir.matches,
+        ).unwrap().unwrap();
+        names.remember(&page);
+        let saved = names.reusable().unwrap();
+        file.set_position(0);
+        let first = names.location(&mut file, 0, "red.jpg").unwrap();
+        assert!(first.has_movies && first.sibling.is_some());
+        assert!(names.location(&mut file, 0, "sky.jpg").is_none());
+        assert!(names.location(&mut file, 1, "red.jpg").is_none());
+        assert_eq!(file.position(), 0, "an exact page hit or mismatch needs no directory read");
+        drop(names);
+
+        let mut reopened = photo_names::Names::reopen(&saved);
+        assert!(reopened.location(&mut file, 0, "red.jpg").is_some());
+        assert!(file.position() > 0, "the previous visible page was released");
+        let next = reopened.page(&mut file, 0, 1, "sky", None).unwrap();
+        assert_eq!(next.total, 1);
+        assert_eq!(next.entries[0].zip_index, 2);
+        file.set_position(0);
+        assert!(reopened.location(&mut file, 2, "sky.jpg").is_some());
+        assert!(reopened.location(&mut file, 2, "red.jpg").is_none());
+        assert_eq!(file.position(), 0);
+        assert!(reopened.location(&mut file, 0, "red.jpg").is_some());
+        assert!(file.position() > 0, "off-page requests check the central name");
+        assert_eq!(reopened.page(&mut file, 0, 2, "", None).unwrap().total, 2);
     }
 
     #[test]

@@ -101,7 +101,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     console.error('Profile import ms',Math.round(performance.now()-opening));
     const movies=process.env.OFFLINE_GALLERY_LIVE==='1'?1:0;
     const assets=process.env.OFFLINE_GALLERY_ASSETS==='1'?1+Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES):0;
-    assert.equal(result.total,count+movies+assets);
+    assert.equal(result.total,count+movies+assets+Number(process.env.OFFLINE_PAYLOAD_GIB||0));
     assert.equal(result.shown,5000);
     assert.equal(result.hash,expected);
     token=result.token;
@@ -119,7 +119,37 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   const first=await page(0);
   assert.equal(first.total,count);
   assert.equal(first.entries[0].path,rootAt(0)+(unique?'Lake/Folder-0/':'Lake/')+'shot-0.jpg');
-  await mark('Index ms '+Math.round(performance.now()-start));
+  const initialIndexMs=Math.round(performance.now()-start);
+  await mark('Index ms '+initialIndexMs);
+  if(process.env.OFFLINE_GALLERY_REOPEN==='1'){
+    // Time the first visible canvases separately from ZIP verification.
+    // Each subsequent visit starts a new gallery on the same connection.
+    for(let visit=0;visit<3;visit++){
+      const since=visit===0?start:performance.now();
+      if(visit){
+        sessionId=crypto.randomUUID();
+        await invoke('begin_photo_gallery',{sessionId,token});
+      }
+      const current=visit===0?first:await page(0);
+      const indexed=visit===0?initialIndexMs:Math.round(performance.now()-since);
+      assert.deepEqual(current,first);
+      const render=performance.now();
+      await evaluate(`ScrollQA.expand(${JSON.stringify(token)},${JSON.stringify(current.entries)});true`);
+      for(let i=0;i<500 && !await evaluate('ScrollQA.ready()');i++) await pause(10);
+      assert.ok(await evaluate('ScrollQA.ready()'),'first gallery viewport did not settle');
+      const drawn=Math.round(performance.now()-render);
+      console.error('Gallery visit',visit+1,JSON.stringify({indexMs:indexed,visibleMs:drawn,totalMs:indexed+drawn}));
+      await evaluate('ScrollQA.mount(null,[]);true');
+      await pause(250);
+      assert.deepEqual(await evaluate('ScrollQA.state()'),[0,0,false,true]);
+      if(visit<2){
+        await invoke('end_photo_gallery',{sessionId});
+        await assert.rejects(page(0),/no longer open/);
+      }
+    }
+    assert.deepEqual(await evaluate('ScrollQA.dispose()'),[0,0,false,true]);
+  }
+
   const read=()=>invoke('read_archive_image',{token,index:0,member:first.entries[0].path,thumbnail:true});
   for(let i=0;i<2;i++){
     const at=performance.now();

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.75.0 · Faster reopening of large galleries (unreleased)
+
+- Reuse verified photo positions on the same read-locked Windows ZIP when unrelated folder names exceed the packed index limit. Keep the photo table within 8 MiB for reuse and preserve separate MOV limits.
+- Check visible tiles against their validated page to avoid rereading each filename from the ZIP directory. Keep exact checks for off-page photos and skip the fallback scan when the table succeeds.
+- Add [optimized Windows measurements](docs/ACCEPTANCE.md#reopening-oversized-galleries) for first display, repeated visits, large stored payloads, fresh import and Live Photo matching.
+
 ## v0.74.0 · Faster gallery scrolling (unreleased)
 
 - Start loading gallery rows earlier and reuse completed thumbnails on quick direction changes. Keep the two-read limit and release pending work when a tile moves away.
