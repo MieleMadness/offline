@@ -1,4 +1,5 @@
-use super::{validate_native_query, MediaSources, NativeVector, PhotoSearch};
+use super::{validate_native_query, MediaSources, NativeVector, PhotoRun, PhotoSearch};
+use photo_cache::Purpose;
 use std::{
     path::PathBuf,
     sync::{
@@ -416,7 +417,7 @@ fn run(
         #[cfg(windows)]
         let _priority = scheduling::for_job(&job.input);
         #[cfg(test)]
-        let clock = matches!(&job.input, Input::DesktopSearch(..)).then(batch_tests::phase_clock);
+        let clock = (!matches!(&job.input, Input::Query(_))).then(batch_tests::phase_clock);
         let check = |point| {
             #[cfg(test)]
             if let Some(clock) = &clock {
@@ -495,27 +496,33 @@ fn run(
                         );
                         active()?;
                         let bytes = read.map_err(|_| UNREADABLE)?;
-                        cache.resolve(bytes, active, |rgb| {
+                        cache.resolve(Purpose::Desktop, bytes, active, |rgb| {
                             #[cfg(windows)]
                             let check = scheduling::image_check(check);
-                            search.encode_photo(rgb, Some(&run), check)
+                            search.encode_photo(rgb, PhotoRun::Desktop(&run), check)
                         })
                     });
                 }
                 Input::Photo(member, index) | Input::BackgroundPhoto(member, index) => {
-                    let rgb = search.prepare_photo(
+                    let active = || owner.check(&job.cancelled);
+                    active()?;
+                    let bytes = sources.native_photo_checked(
+                        &owner.token,
                         &member,
                         index,
-                        check,
                         owner.read_stop(&job.cancelled),
                     )?;
-                    if background {
-                        serve_pending_query(&slot, &job.owner, |text, cancelled| {
-                            search.query(text, |_| job.owner.check(cancelled))
-                        });
-                    }
-                    job.owner.check(&job.cancelled)?;
-                    search.encode_photo(rgb, None, check)
+                    cache.resolve(Purpose::Single, bytes, active, |rgb| {
+                        if background {
+                            serve_pending_query(&slot, &job.owner, |text, cancelled| {
+                                search.query(text, |_| job.owner.check(cancelled))
+                            });
+                        }
+                        // A pending query has its own ticket. Publish the image's
+                        // cancellation handle only once control returns to it.
+                        let run = owner.begin_run(&job.cancelled)?;
+                        search.encode_photo(rgb, PhotoRun::Single(&run), check)
+                    })
                 }
             }?;
             job.reply
@@ -754,7 +761,7 @@ impl PhotoWorker {
     }
 }
 
-/// Drop cancels the ticket and asks any active desktop graph to stop.
+/// Drop cancels the ticket and interrupts its active image or desktop graph.
 pub struct PhotoTicket {
     owner: Arc<Owner>,
     cancelled: Arc<AtomicBool>,

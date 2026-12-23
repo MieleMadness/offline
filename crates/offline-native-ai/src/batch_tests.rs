@@ -577,6 +577,81 @@ fn uncached_archive_switches() {
     assert!(worker.query("blue").is_err());
 }
 
+#[test]
+#[ignore = "generated photos and verified local bundle, single requests and desktop reuse"]
+fn mixed_photo_reuse() {
+    let (archive, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let token = archive.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let loads = LOADS.load(Ordering::Relaxed);
+    let encoded = ENCODED.load(Ordering::Relaxed);
+    let start = Instant::now();
+    let receive = |ticket: &PhotoTicket| loop {
+        assert!(start.elapsed() < Duration::from_secs(300));
+        if let Some(vector) = ticket.try_result().unwrap() {
+            break vector;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let member = |i: usize| (format!("photos/{}", NAMES[i]), i);
+    let search = |i: usize, indices: &[usize]| {
+        let members: Vec<_> = indices.iter().copied().map(member).collect();
+        let ticket = worker
+            .desktop_search(cases[i]["text"].as_str().unwrap(), members.into())
+            .unwrap();
+        let mut delta = compare(&cases[i]["query"], &receive(&ticket));
+        for index in indices {
+            delta = delta.max(compare(&cases[*index]["image"], &receive(&ticket)));
+        }
+        delta
+    };
+    #[cfg(windows)]
+    let cpu = process_cpu();
+    // Load with desktop settings. Then request two other photos independently.
+    let mut delta = search(0, &[0]);
+    let background = worker.background_photo(&member(1).0, 1).unwrap();
+    delta = delta.max(compare(&cases[1]["image"], &receive(&background)));
+    let single = worker.photo(&member(2).0, 2).unwrap();
+    delta = delta.max(compare(&cases[2]["image"], &receive(&single)));
+    assert_eq!(ENCODED.load(Ordering::Relaxed) - encoded, 3);
+    let batch = Instant::now();
+    #[cfg(windows)]
+    let batch_cpu = process_cpu();
+    delta = delta.max(search(1, &[2, 0, 1]));
+    println!("overlapping search {:?}", batch.elapsed());
+    #[cfg(windows)]
+    println!("overlapping CPU {:?}", process_cpu() - batch_cpu);
+    let repeat = worker.photo(&member(0).0, 0).unwrap();
+    delta = delta.max(compare(&cases[0]["image"], &receive(&repeat)));
+    println!(
+        "mixed elapsed {:?} maximum delta {delta:e}",
+        start.elapsed()
+    );
+    #[cfg(windows)]
+    println!("mixed CPU {:?}", process_cpu() - cpu);
+    memory("after mixed requests");
+    // A hit must still pass archive member/index validation.
+    let wrong = worker.photo(&member(1).0, 2).unwrap();
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(300));
+        match wrong.try_result() {
+            Err(_) => break,
+            Ok(Some(_)) => panic!("invalid member served from cache"),
+            Ok(None) => thread::sleep(Duration::from_millis(10)),
+        }
+    }
+    assert_eq!(LOADS.load(Ordering::Relaxed) - loads, 1);
+    assert_eq!(ENCODED.load(Ordering::Relaxed) - encoded, 3);
+    sources.close_native(&token);
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(start.elapsed() < Duration::from_secs(300));
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(single.try_result().is_err());
+}
+
 // Sum user and kernel time across the worker and the runtime's internal threads.
 #[cfg(windows)]
 fn process_cpu() -> Duration {

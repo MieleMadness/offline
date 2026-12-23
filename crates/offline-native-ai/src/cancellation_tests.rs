@@ -276,6 +276,65 @@ fn cancellation_under_load() {
 }
 
 #[test]
+#[ignore = "verified CPU bundle and generated photos, standalone image cancellation"]
+fn stop_single_and_background_images() {
+    let (archive, cases) = reference_archive("desktop-batch-v1", &NAMES);
+    let sources = Arc::new(MediaSources::default());
+    let token = archive.connect(&sources);
+    let bundle = PathBuf::from(std::env::var_os("OFFLINE_TEST_GEMMA").unwrap());
+    let worker = PhotoWorker::start(sources.clone(), token.clone(), bundle).unwrap();
+    let events = observe_graphs();
+    let event = |expected| {
+        expect_event(expected, || {
+            events.recv_timeout(Duration::from_secs(90)).unwrap()
+        })
+    };
+    let encoded = ENCODED.load(Ordering::Relaxed);
+    let name = format!("photos/{}", NAMES[0]);
+    for background in [true, false] {
+        let ticket = if background {
+            worker.background_photo(&name, 0)
+        } else {
+            worker.photo(&name, 0)
+        }
+        .unwrap();
+        event(Event::Vision);
+        thread::sleep(Duration::from_millis(100));
+        let stop = Instant::now();
+        drop(ticket);
+        let interrupted = event(Event::Interrupted);
+        assert!(interrupted >= stop);
+        println!(
+            "single background {background} interruption {:?}",
+            interrupted - stop
+        );
+        assert_eq!(ENCODED.load(Ordering::Relaxed), encoded);
+    }
+    let replacement = worker
+        .desktop_search(cases[0]["text"].as_str().unwrap(), vec![(name, 0)].into())
+        .unwrap();
+    event(Event::Vision);
+    event(Event::VisionFinished);
+    let deadline = Instant::now() + Duration::from_secs(90);
+    for key in ["query", "image"] {
+        loop {
+            assert!(Instant::now() < deadline);
+            if let Some(value) = replacement.try_result().unwrap() {
+                compare(&cases[0][key], &value);
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(ENCODED.load(Ordering::Relaxed), encoded + 1);
+    sources.close_native(&token);
+    while crate::ACTIVE.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 #[ignore = "verified CPU bundle and generated eight-photo reference, repeated same-source retries"]
 fn repeated_same_archive_restarts() {
     let (archive, cases) = reference_archive("desktop-batch-v1", &NAMES);

@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 23, 2026 · [Reusing completed photo recognition](NATIVE_PHOTO_ADAPTER.md)
+
+With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition.
+
 ## December 23, 2026 · [CPU use during active image recognition](NATIVE_PHOTO_ADAPTER.md)
 
 The Windows worker keeps its existing four vision threads and three text threads. Tests of a smaller pool and fewer preferred helpers lowered the CPU percentage by slowing recognition. Disabling Windows dynamic priority boosts did not reduce CPU use. Model, memory policy, cache keys and search behavior are unchanged. The desktop report now measures active CPU use and competing task throughput.

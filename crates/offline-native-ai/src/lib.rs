@@ -242,30 +242,21 @@ impl<'a> PhotoSearch<'a> {
         index: usize,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
-        let rgb = self.prepare_photo(member, index, &mut check, || false)?;
-        self.encode_photo(rgb, None, check)
-    }
-
-    fn prepare_photo(
-        &self,
-        member: &str,
-        index: usize,
-        mut check: impl FnMut(Checkpoint) -> Result<(), String>,
-        stopped: impl Fn() -> bool + Send + 'static,
-    ) -> Result<RgbImage, String> {
         check(Checkpoint::PrepareImage)?;
         let bytes = self
             .sources
-            .native_photo_checked(&self.token, member, index, stopped)?;
+            .native_photo_checked(&self.token, member, index, || false)?;
         check(Checkpoint::PrepareImage)?;
         self.sources.check_native(&self.token)?;
-        decode(&bytes)
+        let rgb = decode(&bytes)?;
+        drop(bytes);
+        self.encode_photo(rgb, PhotoRun::Direct, check)
     }
 
     fn encode_photo(
         &mut self,
         rgb: RgbImage,
-        run: Option<&InferenceRun>,
+        task: PhotoRun<'_>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
         #[cfg(windows)]
@@ -274,7 +265,10 @@ impl<'a> PhotoSearch<'a> {
             rgb.width(),
             rgb.height(),
             rgb.into_raw(),
-            run,
+            match task {
+                PhotoRun::Direct => None,
+                PhotoRun::Single(run) | PhotoRun::Desktop(run) => Some(run),
+            },
             |point| {
                 // On interruption ORT can return without VisionFinished.
                 // The guard also drops when encode_photo returns an error.
@@ -285,7 +279,7 @@ impl<'a> PhotoSearch<'a> {
                 check(point)?;
                 self.sources.check_native(&self.token)?;
                 #[cfg(windows)]
-                if point == Checkpoint::Vision && run.is_some() {
+                if point == Checkpoint::Vision && matches!(task, PhotoRun::Desktop(_)) {
                     priority = self.vision_pool.foreground();
                 }
                 Ok(())
@@ -296,6 +290,13 @@ impl<'a> PhotoSearch<'a> {
 }
 #[cfg(test)]
 mod tests;
+
+// A cancellable individual photo still runs at its normal worker priority.
+enum PhotoRun<'a> {
+    Direct,
+    Single(&'a InferenceRun),
+    Desktop(&'a InferenceRun),
+}
 
 mod worker;
 pub use worker::{PhotoTicket, PhotoWorker};

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Native photo search
+
+- Reuse verified results across desktop, individual and background requests for the same archive. Keep recently matched photos when a batch changes.
+- Interrupt active recognition when an individual or background photo ticket is cancelled.
+
 ## Unreleased · Recognition CPU measurements
 
 - Added optional limits for CPU use during vision and total recognition, along with total recognition time and CPU time.
