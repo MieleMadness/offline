@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.78.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.79.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -62,8 +62,10 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Isolate verification delays and diagnose inconsistent reads](ACCEPTANCE.md#verification-diagnostics). Time the Windows read-only open, full SHA-256 pass and directory parsing separately. Reject incomplete and oversized reads. Check positional reads against independent whole-file fingerprints even after driver failure.
 - [x] [Speed up fresh searches](ACCEPTANCE.md#fresh-searches-and-first-gallery-visits) with repeated folder text and legacy filenames. Compare result positions and timings against the whole-path filter. Check fresh, repeated and narrowed queries on separate connections.
 - [x] Reuse the parsed ZIP during eligible Windows imports. Check cancellation, exact photo and MOV references, the 8 MiB limit and a moving file cursor during verification. The 200,000-photo first page after import took 15 ms in the [desktop comparison](ACCEPTANCE.md#desktop-measurements).
-- [ ] Reduce first-page variation after reconnect. Shared-parent first indexing still ranged from 711 to 2,082 ms. Measure time spent opening, verifying and preparing indexes during import separately. Total import through first results increased in the comparison.
-- [ ] Characterize the intermittent Windows read-only open wait on external storage. Repeat cold first-page and search tests while preserving the original read lock and full verification.
+- [x] [Combine inventory and preview discovery](ACCEPTANCE.md#import-pass-comparison) while preserving full-directory validation, cancellation and history order. The paired 100,000-photo test cut median scan time from 673 to 218 ms.
+- [x] [Time the complete Windows import](ACCEPTANCE.md#windows-import-results). Separate file open, verification, ZIP parsing, inventory, preview and gallery work. Reproduce the intermittent 11-second wait outside Offline on both local volumes.
+- [ ] Investigate the Windows wait on a second machine and slower external storage with the [read-only control](ACCEPTANCE.md#independent-read-only-opens). The responsible Windows component is still unknown. Keep the read lock and full verification.
+- [ ] Reduce first-page variation after reconnect and deep-folder inventory cost. Repeat cold first-page and search tests separately from fresh import timing.
 - [ ] Exercise conflicting Unicode extra fields at scale and mixed legacy encodings beyond the translated-name budget. The original v0.75.0 mismatch lacked enough evidence for a definitive diagnosis.
 - [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives with more than 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals and cold reads across extended sessions.

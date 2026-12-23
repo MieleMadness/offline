@@ -165,17 +165,28 @@ pub async fn read_profile_archive(
     let mut job = imports.start(&job_id, progress.map(|p| p.channel_on(webview)))?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         job.check()?;
+        #[cfg(feature = "gallery-qa")]
+        let start = std::time::Instant::now();
         let mut file = open_locked(&path)?;
+        #[cfg(feature = "gallery-qa")]
+        let locked = start.elapsed();
         let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
+        #[cfg(feature = "gallery-qa")]
+        let hashed = start.elapsed();
         let name = Path::new(&path).file_name().and_then(|name| name.to_str())
             .unwrap_or("Archive.zip").to_owned();
         let mut directory = open_verified_zip(&mut file)?;
-        let report = crate::archive::scan_zip_checked(&mut directory, name,
-            |n, total| job.report("inventory", n as u64, total as u64))?;
-        job.report("organize", 0, 1)?;
-        let social = crate::social::scan_checked(&mut directory, |n, total| {
-            job.report(if total == 0 { "organize" } else { "preview" }, n as u64, total as u64)
+        #[cfg(feature = "gallery-qa")]
+        let parsed = start.elapsed();
+        #[cfg(feature = "gallery-qa")]
+        let mut inventoried = parsed;
+        let (report, social) = crate::social::scan_profile(&mut directory, name, |stage, n, total| {
+            #[cfg(feature = "gallery-qa")]
+            if stage == "organize" { inventoried = start.elapsed(); }
+            job.report(stage, n as u64, total as u64)
         })?;
+        #[cfg(feature = "gallery-qa")]
+        let previewed = start.elapsed();
         // Inventory has already touched the local headers. Reuse the parsed
         // directory only for photo-heavy ZIPs too large for a gallery reader.
         // Regular reconnects remain lazy and never pre-read the photo payloads.
@@ -190,7 +201,14 @@ pub async fn read_profile_archive(
         // An optional gallery index may fail independently of the inventory,
         // but cancellation must always prevent registering the source.
         job.report("preview", 1, 1)?;
+        #[cfg(feature = "gallery-qa")]
+        let indexed = start.elapsed();
         let directory = retain_small(&file, directory);
+        #[cfg(feature = "gallery-qa")]
+        eprintln!("Native import ms lock={} hash={} parse={} inventory={} preview={} gallery={} retain_or_drop={} cached={}",
+            locked.as_millis(), (hashed - locked).as_millis(), (parsed - hashed).as_millis(),
+            (inventoried - parsed).as_millis(), (previewed - inventoried).as_millis(),
+            (indexed - previewed).as_millis(), (start.elapsed() - indexed).as_millis(), gallery_index.is_some());
         Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file, directory, gallery_index))
     }).await;
     imports.stop(Some(&job_id));

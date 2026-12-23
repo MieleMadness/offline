@@ -16,6 +16,7 @@ param(
     [switch]$TrackPadding,
     [ValidateRange(0,16383)][int]$ExtraMovies=0,
     [switch]$ImportFirst,
+    [switch]$ProbeOpen,
     [switch]$VariedPhotos,
     [switch]$ExtendedScroll,
     [ValidateRange(0,100)][int]$ReadDelayMs=0,
@@ -37,7 +38,7 @@ if ($Count -eq 250000 -and ($PayloadGiB -or $LivePhotos -or $AssetPhotos -or $Ex
 if ($PathRepeats -ne 12 -and !($BeyondBudget -or $UniquePaths -or $DisjointPaths)) {
     throw 'Choose -UniquePaths, -DisjointPaths or -BeyondBudget to vary folder depth.'
 }
-if ($VerifyPasses -gt 1 -and (!$StartupOnly -or $ImportFirst)) { throw 'Repeated verification requires -StartupOnly without -ImportFirst.' }
+if ($VerifyPasses -gt 1 -and !$StartupOnly) { throw 'Repeated verification requires -StartupOnly.' }
 if ($TimeReopen -and !$StartupOnly) { throw 'Use -TimeReopen with -StartupOnly.' }
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 if ($exe -notmatch '[\\/](?:debug|release)[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug or release workspace_qa example.' }
@@ -177,6 +178,19 @@ try {
     # Independently cross-check the driver's before/after fingerprint. Keep
     # this outside the timed phases and open no handles during the test.
     $before=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    if ($ProbeOpen) {
+        # Independent Windows control. Every handle is read-only and closed
+        # before starting the host. Alternate order to expose warm-cache effects.
+        foreach ($hint in 'None','SequentialScan','SequentialScan','None') {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $handle=[IO.File]::OpenHandle($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read,[IO.FileOptions]$hint)
+            try {
+                $elapsed=$clock.ElapsedMilliseconds
+                if ([IO.RandomAccess]::GetLength($handle) -ne (Get-Item -LiteralPath $path).Length) { throw 'Unexpected probe size.' }
+                Write-Output "Windows read-only open hint=$hint ms=$elapsed"
+            } finally { $handle.Dispose() }
+        }
+    }
     $env:OFFLINE_GALLERY_VERIFY_PASSES=[string]$VerifyPasses
     $env:OFFLINE_GALLERY_BYTES=[string](Get-Item -LiteralPath $path).Length
     $env:OFFLINE_GALLERY_SHA=$before

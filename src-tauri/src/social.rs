@@ -355,8 +355,7 @@ fn balanced_text_order_checked<R: Read + Seek>(archive: &mut ZipArchive<R>, chec
 
 fn ordered_documents<R: Read + Seek>(archive: &mut ZipArchive<R>, preview: bool,
     mut check: impl FnMut() -> Result<(), String>) -> Result<Vec<usize>, String> {
-    let mut groups: [VecDeque<usize>; 3] = Default::default();
-    let mut message_pages = Vec::new();
+    let mut documents = Documents::default();
     for index in 0..archive.len() {
         check()?;
         let file = crate::archive::checked_metadata(archive, index)
@@ -366,23 +365,41 @@ fn ordered_documents<R: Read + Seek>(archive: &mut ZipArchive<R>, preview: bool,
         if !safe_name(&path) || file.enclosed_name().is_none() {
             return Err("Unsafe path found in archive. No content was imported.".into());
         }
-        let lower = path.to_ascii_lowercase();
+        documents.include(index, &path.to_ascii_lowercase(), preview);
+    }
+    Ok(documents.ordered())
+}
+
+// Store slots only. The full-history reader retains the original v2 grouping,
+// while both preview entry points use the expanded import formats.
+#[derive(Default)]
+struct Documents {
+    groups: [VecDeque<usize>; 3],
+    message_pages: Vec<(u64, usize)>,
+}
+
+impl Documents {
+    fn include(&mut self, index: usize, lower: &str, preview: bool) {
         if !(lower.ends_with(".json") || lower.ends_with(".html") || lower.ends_with(".htm")) {
-            continue;
+            return;
         }
-        let group = text_group(&lower, preview);
-        if group == 1 { message_pages.push((message_part(&lower), index)); }
-        else { groups[group].push_back(index); }
+        let group = text_group(lower, preview);
+        if group == 1 { self.message_pages.push((message_part(lower), index)); }
+        else { self.groups[group].push_back(index); }
     }
-    message_pages.sort_unstable(); // The directory index breaks equal-part ties.
-    groups[1].extend(message_pages.into_iter().map(|(_, index)| index));
-    let mut order = Vec::with_capacity(groups.iter().map(VecDeque::len).sum());
-    while groups.iter().any(|group| !group.is_empty()) {
-        for group in &mut groups {
-            if let Some(index) = group.pop_front() { order.push(index); }
+
+    fn ordered(self) -> Vec<usize> {
+        let Self { mut groups, mut message_pages } = self;
+        message_pages.sort_unstable(); // The directory index breaks equal-part ties.
+        groups[1].extend(message_pages.into_iter().map(|(_, index)| index));
+        let mut order = Vec::with_capacity(groups.iter().map(VecDeque::len).sum());
+        while groups.iter().any(|group| !group.is_empty()) {
+            for group in &mut groups {
+                if let Some(index) = group.pop_front() { order.push(index); }
+            }
         }
+        order
     }
-    Ok(order)
 }
 
 fn ingest_messages(
@@ -523,12 +540,37 @@ pub(crate) fn scan<R: Read + Seek>(mut archive: ZipArchive<R>) -> Result<SocialA
     scan_checked(&mut archive, |_, _| Ok(()))
 }
 
+// Bind the document slots to the very same ZIP borrow used for validation.
+// A late invalid header or cancellation discards the entire plan before
+// any preview member is opened. Standalone readers still validate themselves.
+pub(crate) fn scan_profile<R: Read + Seek>(
+    archive: &mut ZipArchive<R>, name: String,
+    mut progress: impl FnMut(&'static str, usize, usize) -> Result<(), String>,
+) -> Result<(crate::archive::ArchiveReport, SocialArchive), String> {
+    let mut documents = Documents::default();
+    let report = crate::archive::inventory_checked(archive, name,
+        |n, total| progress("inventory", n, total),
+        |index, lower| documents.include(index, lower, true))?;
+    progress("organize", 0, 1)?;
+    let social = read_documents(archive, documents.ordered(),
+        |n, total| progress("preview", n, total))?;
+    Ok((report, social))
+}
+
 pub(crate) fn scan_checked<R: Read + Seek>(
     archive: &mut ZipArchive<R>, mut check: impl FnMut(usize, usize) -> Result<(), String>,
 ) -> Result<SocialArchive, String> {
     if archive.len() > MAX_ENTRIES {
         return Err("This ZIP exceeds the 250,000-entry safety limit.".into());
     }
+    let order = ordered_documents(archive, true, || check(0, 0))?;
+    read_documents(archive, order, check)
+}
+
+fn read_documents<R: Read + Seek>(
+    archive: &mut ZipArchive<R>, order: Vec<usize>,
+    mut check: impl FnMut(usize, usize) -> Result<(), String>,
+) -> Result<SocialArchive, String> {
     let mut posts = Vec::new();
     let mut conversations = BTreeMap::new();
     let mut categories = BTreeMap::new();
@@ -545,7 +587,6 @@ pub(crate) fn scan_checked<R: Read + Seek>(
     let (mut oversized_files, mut file_budget_files, mut byte_budget_files, mut invalid_files) = (0, 0, 0, 0);
 
     let mut unreadable = [0usize; 2];
-    let order = ordered_documents(archive, true, || check(0, 0))?;
     for (position, &i) in order.iter().enumerate() {
         check(position, order.len())?;
         let mut file = archive.by_index(i)
@@ -706,6 +747,96 @@ mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+
+    // Compare the two algorithms on identical bytes, independently of Windows
+    // file open, hashing and ZIP directory parsing. Do not assert wall times.
+    #[test]
+    #[ignore = "optimized synthetic import timings"]
+    fn compare_inventory_and_preview_passes() {
+        let parent = "Family reunion 2025/Camera originals/".repeat(12);
+        let names: Vec<_> = (0..100_000).map(|n| format!("photos/{parent}Trip-{n}/image-{n}.jpg")).collect();
+        let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), "x")).collect();
+        files.extend([("account/about.json", "[]"), ("posts/your_posts_1.json", "[]")]);
+        let bytes = fixture(&files).into_inner().into_inner();
+        let mut times = [Vec::new(), Vec::new()];
+        let mut expected = None;
+        for round in 0..6 {
+            for step in 0..2 {
+                let mode = (step + round) % 2;
+                let mut zip = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+                let start = std::time::Instant::now();
+                let pair = if mode == 0 {
+                    let report = crate::archive::scan_zip_checked(&mut zip, "example.zip".into(), |_, _| Ok(())).unwrap();
+                    (report, scan_checked(&mut zip, |_, _| Ok(())).unwrap())
+                } else {
+                    scan_profile(&mut zip, "example.zip".into(), |_, _, _| Ok(())).unwrap()
+                };
+                times[mode].push(start.elapsed().as_micros());
+                let result = serde_json::to_vec(&pair).unwrap();
+                if let Some(previous) = &expected {
+                    assert_eq!(previous, &result);
+                } else {
+                    expected = Some(result);
+                }
+            }
+        }
+        for (mode, samples) in times.iter_mut().enumerate() {
+            samples.sort_unstable();
+            eprintln!("import mode={mode} median_us={} samples={samples:?}", (samples[2] + samples[3])/2);
+        }
+    }
+
+    #[test]
+    fn combined_inventory_matches_standalone_preview_and_keeps_slots_beyond_preview_limit() {
+        let names: Vec<_> = (0..5_001).map(|i| format!("photos/Trip-{i}/ÉtÉ.JPG")).collect();
+        let mut files: Vec<_> = names.iter().map(|name| (name.as_str(), "image")).collect();
+        files.extend([
+            ("MESSAGES/inbox/example/message_2.JSON", r#"{"messages":[{"text":"second"}]}"#),
+            (r"messages\inbox\example\message_1.json", r#"{"messages":[{"text":"first"}]}"#),
+            ("your_posts_2.json", r#"{"posts_v1":[{"text":"snow"}]}"#),
+            ("account/profile.htm", "<article>hello</article>"),
+            ("facebook/about.json", r#"{"title":"test"}"#),
+        ]);
+        let mut zip = fixture(&files);
+        let independent_report = crate::archive::scan_zip(zip.clone(), "test.zip".into()).unwrap();
+        let independent_social = scan(zip.clone()).unwrap();
+        let mut stages = Vec::new();
+        let (report, social) = scan_profile(&mut zip, "test.zip".into(), |stage, n, total| {
+            stages.push((stage, n, total));
+            Ok(())
+        }).unwrap();
+        let report = serde_json::to_value(report).unwrap();
+        assert_eq!(report, serde_json::to_value(independent_report).unwrap());
+        assert_eq!(report["displayedFiles"], 5000);
+        assert_eq!(report["totalFiles"], files.len());
+        assert_eq!(report["formatHint"], "Facebook-style export");
+        assert_eq!(social.posts.len(), 1);
+        assert_eq!(social.conversations.iter().map(|c| c.messages.len()).sum::<usize>(), 2);
+        assert_eq!(serde_json::to_value(social).unwrap(), serde_json::to_value(independent_social).unwrap());
+        assert_eq!(stages.iter().filter(|s| s.0 == "inventory").count(), files.len());
+        assert_eq!(stages[files.len()], ("organize", 0, 1));
+        assert_eq!(stages[files.len()+1], ("preview", 0, 5));
+    }
+
+    #[test]
+    fn late_unsafe_members_abort_before_preview_and_each_stage_can_cancel() {
+        for unsafe_name in ["../bad.jpg", "a/../b.json", r"photos\..\broken.png", "C:/unsafe.gif", "bad\u{85}.mp4"] {
+            let mut zip = fixture(&[("posts/a.json", "[]"), (unsafe_name, "x")]);
+            let result = scan_profile(&mut zip, "bad.zip".into(), |stage, _, _| {
+                assert_eq!(stage, "inventory");
+                Ok(())
+            });
+            assert!(result.is_err(), "accepted {unsafe_name:?}");
+        }
+        for stop in ["inventory", "organize", "preview"] {
+            let mut zip = fixture(&[("photos/a.jpg", "x"), ("data.json", "[]")]);
+            let result = scan_profile(&mut zip, "test.zip".into(), |stage, _, _| {
+                if stage == stop { return Err("stopped".into()); }
+                Ok(())
+            });
+            assert_eq!(result.err().as_deref(), Some("stopped"));
+        }
+    }
 
     #[test]
     fn account_limit_cannot_hide_alternate_posts_and_message_parts() {

@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.79.0 · Import time and Windows file opening (unreleased)
+
+- Collect preview document positions during inventory and reuse normalized names. Keep directory validation, cancellation, preview limits and saved history order intact.
+- Add [repeatable import and Windows file-open comparisons](docs/ACCEPTANCE.md#import-timing-and-windows-file-opens). Opt-in native timings separate opening, hashing, parsing, inventory, preview and gallery preparation.
+- Keep read-only sharing and full-file verification. Independent Windows opens reproduced intermittent waits with both default and sequential access.
+
 ## v0.78.0 · Fresh gallery searches and import indexing (unreleased)
 
 - Reuse matching folder text during each gallery search, preserve exact path and Unicode behavior, and decode ASCII blocks in legacy names together.
