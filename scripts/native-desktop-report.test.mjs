@@ -41,7 +41,15 @@ function fixture(configure) {
         "image-text interruption 30ms next vision 500ms",
       ]),
       Search: sample(batch + "full_batch_archive_parity", [
-        ...Array.from({length: 8}, (_, i) => "received private-file-" + i + " at 4s"),
+        ...Array.from({length: 8}, (_, i) => [
+          "phase archive and decode 30000 us",
+          "phase preprocess 40000 us",
+          "graph vision wall 2000000 cpu 5000000 us",
+          "phase vision 2000000 us",
+          "graph image text wall 250000 cpu 500000 us",
+          "phase image text 250000 us",
+          "received private-file-" + i + " at " + (39 + i * 3) + "s",
+        ]).flat(),
         "first pass CPU 144s",
         "pass 0 60s max delta 1e-7",
         ...Array.from({length: 7}, (_, i) => "pass " + (i + 1) + " 100ms max delta 2e-7"),
@@ -65,9 +73,52 @@ test("reports only measured values and preserves all seven replacements", () => 
     maxFileOtherMs: 0.01, maxFileOtherIndex: 0, verifyMs: 1.575, readMs: 0.9, hashMs: 0.5,
     otherMs: 0.175, longestReadMs: 0.08});
   assert.deepEqual(r.metrics, {ticketMs: 65, stopMs: 30, retryMs: 500, pollMaxMs: 0.01,
-    verifyMs: 1.575, verifyOtherMs: 0.175, firstMs: 60000, cpuMs: 144000, cpuPercent: 20, peakWorkingMiB: 600,
-    peakPrivateMiB: 200, retainedPrivateMiB: 20});
+    verifyMs: 1.575, verifyOtherMs: 0.175, recognitionMs: 2250, firstMs: 60000, cpuMs: 144000,
+    cpuPercent: 20, peakWorkingMiB: 600, peakPrivateMiB: 200, retainedPrivateMiB: 20});
   assert.doesNotMatch(JSON.stringify(r), /sensitive|private-file|startup profile/);
+});
+
+test("attributes both graph clocks to the same photo even if polling lags", () => {
+  const input = fixture();
+  const receipt = "received private-file-0 at 39s";
+  const decode = "phase archive and decode 30000 us";
+  input.logs.Search = input.logs.Search
+    .replace(receipt + "\r\n" + decode, decode + "\r\n" + receipt)
+    .replace("vision wall 2000000", "vision wall 1900000")
+    .replace("phase vision 2000000", "phase vision 1900000")
+    .replace("text wall 250000", "text wall 375000")
+    .replace("phase image text 250000", "phase image text 375000");
+  input.limits = {recognitionMs: 2260, firstMs: 60000};
+  const {search, metrics, exceeded} = report(input);
+  assert.deepEqual(search.images.map(i => i.index), [0, 1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(search.images[0], {
+    index: 0, archiveDecodeMs: 30, preprocessMs: 40, visionMs: 1900, visionCpuMs: 5000,
+    imageTextMs: 375, imageTextCpuMs: 500, recognitionMs: 2275, recognitionCpuMs: 5500,
+  });
+  assert.equal(search.images[1].recognitionMs, 2250);
+  // The slowest vision and image-text graphs belong to different photos.
+  assert.equal(metrics.recognitionMs, 2275);
+  assert.deepEqual(exceeded, ["recognitionMs"]);
+});
+
+test("rejects incomplete, inconsistent and out-of-order per-photo timings", () => {
+  for (const [from, to] of [
+    ["phase preprocess", "missing phase"],
+    ["phase image text 250000 us\r\nreceived private-file-0 at 39s", "received private-file-0 at 39s\r\nphase image text 250000 us"],
+    ["phase vision", "phase image text"],
+    ["graph image text", "graph vision"],
+    ["phase vision 2000000", "phase vision 1999999"],
+    ["phase image text 250000", "phase image text 250001"],
+    ["cpu 5000000", "cpu -1"],
+    ["cpu 5000000", "cpu 9007199254740992"],
+    ["cpu 5000000", "cpu 144000000"],
+    ["phase preprocess 40000", "phase preprocess 60000000"],
+    ["pass 0", "phase preprocess 1 us\npass 0"],
+  ]) {
+    const input = fixture();
+    input.logs.Search = input.logs.Search.replace(from, to);
+    assert.throws(() => report(input), /Invalid desktop measurement/, from);
+  }
 });
 
 function detailedFixture(change = () => {}) {

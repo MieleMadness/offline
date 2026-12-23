@@ -164,47 +164,153 @@ fn serve_pending_query(
     }
 }
 
-// Desktop searches are explicit user actions. Leave them at the inherited
-// priority. Only lower a normal-priority worker for the other jobs, then
-// restore it before the next request. Never change the caller or ORT pools.
+// Keep desktop submissions, archive I/O and the runtime pools at inherited
+// priority. Only adjust the dedicated worker while it owns a specific job.
 #[cfg(windows)]
 mod scheduling {
+    use super::super::Checkpoint;
     use super::Input;
     use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-        THREAD_PRIORITY_NORMAL,
+        GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+        THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
     };
 
     // Thread-local guard. It must not migrate to another thread.
-    pub(super) struct Lowered(std::marker::PhantomData<*mut ()>);
+    pub(super) struct Restore(i32, std::marker::PhantomData<*mut ()>);
 
-    pub(super) fn for_job(input: &Input) -> Option<Lowered> {
-        if matches!(input, Input::DesktopSearch(..)) {
-            return None;
-        }
+    fn adjust(priority: i32) -> Option<Restore> {
         // SAFETY: the pseudo-handle only refers to the calling worker.
         unsafe {
             let thread = GetCurrentThread();
             if GetThreadPriority(thread) == THREAD_PRIORITY_NORMAL
-                && SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL) != 0
+                && SetThreadPriority(thread, priority) != 0
             {
-                Some(Lowered(std::marker::PhantomData))
+                Some(Restore(priority, std::marker::PhantomData))
             } else {
                 None
             }
         }
     }
 
-    impl Drop for Lowered {
+    pub(super) fn for_job(input: &Input) -> Option<Restore> {
+        if matches!(input, Input::DesktopSearch(..)) {
+            return None;
+        }
+        adjust(THREAD_PRIORITY_BELOW_NORMAL)
+    }
+
+    // The vision graph runs at normal priority. Only the shorter final image
+    // calculation changes the coordinator's priority, never a runtime pool.
+    pub(super) fn image_check(
+        check: impl Fn(Checkpoint) -> Result<(), String>,
+    ) -> impl FnMut(Checkpoint) -> Result<(), String> {
+        scoped_image_check(check, foreground_image)
+    }
+
+    fn scoped_image_check(
+        check: impl Fn(Checkpoint) -> Result<(), String>,
+        enter: impl Fn() -> Option<Restore>,
+    ) -> impl FnMut(Checkpoint) -> Result<(), String> {
+        let mut priority = None;
+        move |point| {
+            if point == Checkpoint::ImageFinished {
+                priority = None;
+            }
+            check(point)?;
+            if point == Checkpoint::ImageText && priority.is_none() {
+                priority = enter();
+            }
+            Ok(())
+        }
+    }
+
+    fn foreground_image() -> Option<Restore> {
+        #[cfg(test)]
+        if std::env::var("OFFLINE_TEST_DIRECTML").as_deref() == Ok("1") {
+            return None;
+        }
+        #[cfg(test)]
+        if std::env::var("OFFLINE_TEST_NORMAL_IMAGE").as_deref() == Ok("1") {
+            println!("testing normal image priority");
+            return None;
+        }
+        let available = std::thread::available_parallelism().map_or(1, usize::from);
+        if super::worker_threads(available, super::mains_without_saver()) != 4 {
+            return None;
+        }
+        let guard = adjust(THREAD_PRIORITY_ABOVE_NORMAL);
+        #[cfg(test)]
+        if guard.is_some() {
+            println!("testing foreground image priority");
+        }
+        guard
+    }
+
+    impl Drop for Restore {
         fn drop(&mut self) {
-            // SAFETY: this guard cannot leave the thread that lowered itself.
+            // SAFETY: this guard cannot leave the thread that adjusted itself.
             unsafe {
                 let thread = GetCurrentThread();
-                if GetThreadPriority(thread) == THREAD_PRIORITY_BELOW_NORMAL {
+                if GetThreadPriority(thread) == self.0 {
                     SetThreadPriority(thread, THREAD_PRIORITY_NORMAL);
                 }
             }
         }
+    }
+
+    #[test]
+    fn final_image_priority_ends_on_completion_error_or_interruption() {
+        std::thread::spawn(|| {
+            use Checkpoint::*;
+            // SAFETY: only query this dedicated test thread.
+            let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            let enter = || adjust(THREAD_PRIORITY_ABOVE_NORMAL);
+            for finish in [true, false] {
+                {
+                    let mut check = scoped_image_check(
+                        |_| {
+                            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+                            Ok(())
+                        },
+                        enter,
+                    );
+                    for point in [PrepareImage, Vision, VisionFinished] {
+                        check(point).unwrap();
+                        assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+                    }
+                    check(ImageText).unwrap();
+                    assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
+                    if finish {
+                        check(ImageFinished).unwrap();
+                        assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+                    }
+                }
+                // On interruption the graph returns without ImageFinished.
+                assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+            }
+            let mut cancelled = scoped_image_check(|_| Err("stopped".into()), enter);
+            assert!(cancelled(ImageText).is_err());
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn image_priority_is_scoped_to_the_recognition_thread() {
+        std::thread::spawn(|| {
+            // SAFETY: only query this dedicated test thread.
+            let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+            {
+                let _guard = adjust(THREAD_PRIORITY_ABOVE_NORMAL).unwrap();
+                assert_eq!(priority(), THREAD_PRIORITY_ABOVE_NORMAL);
+                assert!(adjust(THREAD_PRIORITY_BELOW_NORMAL).is_none());
+            }
+            assert_eq!(priority(), THREAD_PRIORITY_NORMAL);
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
@@ -391,6 +497,8 @@ fn run(
                         active()?;
                         let bytes = read.map_err(|_| UNREADABLE)?;
                         cache.resolve(bytes, active, |rgb| {
+                            #[cfg(windows)]
+                            let check = scheduling::image_check(check);
                             search.encode_photo(rgb, Some(&run), check)
                         })
                     });

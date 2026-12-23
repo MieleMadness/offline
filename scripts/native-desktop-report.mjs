@@ -152,7 +152,40 @@ function startup(log) {
     otherMs: (wall - read - hash) / 1000, longestReadMs: longest / 1000};
 }
 
-function parity(log, processors) {
+// The worker encodes serially. The polling thread may log receipt of one
+// result after the next decode, so group only the worker's own checkpoints.
+function imageTimings(log, photos, firstPass, firstMs, cpuMs, startup) {
+  const events = [...log.matchAll(/^(phase|graph) (archive and decode|preprocess|vision|image text)\b(.*)$/gm)];
+  check(events.length === 6 * photos.length, "image checkpoint count");
+  let next = 0, elapsed = 0, cpu = 0;
+  function stage(name, graph = false) {
+    const event = events[next++];
+    check(event[1] === (graph ? "graph" : "phase") && event[2] === name, "image checkpoint order");
+    const times = (graph ? /^ wall (\d+) cpu (\d+) us$/ : /^ (\d+) us$/).exec(event[3]);
+    check(times, "image checkpoint format");
+    return times.slice(1).map(positive);
+  }
+  const images = photos.map((photo, index) => {
+    const [archive] = stage("archive and decode");
+    const [preprocess] = stage("preprocess");
+    const [vision, visionCpu] = stage("vision", true);
+    check(stage("vision")[0] === vision, "vision clock");
+    const [text, textCpu] = stage("image text", true);
+    check(stage("image text")[0] === text, "image text clock");
+    check(events[next - 1].index < photo.index && photo.index < firstPass.index, "image receipt order");
+    elapsed += archive + preprocess + vision + text;
+    cpu += visionCpu + textCpu;
+    return {index, archiveDecodeMs: archive / 1000, preprocessMs: preprocess / 1000,
+      visionMs: vision / 1000, visionCpuMs: visionCpu / 1000,
+      imageTextMs: text / 1000, imageTextCpuMs: textCpu / 1000,
+      recognitionMs: (vision + text) / 1000, recognitionCpuMs: (visionCpu + textCpu) / 1000};
+  });
+  check(counter(elapsed) && counter(cpu) && elapsed + Math.round(startup.loadMs * 1000) <= Math.round(firstMs * 1000)
+    && cpu + Math.round(startup.cpuMs * 1000) <= Math.round(cpuMs * 1000), "image totals");
+  return images;
+}
+
+function parity(log, processors, startup) {
   const photos = [...log.matchAll(/^received (\S+) at (\S+)$/gm)];
   check(photos.length === 8 && new Set(photos.map(m => m[1])).size === 8, "distinct photos");
   const passes = [...log.matchAll(/^pass (\d+) (\S+) max delta (\S+)$/gm)];
@@ -165,7 +198,8 @@ function parity(log, processors) {
   check(firstMs > 0 && cpuMs > 0, "first search");
   const releaseMs = ms(one(log, /^released after (\S+)$/gm)[0]);
   const [, retained, peak] = one(log, /^idle \+5s working set (\d+) private (\d+) peak working set (\d+) bytes$/gm);
-  return {photos: photos.length, maxDelta: Math.max(...deltas), firstMs, cpuMs,
+  const images = imageTimings(log, photos, passes[0], firstMs, cpuMs, startup);
+  return {photos: photos.length, images, maxDelta: Math.max(...deltas), firstMs, cpuMs,
     cpuPercent: 100 * cpuMs / firstMs / processors, repeatMs: times,
     releaseMs, peakWorkingMiB: mib(peak), retainedPrivateMiB: mib(retained)};
 }
@@ -178,6 +212,7 @@ const measurements = {
   pollMaxMs: r => r.inference.pollMaxMs,
   verifyMs: r => Math.max(...Object.values(r.loads).map(load => load.verifyMs)),
   verifyOtherMs: r => Math.max(...Object.values(r.loads).map(load => load.otherMs)),
+  recognitionMs: r => Math.max(...r.search.images.map(image => image.recognitionMs)),
   firstMs: r => r.search.firstMs,
   cpuMs: r => r.search.cpuMs,
   cpuPercent: r => r.search.cpuPercent,
@@ -198,8 +233,8 @@ export function report({workerSha256, referenceSha256, backgroundWorkers, logs, 
   check(Number.isInteger(backgroundWorkers) && backgroundWorkers >= 0 && backgroundWorkers <= 12, "load");
   const policy = workload(logs, backgroundWorkers);
   const {archive, inference, restarts} = interruptions(logs);
-  const search = parity(logs.Search, policy.processors);
   const loads = {inference: startup(logs.Inference), restart: startup(logs.Restart), search: startup(logs.Search)};
+  const search = parity(logs.Search, policy.processors, loads.search);
   check(Object.values(loads).every(load => Boolean(load.fileTiming) === Boolean(loads.search.fileTiming)),
     "mixed file timing profiles");
   check(Object.values(loads).every(load => Boolean(load.capturedBytes) === Boolean(loads.search.capturedBytes)),

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Per-image CPU recognition
+
+- Shortened the final image calculation in local tests under CPU load by temporarily adjusting the optional Windows worker’s priority. The change applies on mains power with energy saver off and at least 12 available logical processors.
+- Added per-photo stage timings and an optional limit on the slowest recognition to the synthetic desktop test.
+
 ## Unreleased · CPU model loading
 
 - The optional native worker now reuses the verified graph and constant bytes during streamed CPU setup, avoiding four file opens per load.

@@ -19,6 +19,8 @@ param(
     [switch]$PerImageArena,
     # Use a dynamic block base of two for four-thread CPU vision only.
     [switch]$LargerVisionBlocks,
+    # Compare the original worker priority on all eight final image calculations.
+    [switch]$NormalImagePriority,
     # Interrupt a ZIP read, switch during inference, or restart seven times on the same ZIP.
     [ValidateSet('Archive', 'Inference', 'Restart')]
     [string]$Cancellation,
@@ -27,6 +29,9 @@ param(
     [int]$TimeoutSeconds = 360
 )
 $ErrorActionPreference = 'Stop'
+if ($NormalImagePriority -and (!$CpuOnly -or $StartupOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions -or $Cancellation)) {
+    throw 'Use -NormalImagePriority alone with -CpuOnly on a single full batch.'
+}
 if ($Cancellation -and (!$CpuOnly -or $StartupOnly -or $PerImageArena -or $LargerVisionBlocks -or $SwitchArchives -or $RepeatSessions)) {
     throw 'Use -Cancellation with -CpuOnly and no other test mode.'
 }
@@ -94,6 +99,10 @@ if ($CpuOnly) {
     $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_DIRECTML')
 } else {
     $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_DIRECTML'] = '1'
+}
+$worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_NORMAL_IMAGE')
+if ($NormalImagePriority) {
+    $worker.StartInfo.EnvironmentVariables['OFFLINE_TEST_NORMAL_IMAGE'] = '1'
 }
 $worker.StartInfo.EnvironmentVariables.Remove('OFFLINE_TEST_PER_IMAGE_ARENA')
 if ($PerImageArena) {
@@ -204,6 +213,9 @@ try {
     }
     if ($StartupOnly -and $log -notmatch 'startup profile ') {
         throw 'Expected a native test executable reporting model startup.'
+    }
+    if ($NormalImagePriority -and ([regex]::Matches($log, '(?m)^testing normal image priority\r?$')).Count -ne 8) {
+        throw 'Expected all eight final image calculations to use normal priority.'
     }
     if ($PerImageArena -and ($log -notmatch 'testing per-image CPU arena' -or
         $log -notmatch 'automatic inference threads 4 on ')) {
