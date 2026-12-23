@@ -23,6 +23,24 @@ const variance = a => {
   const center = mean(a);
   return sum(a.map(x => (x - center) ** 2)) / (a.length - 1);
 };
+// Any missing measurement makes a group statistic unknown, never zero.
+const known = (a, statistic) => a.every(x => x !== undefined) ? statistic(a) : null;
+// Verification is the cumulative LoadEnvironment checkpoint. Bundle
+// verification is a separate clock inside that interval, so never add them.
+// The run is its one-based position in the group. The earliest run wins a tie.
+function slowestVerification(runs) {
+  const slowest = runs.reduce((a, b) => b.verification > a.verification ? b : a);
+  const {load, verification, bundle} = slowest;
+  return {
+    run: runs.indexOf(slowest) + 1,
+    modelLoadSeconds: load,
+    verificationSeconds: verification,
+    bundleVerificationSeconds: bundle ?? null,
+    // Both clocks count whole microseconds. Round away subtraction noise.
+    remainingSetupSeconds: Math.round((load - verification) * 1e6) / 1e6,
+    verificationLoadPercent: 100 * verification / load,
+  };
+}
 let expected;
 function readRun(file) {
   const log = readFileSync(file, "utf8");
@@ -66,7 +84,8 @@ function readRun(file) {
     };
     const cpu = Number(one(/startup CPU (\d+) us/g)) / 1e6;
     assert.ok(cpu > 0 && verification !== undefined, file + " incomplete startup");
-    assert.ok(stage("bundle_verification_ms") <= verification, file + " inconsistent verification");
+    base.bundle = stage("bundle_verification_ms");
+    assert.ok(base.bundle <= verification, file + " inconsistent verification");
     base.startup = {
       cpu, active: cpu / load,
       tokenizer: stage("tokenizer_ms"), text: stage("text_graph_ms"),
@@ -112,13 +131,18 @@ function summarize(files) {
   assert.ok(runs.every(r => r.override === testOverride), "Mixed test overrides in one group");
   const load = runs.map(r => r.load);
   const verification = runs.map(r => r.verification);
-  const complete = verification.every(seconds => seconds !== undefined);
+  const bundle = runs.map(r => r.bundle);
   const summary = {
     runs: runs.length, testOverride,
     modelLoadMeanSeconds: mean(load),
     modelLoadSampleSDSeconds: Math.sqrt(variance(load)),
-    verificationMeanSeconds: complete ? mean(verification) : null,
-    verificationSampleSDSeconds: complete ? Math.sqrt(variance(verification)) : null,
+    verificationMeanSeconds: known(verification, mean),
+    verificationSampleSDSeconds: known(verification, a => Math.sqrt(variance(a))),
+    verificationMedianSeconds: known(verification, median),
+    slowestVerificationSeconds: known(verification, a => Math.max(...a)),
+    bundleVerificationMedianSeconds: known(bundle, median),
+    slowestBundleVerificationSeconds: known(bundle, a => Math.max(...a)),
+    slowestVerificationRun: known(verification, () => slowestVerification(runs)),
     modelLoadMedianSeconds: median(load),
     slowestModelLoadSeconds: Math.max(...load),
   };

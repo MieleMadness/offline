@@ -13,7 +13,7 @@ function comparison(t, samples) {
   const files = samples.map((sample, i) => {
     const path = join(dir, i + ".txt");
     writeFileSync(path, sample);
-    args.push(i < 2 ? "--before" : "--after", path);
+    args.push(i < samples.length / 2 ? "--before" : "--after", path);
     return path;
   });
   t.after(() => {
@@ -46,6 +46,24 @@ function log(first, vision) {
     "test result: ok. 1 passed",
     "CPU-only peak private 4194304 bytes",
   ]).join("\r\n");
+}
+
+// Clocks are whole microseconds. Profile fields are whole milliseconds.
+function startupLog(load, verification, profile) {
+  return [
+    "Background workers 10",
+    "test worker::batch_tests::desktop_model_startup ...",
+    "automatic inference threads 4 on 12 logical processors",
+    "load reached LoadEnvironment " + verification + " us",
+    "startup CPU 2000000 us",
+    "startup peak commit 8388608 bytes",
+    "model ready working set 2048 private 1024 peak working set 4194304 bytes",
+    "phase load " + load + " us",
+    "startup profile " + JSON.stringify(profile),
+    "after startup release working set 2048 private 1024 peak working set 4194304 bytes",
+    "test result: ok. 1 passed",
+    "CPU-only peak private 4194304 bytes",
+  ].join("\r\n");
 }
 
 test("compare complete searches separately from identical recognition work", t => {
@@ -92,23 +110,10 @@ test("compare complete searches separately from identical recognition work", t =
 });
 
 test("compare isolated startup with overlapping graph and tokenizer times", t => {
-  const samples = [2, 4, 2, 2].map(seconds => [
-    "Background workers 10",
-    "test worker::batch_tests::desktop_model_startup ...",
-    "automatic inference threads 4 on 12 logical processors",
-    "load reached LoadEnvironment 500000 us",
-    "startup CPU 2000000 us",
-    "startup peak commit 8388608 bytes",
-    "model ready working set 2048 private 1024 peak working set 4194304 bytes",
-    "phase load " + seconds * 1000000 + " us",
-    "startup profile " + JSON.stringify({
-      bundle_verification_ms: 500, environment_ms: 50, text_graph_ms: seconds * 1000 - 1000,
-      vision_graph_ms: seconds * 500, tokenizer_ms: seconds * 1000 - 600,
-    }),
-    "after startup release working set 2048 private 1024 peak working set 4194304 bytes",
-    "test result: ok. 1 passed",
-    "CPU-only peak private 4194304 bytes",
-  ].join("\r\n"));
+  const samples = [2, 4, 2, 2].map(seconds => startupLog(seconds * 1000000, 500000, {
+    bundle_verification_ms: 500, environment_ms: 50, text_graph_ms: seconds * 1000 - 1000,
+    vision_graph_ms: seconds * 500, tokenizer_ms: seconds * 1000 - 600,
+  }));
   const {run, files} = comparison(t, samples);
   const result = run();
   assert.equal(result.status, 0, result.stderr);
@@ -153,4 +158,148 @@ test("compare isolated startup with overlapping graph and tokenizer times", t =>
     writeFileSync(files[3], bad);
     assert.equal(run().status, 1);
   }
+});
+
+// Each run is [load us, checkpoint us, bundle ms, tokenizer ms].
+const observed = [
+  [1681000, 573000, 560, 907], [1620000, 621000, 600, 722],
+  [1297000, 553000, 540, 631], [8262000, 7468000, 7460, 609],
+];
+const steady = [
+  [1715000, 529000, 510, 879], [2027000, 772000, 750, 1005],
+  [1284000, 469000, 450, 720], [1391000, 500000, 480, 791],
+];
+const profile = (bundle, tokenizer) => ({
+  bundle_verification_ms: bundle, environment_ms: 0,
+  text_graph_ms: 100, vision_graph_ms: 100, tokenizer_ms: tokenizer,
+});
+const startupRun = ([load, verification, bundle, tokenizer]) =>
+  startupLog(load, verification, profile(bundle, tokenizer));
+// Older complete searches have the checkpoint without a startup profile.
+const legacySearch = ([load, verification]) => log(30, 1000000)
+  .replace(/LoadEnvironment \d+/, "LoadEnvironment " + verification)
+  .replace(/phase load \d+/, "phase load " + load);
+const search = run => legacySearch(run) + "\r\n" + [
+  "startup CPU 1563000 us",
+  "startup peak commit 8388608 bytes",
+  "model ready working set 2048 private 1024 peak working set 4194304 bytes",
+  "startup profile " + JSON.stringify(profile(run[2], run[3])),
+].join("\r\n");
+
+function report(run) {
+  const result = run();
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+for (const [mode, sample] of [["startup-only", startupRun], ["complete-search", search]]) {
+  test("identify the observed verification stall in " + mode + " logs", t => {
+    const {run} = comparison(t, [...steady, ...observed].map(sample));
+    const {previous, updated} = report(run);
+    assert.equal(updated.verificationMedianSeconds, (0.573 + 0.621) / 2);
+    assert.equal(updated.slowestVerificationSeconds, 7.468);
+    assert.equal(updated.bundleVerificationMedianSeconds, (0.56 + 0.6) / 2);
+    assert.equal(updated.slowestBundleVerificationSeconds, 7.46);
+    assert.deepEqual(updated.slowestVerificationRun, {
+      run: 4, modelLoadSeconds: 8.262, verificationSeconds: 7.468,
+      bundleVerificationSeconds: 7.46, remainingSetupSeconds: 0.794,
+      verificationLoadPercent: 100 * 7.468 / 8.262,
+    });
+    // Positions restart in each group. A stall in one never leaks into the other.
+    assert.equal(previous.slowestVerificationRun.run, 2);
+    assert.equal(previous.slowestVerificationSeconds, 0.772);
+    assert.equal(updated.slowestModelLoadSeconds, 8.262);
+    assert.equal(updated.startup.slowestTokenizerSeconds, 0.907);
+  });
+
+  test("keep checkpoint and bundle clocks separate in " + mode + " logs", t => {
+    // Run 1 has the slowest checkpoint, run 2 the slowest bundle check and
+    // run 3 the slowest load.
+    const runs = [[3000000, 2000000, 400, 500], [2500000, 1500000, 1400, 500],
+      [6000000, 1000000, 900, 500]];
+    const {run} = comparison(t, [...runs, ...runs].map(sample));
+    const {previous} = report(run);
+    assert.equal(previous.verificationMedianSeconds, 1.5);
+    assert.equal(previous.bundleVerificationMedianSeconds, 0.9);
+    assert.equal(previous.slowestBundleVerificationSeconds, 1.4);
+    assert.deepEqual(previous.slowestVerificationRun, {
+      run: 1, modelLoadSeconds: 3, verificationSeconds: 2, bundleVerificationSeconds: 0.4,
+      remainingSetupSeconds: 1, verificationLoadPercent: 200 / 3,
+    });
+  });
+
+  test("choose the earliest tied verification run in " + mode + " logs", t => {
+    const runs = [[2000000, 500000, 500, 500], [3000000, 900000, 700, 500],
+      [4000000, 900000, 900, 500]];
+    const {run} = comparison(t, [...runs, ...runs.toReversed()].map(sample));
+    const {previous, updated} = report(run);
+    assert.equal(previous.slowestVerificationRun.run, 2);
+    assert.equal(previous.slowestVerificationRun.modelLoadSeconds, 3);
+    assert.equal(updated.slowestVerificationRun.run, 1);
+    assert.equal(updated.slowestVerificationRun.modelLoadSeconds, 4);
+  });
+
+  test("reject invalid verification timings in " + mode + " logs", t => {
+    const samples = [...steady, ...observed].map(sample);
+    const {run, files} = comparison(t, samples);
+    report(run);
+    const checkpoint = "load reached LoadEnvironment 7468000 us";
+    for (const [field, bad] of [
+      [checkpoint, "load reached LoadEnvironment -1 us"],
+      [checkpoint, "load reached LoadEnvironment unknown us"],
+      [checkpoint, "load reached LoadEnvironment 8262001 us"],
+      [checkpoint, checkpoint + "\r\n" + checkpoint],
+      [checkpoint, ""],
+      ...["-1", "0.5", "null", '"7460"', "7469"].map(value =>
+        ['"bundle_verification_ms":7460', '"bundle_verification_ms":' + value]),
+      ['"bundle_verification_ms":7460,', ""],
+    ]) {
+      const changed = samples[7].replace(field, bad);
+      assert.notEqual(changed, samples[7], field);
+      writeFileSync(files[7], changed);
+      assert.equal(run().status, 1, field + " to " + bad);
+    }
+  });
+}
+
+test("keep missing legacy verification measurements distinct from zero", t => {
+  const samples = [...steady, ...observed].map(legacySearch);
+  const {run, files} = comparison(t, samples);
+  // The checkpoint alone still identifies the run. Its bundle time is unknown.
+  let {updated} = report(run);
+  assert.equal(updated.slowestVerificationSeconds, 7.468);
+  assert.equal(updated.bundleVerificationMedianSeconds, null);
+  assert.equal(updated.slowestBundleVerificationSeconds, null);
+  assert.equal(updated.slowestVerificationRun.run, 4);
+  assert.equal(updated.slowestVerificationRun.bundleVerificationSeconds, null);
+
+  // One missing profile leaves group bundle statistics unknown, but keeps
+  // the slowest run's own measurement.
+  samples.slice(5).forEach((_, i) => writeFileSync(files[i + 5], search(observed[i + 1])));
+  ({updated} = report(run));
+  assert.equal(updated.bundleVerificationMedianSeconds, null);
+  assert.equal(updated.slowestBundleVerificationSeconds, null);
+  assert.equal(updated.slowestVerificationRun.bundleVerificationSeconds, 7.46);
+
+  // One missing checkpoint could hide a slower run, so none is named.
+  writeFileSync(files[4], samples[4].replace(/load reached LoadEnvironment [^\n]+\n/, ""));
+  const mixed = report(run);
+  for (const field of ["verificationMeanSeconds", "verificationMedianSeconds",
+    "slowestVerificationSeconds", "slowestVerificationRun"]) {
+    assert.equal(mixed.updated[field], null, field);
+  }
+  assert.equal(mixed.updated.slowestModelLoadSeconds, 8.262);
+  assert.equal(mixed.previous.slowestVerificationRun.run, 2);
+});
+
+test("report measured zero verification times as zero", t => {
+  const runs = [[1000000, 0, 0, 500], [1000000, 0, 0, 500]];
+  const {run} = comparison(t, [...runs, ...runs].map(startupRun));
+  const {previous} = report(run);
+  assert.equal(previous.verificationMedianSeconds, 0);
+  assert.equal(previous.slowestBundleVerificationSeconds, 0);
+  assert.deepEqual(previous.slowestVerificationRun, {
+    run: 1, modelLoadSeconds: 1, verificationSeconds: 0, bundleVerificationSeconds: 0,
+    remainingSetupSeconds: 1, verificationLoadPercent: 0,
+  });
 });
