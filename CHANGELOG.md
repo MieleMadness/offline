@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.77.0 · Reopening large photo folders and verifying ZIP reads (unreleased)
+
+- Reuse the verified photo index on Windows even when many folders share a parent. Keep the 8 MiB limit, exact path and ZIP entry checks, and Live Photo references.
+- Read consistent single-byte folder names directly from the ZIP without storing a second decoded path for every photo. Keep exact parser spellings for conflicting substitutions.
+- Reject incomplete and oversized verification reads. Add [independent ZIP checks and timing diagnostics](docs/ACCEPTANCE.md#verifying-and-reopening-shared-and-legacy-folders) to the synthetic Windows tests.
+
 ## v0.76.0 · First indexing in large photo folders (unreleased)
 
 - Validate gallery paths without creating temporary Windows paths. Calculate shared-folder storage before allocating the packed index.

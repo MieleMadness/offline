@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
-import {createHash} from 'node:crypto';
+import {fixtureDigest} from './fixture-digest.mjs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -11,8 +10,14 @@ assert.ok(['history','workspace','index-start','index-switch','index-resume','im
   'large-start','large-resume','large-interrupt','large-pressure','large-commit','large-restore','large-reopen','recovery-interrupt','recovery-resume','recovery-restore'].includes(mode));
 assert.match(path.basename(path.dirname(fixture ?? '')), /^offline-native-history-[a-f0-9-]{36}$/);
 assert.equal(path.basename(fixture), 'fictional.zip');
-const fingerprint = async () => {
-  const hash=createHash('sha256'); for await (const chunk of createReadStream(fixture)) hash.update(chunk); return hash.digest('hex');
+const fingerprint = async (phase='initial') => {
+  const {bytes,digest:actual}=await fixtureDigest(fixture,phase);
+  if(process.env.OFFLINE_GALLERY_STRESS){
+    assert.equal(bytes,Number(process.env.OFFLINE_GALLERY_BYTES),phase+' ZIP size differs from PowerShell');
+    assert.ok(actual===process.env.OFFLINE_GALLERY_SHA?.toLowerCase(),phase+' ZIP digest differs from PowerShell');
+    console.error('ZIP check',phase,bytes,'bytes matched');
+  }
+  return actual;
 };
 const expected=await fingerprint(), owner='fictional-native-history-owner', epoch='12345678-1234-4234-8234-123456789abc';
 const scope={owner,epoch,expected};
@@ -79,7 +84,7 @@ async function run() {
   const {build}=require('esbuild');
   if (mode==='workspace' && port==='in-process' && process.env.OFFLINE_GALLERY_STRESS) {
     const {stressGallery}=await import('./check-gallery-stress.mjs');
-    return stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command});
+    return stressGallery({invoke,build,root,fixture,expected,fingerprint,writable,evaluate,command});
   }
   if (mode.startsWith('large-')) {
     assert.equal(port,'in-process');
@@ -238,11 +243,7 @@ async function run() {
   assert.deepEqual(pair,[inline,inline]);
   checks.push('Reconnect verifies SHA-256 and serves the same image to gallery and AI readers');
   const mediaPath=path.join(path.dirname(fixture),'media.zip');
-  const hashMedia=async()=>{
-    const hash=createHash('sha256');
-    for await (const data of createReadStream(mediaPath)) hash.update(data);
-    return hash.digest('hex');
-  };
+  const hashMedia=async()=>(await fixtureDigest(mediaPath,'media')).digest;
   const mediaHash=await hashMedia();
   const clips=await invoke('open_media_source',{path:mediaPath,expected:mediaHash});
   const damaged={token:clips,member:'photos/broken.HEIC',index:null};

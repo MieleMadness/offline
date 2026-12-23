@@ -1,10 +1,13 @@
 [package]
 name = "offline"
-version = "0.76.0"
+version = "0.77.0"
 description = "Private desktop explorer for personal data exports"
 authors = ["Offline contributors"]
 edition = "2021"
 rust-version = "1.92"
+
+[features]
+gallery-qa = []
 
 [lib]
 name = "offline_lib"

@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.76.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.77.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -58,8 +58,11 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Measure optimized startup and speed up reopening oversized galleries](ACCEPTANCE.md#reopening-oversized-galleries). Verify a 2.48 GB synthetic ZIP, current-page reads, unchanged source fingerprints and Live Photo matching after reopening.
 - [ ] Run the [extended scrolling checks](ACCEPTANCE.md#mini-pc-follow-up) on a mini PC with integrated graphics. Record the actual renderer, display scale, late tiles and GPU process memory after closing.
 - [x] [Speed up first indexing at the ZIP entry limit](ACCEPTANCE.md#first-indexing-at-the-zip-entry-limit). Check 250,000 unrelated folders, paths over 80 levels deep and a mixed archive with 2,049 MOVs. Keep ordinary offset rows within 8 MiB and verify fallback above budget.
-- [ ] Repeat cold first-page measurements on slower external drives. Investigate verification-time variation and the initial synthetic fingerprint mismatch. Check large translated-name tables and measured reopening costs for galleries with shared parent folders.
-- [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives and archives with over 32 MiB of translated names.
+- [x] [Reuse verified offsets for shared parent folders and legacy ZIPs](ACCEPTANCE.md#verifying-and-reopening-shared-and-legacy-folders) within the same 8 MiB cap. Check CP437 names over 32 MiB decoded, shared-parent Live Photos, first-page identity, folder and search results, and stale session rejection.
+- [x] [Isolate verification delays and diagnose inconsistent reads](ACCEPTANCE.md#verification-diagnostics). Time the Windows read-only open, full SHA-256 pass and directory parsing separately. Reject incomplete and oversized reads. Check positional reads against independent whole-file fingerprints even after driver failure.
+- [ ] Reduce first-visit and uncached search costs. In the [local comparison](ACCEPTANCE.md#local-windows-measurements), repeat indexing fell from over a second to 21–22 ms but a fresh search rose from 45 to 163 ms. Characterize intermittent Windows file-open waits on slower external storage. Compare cold first pages and fresh searches with shared parents. Keep the original read lock and full verification.
+- [ ] Exercise conflicting Unicode extra fields at scale and mixed legacy encodings beyond the translated-name budget. The original v0.75.0 mismatch lacked enough evidence for a definitive diagnosis.
+- [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives with more than 32 MiB of translated names.
 - [ ] Measure physical presentation and input latency in the full app with varied photo content, multiple refresh rates and integrated graphics. Profile occasional long frame intervals and cold reads across extended sessions.
 - [ ] Test real device exports, HDR display fidelity, missing codecs, unusually large video metadata and slower drives. Measure initial reads for images without an embedded JPEG.
 - [ ] Measure longer recordings and repeated far-apart seeks on slower drives. Test additional album layouts, camera-specific MOV and M4V files, unavailable codecs and longer scroll sessions.

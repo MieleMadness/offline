@@ -43,27 +43,39 @@ fn hash(file: &mut File) -> Result<String, String> {
     hash_checked(file, |_, _| Ok(()))
 }
 
-fn hash_checked(file: &mut File, mut check: impl FnMut(u64, u64) -> Result<(), String>) -> Result<String, String> {
+fn hash_checked(file: &mut File, check: impl FnMut(u64, u64) -> Result<(), String>) -> Result<String, String> {
     let total = file.metadata().map_err(|_| "Could not read local source size.")?.len();
-    let mut done = 0;
     file.seek(SeekFrom::Start(0))
         .map_err(|_| "Could not seek local source.")?;
+    let fingerprint = hash_reader(file, total, check)?;
+    if file.metadata().map_err(|_| "Could not recheck local source size.")?.len() != total {
+        return Err(SIZE_CHANGED.into());
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|_| "Could not rewind local source.")?;
+    Ok(fingerprint)
+}
+
+const SIZE_CHANGED: &str = "The local source size changed or the read was incomplete. Retry verification.";
+
+fn hash_reader(
+    reader: &mut impl Read, total: u64, mut check: impl FnMut(u64, u64) -> Result<(), String>,
+) -> Result<String, String> {
+    let mut done = 0;
     let mut digest = source_hash::SourceHash::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         check(done, total)?;
-        let count = file
-            .read(&mut buffer)
-            .map_err(|_| "Could not verify local source.")?;
-        if count == 0 {
-            break;
-        }
-        done += count as u64;
-        digest.update(&buffer[..count])?;
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err("Could not verify local source.".into()),
+            Ok(0) if done == total => return digest.finish(),
+            Ok(0) => return Err(SIZE_CHANGED.into()),
+            Ok(n) => n as u64,
+        };
+        done = done.checked_add(count).filter(|&end| end <= total).ok_or(SIZE_CHANGED)?;
+        digest.update(&buffer[..count as usize])?;
     }
-    file.seek(SeekFrom::Start(0))
-        .map_err(|_| "Could not rewind local source.")?;
-    digest.finish()
 }
 pub(crate) fn open_locked(path: &str) -> Result<File, String> {
     if !Path::new(path)
@@ -88,12 +100,24 @@ pub(crate) fn bound_source(path: &str, expected: &str) -> Result<File, String> {
 }
 
 fn verified_media(path: &str, expected: &str) -> Result<(File, Option<MediaZip>), String> {
+    #[cfg(feature = "gallery-qa")]
+    let start = std::time::Instant::now();
     let mut file = open_locked(path)?;
+    #[cfg(feature = "gallery-qa")]
+    let locked = start.elapsed();
     if hash(&mut file)? != expected {
         return Err("This ZIP does not match the workspace's verified original.".to_owned());
     }
+    #[cfg(feature = "gallery-qa")]
+    let hashed = start.elapsed();
     let zip = open_verified_zip(&mut file)?;
+    #[cfg(feature = "gallery-qa")]
+    let parsed = start.elapsed();
     let directory = retain_small(&file, zip);
+    #[cfg(feature = "gallery-qa")]
+    eprintln!("Native ZIP ms lock={} hash={} parse={} retain_or_drop={}",
+        locked.as_millis(), (hashed - locked).as_millis(), (parsed - hashed).as_millis(),
+        (start.elapsed() - parsed).as_millis());
     Ok((file, directory))
 }
 #[derive(Serialize)]
@@ -582,6 +606,28 @@ pub async fn load_face_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verification_requires_exact_bytes_and_honors_cancellation() {
+        use std::io::{BufReader, Cursor, ErrorKind};
+        struct InterruptedOnce(bool);
+        impl Read for InterruptedOnce {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                if std::mem::take(&mut self.0) { Err(ErrorKind::Interrupted.into()) } else { Ok(0) }
+            }
+        }
+        for size in [2, 4] {
+            assert_eq!(hash_reader(&mut &b"abc"[..], size, |_, _| Ok(())).unwrap_err(), SIZE_CHANGED);
+        }
+        let mut input = InterruptedOnce(true).chain(Cursor::new(b"a")).chain(Cursor::new(b"bc"));
+        let mut progress = Vec::new();
+        let result = hash_reader(&mut input, 3, |n, _| { progress.push(n); Ok(()) }).unwrap();
+        assert_eq!(result, format!("{:x}", Sha256::digest(b"abc")));
+        assert_eq!(progress, [0, 0, 1, 3]);
+        assert_eq!(hash_reader(&mut std::io::empty(), 0, |_, _| Ok(())).unwrap(), format!("{:x}", Sha256::digest(b"")));
+        let mut input = BufReader::new(Cursor::new(b"abc"));
+        assert_eq!(hash_reader(&mut input, 3, |n, _| if n > 0 { Err("cancel".into()) } else { Ok(()) }).unwrap_err(), "cancel");
+    }
+
     fn fixture(body: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("offline-faces-{}.zip", uuid::Uuid::new_v4()));
         let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
