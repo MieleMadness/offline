@@ -74,6 +74,8 @@ test("reports only measured values and preserves all seven replacements", () => 
     otherMs: 0.175, longestReadMs: 0.08});
   assert.deepEqual(r.metrics, {ticketMs: 65, stopMs: 30, retryMs: 500, pollMaxMs: 0.01,
     verifyMs: 1.575, verifyOtherMs: 0.175, batchVisionMs: 16000, batchVisionCpuMs: 40000,
+    batchVisionCpuPercent: 250 / 12, batchRecognitionMs: 18000, batchRecognitionCpuMs: 44000,
+    batchRecognitionCpuPercent: 4400000 / 18000 / 12,
     recognitionMs: 2250, firstMs: 60000, cpuMs: 144000,
     cpuPercent: 20, peakWorkingMiB: 600, peakPrivateMiB: 200, retainedPrivateMiB: 20});
   assert.doesNotMatch(JSON.stringify(r), /sensitive|private-file|startup profile/);
@@ -99,7 +101,40 @@ test("attributes both graph clocks to the same photo even if polling lags", () =
   assert.equal(search.images[1].recognitionMs, 2250);
   // The slowest vision and image-text graphs belong to different photos.
   assert.equal(metrics.recognitionMs, 2275);
+  assert.equal(metrics.batchVisionCpuPercent, 4000000 / 15900 / 12);
+  assert.equal(metrics.batchRecognitionCpuPercent, 4400000 / 18025 / 12);
   assert.deepEqual(exceeded, ["recognitionMs"]);
+});
+
+test("limits recognition CPU separately from first search and vision", () => {
+  const input = fixture();
+  input.limits = {cpuPercent: 20, batchRecognitionCpuPercent: 20, batchVisionCpuPercent: 21,
+    batchRecognitionMs: 18000, batchRecognitionCpuMs: 43999};
+  assert.deepEqual(report(input).exceeded, ["batchRecognitionCpuPercent", "batchRecognitionCpuMs"]);
+});
+
+test("counts work over each entire process, allowing older logs without counters", () => {
+  const input = fixture();
+  assert.ok(!Object.hasOwn(report(input), "background"));
+  for (const mode of Object.keys(input.logs)) {
+    input.logs[mode] += "\r\nBackground completed " + (mode === "Search" ? 101 : 0) + " MiB in 500 ms";
+  }
+  const {background} = report(input);
+  assert.deepEqual(background.Search, {completedMiB: 101, elapsedMs: 500, mibPerSecond: 202});
+  assert.equal(background.Restart.mibPerSecond, 0);
+  const original = input.logs.Search;
+  for (const line of ["", "Background completed 1 MiB in 0 ms", "Background completed -1 MiB in 4 ms",
+    "Background completed 9007199254740992 MiB in 100 ms",
+    "Background completed 1 MiB in 5 ms\nBackground completed 1 MiB in 5 ms"]) {
+    input.logs.Search = original.replace(/Background completed.*/, line);
+    assert.throws(() => report(input), /Invalid desktop measurement/);
+  }
+  input.logs.Search = original;
+  input.backgroundWorkers = 0;
+  for (const mode of Object.keys(input.logs)) {
+    input.logs[mode] = input.logs[mode].replace("workers 8", "workers 0");
+  }
+  assert.throws(() => report(input), /background throughput/);
 });
 
 test("reports applied helper priorities per photo and budgets both vision clocks", () => {

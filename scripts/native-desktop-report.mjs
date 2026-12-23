@@ -37,12 +37,19 @@ const tests = {
 
 function workload(logs, workers) {
   let policy;
-  const sampledPeakPrivateMiB = {}, longestSampleIntervalMs = {};
+  const sampledPeakPrivateMiB = {}, longestSampleIntervalMs = {}, background = {};
   for (const [mode, name] of Object.entries(tests)) {
     const log = logs[mode];
     check(typeof log === "string" && one(log, /^test (\S+) \.\.\./gm)[0] === name, mode);
     one(log, /^test result: ok\. 1 passed; 0 failed;/gm);
     check(Number(one(log, /^Background workers (\d+)$/gm)[0]) === workers, "background workers");
+    if (/^Background completed/m.test(log)) {
+      check(workers > 0 && log.match(/^Background completed/gm).length === 1, "background throughput");
+      const [blocks, duration] = one(log, /^Background completed (\d+) MiB in (\d+) ms$/gm);
+      const completedMiB = Number(blocks), elapsedMs = positive(duration);
+      check(Number.isSafeInteger(completedMiB), "completed blocks");
+      background[mode] = {completedMiB, elapsedMs, mibPerSecond: 1000 * completedMiB / elapsedMs};
+    }
     sampledPeakPrivateMiB[mode] = mib(one(log, /^CPU-only peak private (\d+) bytes$/gm)[0]);
     const interval = Number(one(log, /^Longest sampler interval (\d+) ms$/gm)[0]);
     check(Number.isSafeInteger(interval), "sampler interval");
@@ -52,7 +59,9 @@ function workload(logs, workers) {
     check(threads <= processors && (!policy || (threads === policy.threads && processors === policy.processors)), "CPU policy");
     policy = {threads, processors};
   }
-  return {...policy, sampledPeakPrivateMiB, longestSampleIntervalMs};
+  const count = Object.keys(background).length;
+  check(count === 0 || count === Object.keys(tests).length, "mixed background counters");
+  return {...policy, sampledPeakPrivateMiB, longestSampleIntervalMs, ...(count && {background})};
 }
 
 function interruptions({Archive, Inference, Restart}) {
@@ -215,6 +224,16 @@ function parity(log, processors, startup) {
     releaseMs, peakWorkingMiB: mib(peak), retainedPrivateMiB: mib(retained)};
 }
 
+// Sum the original microseconds. A long graph contributes proportionally
+// more than a short one, and no startup or idle time dilutes active CPU.
+function batch(report, key) {
+  return report.search.images.reduce((total, image) => total + Math.round(image[key] * 1000), 0) / 1000;
+}
+
+function utilization(report, phase) {
+  return 100 * batch(report, phase + "CpuMs") / batch(report, phase + "Ms") / report.processors;
+}
+
 // No implicit budgets. Use the worst observation for each supplied ceiling.
 const measurements = {
   ticketMs: r => Math.max(...r.archive.map(a => a.ticketMs)),
@@ -223,8 +242,12 @@ const measurements = {
   pollMaxMs: r => r.inference.pollMaxMs,
   verifyMs: r => Math.max(...Object.values(r.loads).map(load => load.verifyMs)),
   verifyOtherMs: r => Math.max(...Object.values(r.loads).map(load => load.otherMs)),
-  batchVisionMs: r => r.search.images.reduce((total, image) => total + Math.round(image.visionMs * 1000), 0) / 1000,
-  batchVisionCpuMs: r => r.search.images.reduce((total, image) => total + Math.round(image.visionCpuMs * 1000), 0) / 1000,
+  batchVisionMs: r => batch(r, "visionMs"),
+  batchVisionCpuMs: r => batch(r, "visionCpuMs"),
+  batchVisionCpuPercent: r => utilization(r, "vision"),
+  batchRecognitionMs: r => batch(r, "recognitionMs"),
+  batchRecognitionCpuMs: r => batch(r, "recognitionCpuMs"),
+  batchRecognitionCpuPercent: r => utilization(r, "recognition"),
   recognitionMs: r => Math.max(...r.search.images.map(image => image.recognitionMs)),
   firstMs: r => r.search.firstMs,
   cpuMs: r => r.search.cpuMs,

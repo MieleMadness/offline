@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 23, 2026 · [CPU use during active image recognition](NATIVE_PHOTO_ADAPTER.md)
+
+The Windows worker keeps its existing four vision threads and three text threads. Tests of a smaller pool and fewer preferred helpers lowered the CPU percentage by slowing recognition. Disabling Windows dynamic priority boosts did not reduce CPU use. Model, memory policy, cache keys and search behavior are unchanged. The desktop report now measures active CPU use and competing task throughput.
+
 ## December 23, 2026 · [Less waiting in CPU matrix multiplication and attention](NATIVE_PHOTO_ADAPTER.md)
 
 The optional Windows desktop worker temporarily raises the priority of its three existing vision helpers during explicit recognition. In two starts per build with ten competing tasks, eight photos took 54.03 s to search, down from 62.71 s. With eight tasks the mean fell from 48.70 to 46.61 s. Both comparisons used less total CPU time, with slightly higher utilization while active. Peak working set stayed near 590 MiB. These results cover one Windows PC.

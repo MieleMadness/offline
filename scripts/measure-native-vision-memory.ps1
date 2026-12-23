@@ -117,27 +117,37 @@ if ($LargerVisionBlocks) {
 $stop = [Threading.ManualResetEventSlim]::new()
 $ready = [Threading.CountdownEvent]::new($BackgroundWorkers)
 $jobs = @()
+$pending = @()
+$measuring = [Threading.ManualResetEventSlim]::new()
 $started = $false
 try {
     for ($i = 0; $i -lt $BackgroundWorkers; $i++) {
         $shell = [PowerShell]::Create()
         $jobs += $shell
         [void]$shell.AddScript({
-            param($stop, $ready)
+            param($stop, $ready, $measuring)
+            $completed = 0L
             $bytes = [byte[]]::new(1MB)
             $hash = [Security.Cryptography.SHA256]::Create()
             try {
                 [void]$hash.ComputeHash($bytes)
                 [void]$ready.Signal()
-                while (!$stop.IsSet) { [void]$hash.ComputeHash($bytes) }
+                # Count full blocks only. Never contend on a shared counter.
+                while (!$measuring.IsSet -and !$stop.IsSet) { [void]$hash.ComputeHash($bytes) }
+                while (!$stop.IsSet) {
+                    [void]$hash.ComputeHash($bytes)
+                    if (!$stop.IsSet) { $completed++ }
+                }
+                $completed
             } finally {
                 $hash.Dispose()
             }
-        }).AddArgument($stop).AddArgument($ready)
-        [void]$shell.BeginInvoke()
+        }).AddArgument($stop).AddArgument($ready).AddArgument($measuring)
+        $pending += $shell.BeginInvoke()
     }
     if (!$ready.Wait(30000)) { throw 'Background load failed to start.' }
     $timer = [Diagnostics.Stopwatch]::StartNew()
+    $measuring.Set()
     $started = $worker.Start()
     if (!$started) { throw 'Native test worker did not start.' }
     $stdout = $worker.StandardOutput.ReadToEndAsync()
@@ -185,11 +195,21 @@ try {
         [void]$worker.WaitForExit(100)
     }
     $worker.WaitForExit()
-    foreach ($shell in $jobs) {
-        if ($shell.HadErrors -or $shell.InvocationStateInfo.State -ne 'Running') { throw 'Background hashing failed.' }
-    }
     $stop.Set()
+    $timer.Stop()
     "Background workers $BackgroundWorkers"
+    if ($BackgroundWorkers) {
+        $blocks = 0L
+        for ($i = 0; $i -lt $jobs.Count; $i++) {
+            $counts = $jobs[$i].EndInvoke($pending[$i])
+            if ($jobs[$i].HadErrors -or $counts.Count -ne 1 -or $counts[0] -lt 0) {
+                throw 'Background hashing failed.'
+            }
+            $blocks += [long]$counts[0]
+        }
+        # The window includes setup, warm queries and release when present.
+        "Background completed $blocks MiB in $($timer.ElapsedMilliseconds) ms"
+    }
     "Longest sampler interval $longestGap ms"
     $log = $stdout.GetAwaiter().GetResult()
     $log
@@ -262,6 +282,7 @@ try {
         }
     } finally {
         foreach ($shell in $jobs) { $shell.Dispose() }
+        $measuring.Dispose()
         $ready.Dispose()
         $stop.Dispose()
         $worker.Dispose()

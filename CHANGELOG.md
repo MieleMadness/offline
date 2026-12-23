@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Recognition CPU measurements
+
+- Added optional limits for CPU use during vision and total recognition, along with total recognition time and CPU time.
+- Measured throughput of synthetic background tasks across each desktop test. Search scheduling stays unchanged.
+
 ## Unreleased · CPU vision under load
 
 - Reduced waiting for matrix multiplication and attention during explicit desktop searches on eligible Windows systems. The optional worker uses its existing four-thread vision pool. In local tests, searches finished faster and took less CPU time, with higher CPU utilization during processing.
