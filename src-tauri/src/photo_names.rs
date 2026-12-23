@@ -1,4 +1,4 @@
-//! Source-bound names for directories that exceed the packed path budget.
+//! Source-bound names for directories that exceed the gallery reader budget.
 //! Only the verified ZIP parser supplies offsets. No filenames are extracted.
 use super::{indexed_page, PhotoMatches, PhotoPage, PhotoRange, MAX_INDEX_PATH_BYTES};
 use std::io::{Read, Seek, SeekFrom};
@@ -50,6 +50,7 @@ impl<'a, R: Read + Seek> Window<'a, R> {
 // Zip slots fit in 18 bits and validated names have 1..=4096 bytes.
 // Keep the full payload range OR the size needed for the ZIP fallback.
 // Ordinary rows then fit the same 8 MiB budget even at 250,000 photos.
+#[derive(Clone, Copy)]
 enum Image {
     Range(PhotoRange),
     Lookup(u32),
@@ -66,6 +67,43 @@ const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
 const LENGTH_MASK: u32 = 4095;
 const TRANSLATED: u32 = 1 << 30;
 const WIDE: u32 = 1 << 31;
+// The previously unused fourth combination stores a relative raw byte
+// position and a single-byte name length. Wide positions use the ordinary
+// translated-string fallback if the parser changed the name.
+const REMAPPED: u32 = WIDE | TRANSLATED;
+
+// Learn only substitutions proven against the parser's validated Unicode
+// name. Entries never change. Conflicting spellings (e.g. Unicode extras)
+// keep the parser's complete string instead of guessing a code page.
+struct ByteNames([Option<char>; 128]);
+
+impl ByteNames {
+    fn record(&mut self, raw: &[u8], expected: &str) -> bool {
+        let mut chars = expected.chars();
+        for &byte in raw {
+            let Some(ch) = chars.next() else { return false };
+            if byte.is_ascii() {
+                if char::from(byte) != ch {
+                    return false;
+                }
+            } else if *self.0[(byte - 128) as usize].get_or_insert(ch) != ch {
+                return false;
+            }
+        }
+        chars.next().is_none()
+    }
+
+    fn decode(&self, raw: &[u8], out: &mut String) -> Result<(), String> {
+        for &byte in raw {
+            out.push(if byte.is_ascii() {
+                char::from(byte)
+            } else {
+                self.0[(byte - 128) as usize].ok_or(INVALID)?
+            });
+        }
+        Ok(())
+    }
+}
 
 impl Row {
     fn new(slot: u32, len: usize, image: Image) -> Result<Self, String> {
@@ -106,8 +144,12 @@ impl Row {
         }
     }
 
+    fn encoding(&self) -> u32 {
+        self.key & (WIDE | TRANSLATED)
+    }
+
     fn position(&self, index: &Index) -> Option<u64> {
-        if self.key & WIDE != 0 {
+        if self.encoding() == WIDE {
             index.wide.get(self.offset as usize).copied()
         } else {
             index.base.checked_add(u64::from(self.offset))
@@ -127,6 +169,7 @@ pub(super) struct Index {
     base: u64,
     wide: Vec<u64>,
     translated: String,
+    byte_names: ByteNames,
 }
 
 pub(super) struct Names {
@@ -141,7 +184,7 @@ impl Names {
     pub(super) fn build<R: Read + Seek>(
         zip: &ZipArchive<R>,
         file: &mut (impl Read + Seek),
-        photos: Vec<super::IndexedPhoto>,
+        photos: &[super::IndexedPhoto],
         headers: Vec<u64>,
         matches: Option<PhotoMatches>,
     ) -> Result<Option<Self>, String> {
@@ -150,7 +193,8 @@ impl Names {
         let mut rows = Vec::with_capacity(photos.len());
         let mut window = Window::new(file);
         let mut translated = String::new();
-        for (photo, at) in photos.into_iter().zip(headers) {
+        let mut byte_names = ByteNames([None; 128]);
+        for (photo, at) in photos.iter().zip(headers) {
             let expected = zip.name_for_index(photo.index as usize).ok_or(INVALID)?;
             let image = photo
                 .location
@@ -162,18 +206,25 @@ impl Names {
             }
             let raw_len = u16::from_le_bytes([header[28], header[29]]);
             let at = at.checked_add(FIXED_CENTRAL_HEADER).ok_or(INVALID)?;
-            // Legacy encodings and Unicode extra fields can replace the raw name.
-            // Keep the parser's exact spelling whenever the bytes differ.
-            if raw_len as usize != row.len() || window.bytes(at, row.len())? != expected.as_bytes()
-            {
+            let relative = at.checked_sub(base).and_then(|n| u32::try_from(n).ok());
+            let raw = if (1..=4096).contains(&raw_len) {
+                window.bytes(at, raw_len as usize)?
+            } else {
+                &[]
+            };
+            if raw == expected.as_bytes() {
+                row.set_position(at, base, &mut wide);
+            } else if let Some(offset) = relative.filter(|_| byte_names.record(raw, expected)) {
+                row = Row::new(photo.index, raw.len(), image)?;
+                row.key |= REMAPPED;
+                row.offset = offset;
+            } else {
                 if translated.len() + expected.len() > MAX_INDEX_PATH_BYTES {
                     return Ok(None);
                 }
                 row.key |= TRANSLATED;
                 row.offset = translated.len() as u32;
                 translated.push_str(expected);
-            } else {
-                row.set_position(at, base, &mut wide);
             }
             rows.push(row);
         }
@@ -183,6 +234,7 @@ impl Names {
                 base,
                 wide,
                 translated,
+                byte_names,
             }),
             matches,
             visible: Vec::new(),
@@ -192,7 +244,8 @@ impl Names {
     pub(super) fn reusable(&self) -> Option<Arc<Index>> {
         let bytes = self.index.rows.capacity() * std::mem::size_of::<Row>()
             + self.index.wide.capacity() * std::mem::size_of::<u64>()
-            + self.index.translated.capacity();
+            + self.index.translated.capacity()
+            + std::mem::size_of::<ByteNames>();
         (bytes <= MAX_REOPEN_BYTES).then(|| Arc::clone(&self.index))
     }
 
@@ -234,13 +287,17 @@ impl Names {
             folder,
             |i, path| {
                 let row = &index.rows[i];
-                let name = if row.key & TRANSLATED != 0 {
-                    row.translation(index).ok_or(INVALID)?
+                if row.encoding() == TRANSLATED {
+                    path.push_str(row.translation(index).ok_or(INVALID)?);
                 } else {
                     let at = row.position(index).ok_or(INVALID)?;
-                    std::str::from_utf8(window.bytes(at, row.len())?).map_err(|_| INVALID)?
-                };
-                path.push_str(name);
+                    let raw = window.bytes(at, row.len())?;
+                    if row.encoding() == REMAPPED {
+                        index.byte_names.decode(raw, path)?;
+                    } else {
+                        path.push_str(std::str::from_utf8(raw).map_err(|_| INVALID)?);
+                    }
+                }
                 Ok((u64::from(row.size()), row.slot()))
             },
         )?;
@@ -263,19 +320,24 @@ impl Names {
         let Image::Range(location) = row.image else {
             return None;
         };
-        if path.len() != row.len() {
+        if row.encoding() != REMAPPED && path.len() != row.len() {
             return None;
         }
-        if row.key & TRANSLATED != 0 {
+        if row.encoding() == TRANSLATED {
             return (row.translation(&self.index)? == path).then_some(location);
         }
         if let Ok(i) = self.visible.binary_search_by_key(&index, |entry| entry.0) {
             return (self.visible[i].1 == path).then_some(location);
         }
-        let mut raw = vec![0; path.len()];
+        let mut raw = vec![0; row.len()];
         file.seek(SeekFrom::Start(row.position(&self.index)?))
             .ok()?;
         file.read_exact(&mut raw).ok()?;
+        if row.encoding() == REMAPPED {
+            let mut decoded = String::new();
+            self.index.byte_names.decode(&raw, &mut decoded).ok()?;
+            return (decoded == path).then_some(location);
+        }
         (raw == path.as_bytes()).then_some(location)
     }
 }
@@ -283,6 +345,20 @@ impl Names {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_byte_names_never_overwrite_a_verified_spelling() {
+        let mut names = ByteNames([None; 128]);
+        let raw = b"caf\x82.jpg";
+        assert!(names.record(raw, "café.jpg"));
+        for other in ["cafè.jpg", "café.jpeg", "Café.jpg", "café.jp"] {
+            assert!(!names.record(raw, other));
+        }
+        let mut decoded = String::new();
+        names.decode(raw, &mut decoded).unwrap();
+        assert_eq!(decoded, "café.jpg");
+        assert!(names.decode(&[255], &mut decoded).is_err());
+    }
 
     #[test]
     fn maximum_photo_count_fits_without_truncating_names_slots_or_large_offsets() {
@@ -296,6 +372,7 @@ mod tests {
             base: 6_u64 << 30,
             wide: Vec::new(),
             translated: String::new(),
+            byte_names: ByteNames([None; 128]),
         };
         for (slot, len) in [(0, 1), (249_999, 4096)] {
             for delta in [0, u32::MAX as u64, 1_u64 << 32, 2_u64 << 32] {
@@ -321,6 +398,7 @@ mod tests {
                 base: 0,
                 wide: Vec::new(),
                 translated: String::with_capacity(MAX_REOPEN_BYTES),
+                byte_names: ByteNames([None; 128]),
             }),
             matches: Some(PhotoMatches::new("family".into(), Some("private"))),
             visible: vec![(0, "private/photo.jpg".into())],

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Test-only synthetic profile. The production thumbnail component owns
 // visibility, scheduling, image decode and canvas disposal.
-export async function stressGallery({invoke,build,root,fixture,expected,fingerprint,evaluate,command}) {
+export async function stressGallery({invoke,build,root,fixture,expected,fingerprint,writable,evaluate,command}) {
   const [count,passes,reopenEvery=0]=process.env.OFFLINE_GALLERY_STRESS.split(',').map(Number);
   assert.ok([50000,100000,200000,250000].includes(count) && Number.isInteger(passes) && passes>=1 && passes<=30);
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -106,21 +106,33 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     assert.equal(result.hash,expected);
     token=result.token;
   }else{
-    token=await invoke('open_media_source',{path:fixture,expected});
-    console.error('Verify source ms',Math.round(performance.now()-opening));
+    const attempts=Number(process.env.OFFLINE_GALLERY_VERIFY_PASSES??1);
+    assert.ok(Number.isInteger(attempts) && attempts>=1 && attempts<=5);
+    for(let pass=1;pass<=attempts;pass++){
+      const since=performance.now();
+      token=await invoke('open_media_source',{path:fixture,expected});
+      console.error('Verify source ms',Math.round(performance.now()-since),'pass',pass);
+      assert.equal(await writable(),false,'verified ZIP should deny write access');
+      if(pass<attempts){
+        await invoke('close_media_source',{token});
+        // A write-capable open between passes can perturb subsequent Windows
+        // opens. Check token revocation here and probe release on final close.
+        await assert.rejects(invoke('begin_photo_gallery',{token,sessionId:crypto.randomUUID()}),/closed/);
+      }
+    }
   }
   const unique=process.env.OFFLINE_GALLERY_UNIQUE==='1';
   const rootAt=i=>process.env.OFFLINE_GALLERY_DISJOINT==='1'?'Root-'+i+'/'+prefix:prefix;
   const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';
   let sessionId=crypto.randomUUID();
   const page=(offset,folder=null,query='')=>invoke('page_photo_gallery',{sessionId,offset,limit:24,folder,query});
-  await invoke('begin_photo_gallery',{sessionId,token});
   const start=performance.now();
+  await invoke('begin_photo_gallery',{sessionId,token});
   const first=await page(0);
   assert.equal(first.total,count);
   assert.equal(first.entries[0].path,rootAt(0)+(unique?'Lake/Folder-0/':'Lake/')+'shot-0.jpg');
   const initialIndexMs=Math.round(performance.now()-start);
-  await mark('Index ms '+initialIndexMs);
+  if(process.env.OFFLINE_GALLERY_REOPEN!=='1') await mark('Index ms '+initialIndexMs);
   if(process.env.OFFLINE_GALLERY_REOPEN==='1'){
     // Time the first visible canvases separately from ZIP verification.
     // Each subsequent visit starts a new gallery on the same connection.
@@ -138,7 +150,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       for(let i=0;i<500 && !await evaluate('ScrollQA.ready()');i++) await pause(10);
       assert.ok(await evaluate('ScrollQA.ready()'),'first gallery viewport did not settle');
       const drawn=Math.round(performance.now()-render);
-      console.error('Gallery visit',visit+1,JSON.stringify({indexMs:indexed,visibleMs:drawn,totalMs:indexed+drawn}));
+      console.error('Gallery visit',visit+1,JSON.stringify({indexMs:indexed,visibleMs:drawn,totalMs:Math.round(performance.now()-since)}));
       await evaluate('ScrollQA.mount(null,[]);true');
       await pause(250);
       assert.deepEqual(await evaluate('ScrollQA.state()'),[0,0,false,true]);
@@ -226,7 +238,8 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     await assert.rejects(page(0),/no longer open/);
     await invoke('close_media_source',{token});
     await assert.rejects(read(),/closed/);
-    assert.equal(await fingerprint(),expected);
+    assert.equal(await writable(),true,'final close should release the ZIP');
+    assert.equal(await fingerprint('final'),expected);
     console.error('Gallery stress passed');
     return;
   }
@@ -325,7 +338,8 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   await assert.rejects(invoke('read_archive_image',{token,index:last.zipIndex,member:last.path,thumbnail:true}),/closed/);
   await pause(1500);
   await mark('After source');
-  assert.equal(await fingerprint(),expected);
+  assert.equal(await writable(),true,'final close should release the ZIP');
+  assert.equal(await fingerprint('final'),expected);
   console.error('Gallery stress passed');
 }
 

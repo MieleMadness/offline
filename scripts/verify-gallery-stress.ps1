@@ -9,6 +9,7 @@ param(
     [switch]$BeyondBudget,
     [switch]$UniquePaths,
     [switch]$DisjointPaths,
+    [switch]$LegacyNames,
     [switch]$LivePhotos,
     [switch]$AssetPhotos,
     [switch]$DuplicateAsset,
@@ -24,6 +25,7 @@ param(
     [switch]$CheckViewer,
     [switch]$StartupOnly,
     [switch]$TimeReopen,
+    [ValidateRange(1,5)][int]$VerifyPasses=1,
     [ValidateSet(0,1,2)][int]$PayloadGiB=0,
     [ValidateSet("Off","Auto","Software")][string]$Frames="Off"
 )
@@ -35,6 +37,7 @@ if ($Count -eq 250000 -and ($PayloadGiB -or $LivePhotos -or $AssetPhotos -or $Ex
 if ($PathRepeats -ne 12 -and !($BeyondBudget -or $UniquePaths -or $DisjointPaths)) {
     throw 'Choose -UniquePaths, -DisjointPaths or -BeyondBudget to vary folder depth.'
 }
+if ($VerifyPasses -gt 1 -and (!$StartupOnly -or $ImportFirst)) { throw 'Repeated verification requires -StartupOnly without -ImportFirst.' }
 if ($TimeReopen -and !$StartupOnly) { throw 'Use -TimeReopen with -StartupOnly.' }
 $exe=(Resolve-Path -LiteralPath $Executable).Path
 if ($exe -notmatch '[\\/](?:debug|release)[\\/]examples[\\/]workspace_qa\.exe$') { throw 'Use the debug or release workspace_qa example.' }
@@ -66,6 +69,7 @@ $env:OFFLINE_GALLERY_ASSETS=if ($AssetPhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_LIVE=if ($LivePhotos) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_UNIQUE=if ($UniquePaths) { '1' } else { '0' }
 $prefix=if ($BeyondBudget -or $UniquePaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * $PathRepeats) } elseif ($LongPaths) { 'photos/' + ('Family reunion 2025/Camera originals/' * 8) } else { 'photos/' }
+if ($LegacyNames) { $prefix='Caf'+[char]0xe9+'/'+$prefix }
 $env:OFFLINE_GALLERY_PREFIX=$prefix
 $env:OFFLINE_GALLERY_IMPORT=if ($ImportFirst) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_VIEWER=if ($CheckViewer) { '1' } else { '0' }
@@ -112,7 +116,9 @@ try {
         } finally { $stream.Dispose(); $brush.Dispose(); $graphics.Dispose(); $bitmap.Dispose() }
     }
     $path=Join-Path $qa 'fictional.zip'
-    $archive=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create)
+    # Encode the accent as a single CP437 byte in both ZIP headers.
+    $encoding=if ($LegacyNames) { [Text.Encoding]::GetEncoding(437) } else { $null }
+    $archive=[IO.Compression.ZipFile]::Open($path,[IO.Compression.ZipArchiveMode]::Create,$encoding)
     try {
         for($i=0;$i -lt $Count;$i++) {
             $folder=if ($i%2) { 'Lakes' } else { 'Lake' }
@@ -171,6 +177,9 @@ try {
     # Independently cross-check the driver's before/after fingerprint. Keep
     # this outside the timed phases and open no handles during the test.
     $before=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+    $env:OFFLINE_GALLERY_VERIFY_PASSES=[string]$VerifyPasses
+    $env:OFFLINE_GALLERY_BYTES=[string](Get-Item -LiteralPath $path).Length
+    $env:OFFLINE_GALLERY_SHA=$before
     $owned=Start-Process -FilePath $exe -ArgumentList workspace -WindowStyle Hidden -PassThru -RedirectStandardError $log
     try {
         $null=$owned.Handle
@@ -253,9 +262,6 @@ try {
             }
         }
         $owned.WaitForExit()
-        $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-        if ($after -ne $before) { throw 'The synthetic archive changed during the gallery test.' }
-        Write-Output 'Independent ZIP fingerprint unchanged'
         Write-Output "Peak private bytes native=$peak WebView2=$webPeak"
         if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Gallery stress passed' -Quiet)) {
             throw "Gallery stress failed with host exit code $($owned.ExitCode)"
@@ -263,7 +269,11 @@ try {
     } finally {
         foreach ($counter in $engines) { $counter.Dispose() }
         if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
-        Get-Content -LiteralPath $log -Tail 35 | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
+        Get-Content -LiteralPath $log -Tail 60 | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
+        # Cross-check even if the driver exited before reporting success.
+        $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        if ($after -ne $before) { throw 'Independent ZIP fingerprints differ before and after the test.' }
+        Write-Output 'Independent ZIP fingerprint unchanged'
     }
 } finally {
     $dir=Get-Item -LiteralPath $qa.FullName

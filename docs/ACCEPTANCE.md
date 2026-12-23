@@ -1,5 +1,46 @@
 # Offline — Family archive acceptance checklist
 
+## Verifying and reopening shared and legacy folders
+
+Build the isolated release example with opt-in native timings. The normal build leaves them disabled. Only elapsed times appear in the native log. Each command below generates a new synthetic archive. Repeated verification closes each previous connection, rejects its old token and verifies the entire ZIP again. Gallery visits then use the last connection.
+
+```powershell
+npm run build
+cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --example workspace_qa
+$exe = 'src-tauri/target/release/examples/workspace_qa.exe'
+$gallery = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto')
+pwsh @gallery -Count 100000 -DisjointPaths -PathRepeats 42 -VerifyPasses 3
+pwsh @gallery -Count 200000 -UniquePaths -VerifyPasses 3
+pwsh @gallery -Count 200000 -UniquePaths -ExtraMovies 2047
+pwsh @gallery -Count 100000 -DisjointPaths -LegacyNames -PathRepeats 16
+```
+
+The legacy case adds a CP437-encoded Café component to every path. Its decoded names total over 32 MiB. The gallery can reconstruct a name from the raw bytes only when each byte maps consistently to the parser's exact spelling. The 128-entry character table counts toward the 8 MiB reopening budget. Conflicting replacements and wider offsets can still require full strings. If those exceed the 32 MiB path allowance, the gallery tries shared prefixes and finally keeps just the current page.
+
+### Verification diagnostics
+
+In a preliminary repeat of the deep-folder test, Node's final sequential stream delivered 563,065,688 bytes for a 559,002,456-byte file. The native verifier had accepted the original fingerprint three times. Independent PowerShell fingerprints before and after the test matched. The run failed and is excluded from the timings. This reproduces a read anomaly. The earlier v0.75.0 failure lacked byte counts, so its cause remains unconfirmed.
+
+The driver now hashes explicit file ranges, requires EOF at the original length and checks the file metadata again. It compares both reads with PowerShell's original digest and size. PowerShell repeats its check even when the driver fails. Rust also rejects early EOF, extra data and size changes. No mismatch triggers an automatic retry or a relaxed comparison.
+
+### Local Windows measurements
+
+The optimized WebView2 test opens the first 24 entries, checks the visible canvases and repeats twice without disconnecting the source. Index time includes beginning the session in v0.77.0. The v0.76.0 first visit started timing just after beginning the session and paused before rendering. Compare repeat visits directly. All gallery times exclude ZIP verification.
+
+| ZIP | First index | Next two indexes | Next two visits through visible photos | New search | Repeat query on another page |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200,000 photos under shared parents, v0.76.0 | 1,277 ms | 1,226 / 1,023 ms | 1,466 / 1,209 ms | 45 ms | 12 ms |
+| 200,000 photos under shared parents, v0.77.0 | 2,087 ms | 22 / 21 ms | 344 / 407 ms | 163 ms | 15 ms |
+| 100,000 deep unrelated paths, v0.77.0 | 3,798 ms | 46 / 44 ms | 411 / 330 ms | 482 ms | 16 ms |
+| 100,000 unrelated CP437 paths, v0.77.0 | 1,312 ms | 24 / 21 ms | 252 / 269 ms | 580 ms | 17 ms |
+| 200,000 photos and 2,049 MOVs, v0.77.0 | 1,031 ms | 19 / 16 ms | 255 / 223 ms | 103 ms | 14 ms |
+
+All four v0.77.0 runs passed both fingerprint checks. The mixed run also checked a same-name MOV, a renamed asset match and access to clip bytes after the last reopen. The synthetic MOVs test structure and lookup only.
+
+The shared-parent fixture has 200,000 photos in individual folders under common ancestors. Its first visit and new search were slower than the baseline. Uncached searches now read blocks of names from the verified file. A repeated filter reuses its results. Machine load varied between runs. These are single observations on recently generated files, with no claim about cold storage or other hardware.
+
+The three deep-folder opens spent 11,003–11,042 ms acquiring a read-only file handle, 413–1,224 ms hashing, and 452–1,470 ms parsing. The three shared-parent opens spent 11,000–11,007 ms acquiring that handle. The legacy ZIP opened in 2 ms before hashing. The measurements identify the slow call, but don't establish why Windows sometimes took longer. Keep the read lock and whole-file verification in place.
+
 ## First indexing at the ZIP entry limit
 
 Use the optimized [gallery test host](#reopening-oversized-galleries). Run the same test scripts with each version. The fixture generator creates one temporary ZIP per run. At 250,000 photos the ZIP already reaches the entry limit, so the script refuses extra members.
@@ -13,7 +54,7 @@ pwsh @gallery -Count 200000 -UniquePaths
 pwsh @gallery -Count 200000 -DisjointPaths -ExtraMovies 2047
 ```
 
-The gallery validates each photo name without constructing a Windows path for it. It plans prefix sharing against the existing ZIP directory before copying any names. When the packed names would exceed 32 MiB, it goes straight to verified offsets. The tests cover traversal and control characters, Unicode, prefix eviction, exact storage limits, oversized names and malformed headers.
+In v0.76.0 the gallery validates each photo name without constructing a Windows path for it. It plans prefix sharing against the existing ZIP directory before copying any names. When the packed names would exceed 32 MiB, it goes straight to verified offsets. The tests cover traversal and control characters, Unicode, prefix eviction, exact storage limits, oversized names and malformed headers.
 
 The Windows offset table uses 32 bytes per ordinary photo, or 8,000,000 bytes for 250,000 photos. It stores ZIP slot and length together, uses positions relative to the central directory and keeps full 64-bit positions in a separate list when needed. Translated names and extra positions count toward the same 8 MiB reuse budget. A table above that limit works during the visit and is discarded at gallery close. The 8 MiB limit applies only to this reusable photo table. It does not cap peak process memory or the ZIP parser.
 
@@ -32,7 +73,7 @@ An initial v0.75.0 run on the 42-repeat fixture reported a final fingerprint mis
 
 ## Reopening oversized galleries
 
-On Windows, the gallery can reuse verified photo offsets when ZIP directories exceed the gallery reader budget and the packed names exceed 32 MiB. The source keeps the immutable table only when the reserved row, wide-offset and translated-name storage fits in 8 MiB. MOV descriptors retain their own limits of 16,384 clips and 2 MiB of names. The table belongs to the same open, read-locked file. Reconnecting always checks the original ZIP again. Closing the gallery drops the visible name list and search results. Closing the source releases its metadata after outstanding operations finish.
+On Windows, the gallery can reuse verified photo offsets when ZIP directories exceed the gallery reader budget. Before v0.77.0, packed names also had to exceed 32 MiB. The source keeps the immutable table only when the reserved row, wide-offset and translated-name storage fits in 8 MiB. MOV descriptors retain their own limits of 16,384 clips and 2 MiB of names. The table belongs to the same open, read-locked file. Reconnecting always checks the original ZIP again. Closing the gallery drops the visible name list and search results. Closing the source releases its metadata after outstanding operations finish.
 
 For a visible tile the native reader checks the requested ZIP index and exact name against the validated page. A unit test checks that this leaves the file cursor untouched. Off-page requests still check the parsed spelling or original central name. The reader checks image sizes and integrity as before.
 
