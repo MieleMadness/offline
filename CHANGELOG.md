@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · CPU model loading
+
+- The optional native worker now reuses the verified graph and constant bytes during streamed CPU setup, avoiding four file opens per load.
+- The synthetic desktop check validates how many bytes the loader copies and accepts optional verification limits across startup and restarts.
+
 ## Unreleased · Model verification under contention
 
 - Stop acquiring the ZIP registry lock before and after every model read. Preserve cancellation, revocation and all model integrity checks.

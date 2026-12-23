@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 22, 2026 · [Reuse verified graph inputs](NATIVE_PHOTO_ADAPTER.md)
+
+The streamed CPU loader now reuses the verified graphs and constants. Each load avoids four file opens and 1,324,284 bytes of repeat reads. Across 32 fresh starts, mean text setup fell by 54 ms at eight competing tasks and 130 ms at ten. Total loading time was mixed and peak working set rose about 1.5 MiB. All 21 updated desktop restarts and 24 search passes succeeded. Under ten competing tasks both complete first searches were slower than the control. No 30-second verification delay recurred. The test report can now flag a stall during any model load, including restarts.
+
 ## December 21, 2026 · [Model verification under contention](NATIVE_PHOTO_ADAPTER.md)
 
 Offline now checks the admitted ZIP source without taking the registry mutex around each 64 KiB model read. The verified source can still be revoked during loading. The guard passed a test with the registry locked by another thread. The original 30-second delay did not recur in 30 updated loads or 12 controls. Its cause remains unconfirmed. Isolated verification was similar at eight competing tasks and averaged 100 ms longer on the updated diagnostic worker at ten. All 14 consecutive restarts and 16 search passes succeeded. The new timing breakdown separates host callbacks from file checks and open delays.

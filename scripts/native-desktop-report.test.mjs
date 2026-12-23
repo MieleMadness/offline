@@ -65,7 +65,7 @@ test("reports only measured values and preserves all seven replacements", () => 
     maxFileOtherMs: 0.01, maxFileOtherIndex: 0, verifyMs: 1.575, readMs: 0.9, hashMs: 0.5,
     otherMs: 0.175, longestReadMs: 0.08});
   assert.deepEqual(r.metrics, {ticketMs: 65, stopMs: 30, retryMs: 500, pollMaxMs: 0.01,
-    firstMs: 60000, cpuMs: 144000, cpuPercent: 20, peakWorkingMiB: 600,
+    verifyMs: 1.575, verifyOtherMs: 0.175, firstMs: 60000, cpuMs: 144000, cpuPercent: 20, peakWorkingMiB: 600,
     peakPrivateMiB: 200, retainedPrivateMiB: 20});
   assert.doesNotMatch(JSON.stringify(r), /sensitive|private-file|startup profile/);
 });
@@ -135,6 +135,72 @@ test("rejects partial, invalid or mixed file timing profiles", () => {
   const mixed = detailedFixture();
   mixed.logs.Inference = fixture().logs.Inference;
   assert.throws(() => report(mixed), /mixed file timing/);
+});
+
+function captureFixture(change = () => {}) {
+  return detailedFixture(artifacts => {
+    const bytes = [5031, 1599, 1788, 560, 1565, 32170510, 495165, 313724928, 162495, 195228672];
+    const captured = [0, 0, 0, 0, 0, bytes[5], bytes[6], 466944, bytes[8], 199680];
+    artifacts.forEach((a, i) => Object.assign(a, {bytes: bytes[i], captured_bytes: captured[i]}));
+    change(artifacts);
+  });
+}
+
+test("reports captured tokenizer, graphs and constants only when measured", () => {
+  for (const load of Object.values(report(captureFixture()).loads)) {
+    assert.deepEqual(load.capturedBytes, {tokenizer: 32170510, graphs: 657660, constants: 666624});
+  }
+  for (const legacy of [fixture(), detailedFixture()]) {
+    for (const load of Object.values(report(legacy).loads)) assert.ok(!Object.hasOwn(load, "capturedBytes"));
+  }
+});
+
+test("rejects missing, inconsistent and mixed capture counts", () => {
+  for (const change of [
+    a => { delete a[0].captured_bytes; },
+    a => { a[1].captured_bytes = 1; },
+    a => { a[2].captured_bytes = -1; },
+    a => { a[5].captured_bytes = "32170510"; },
+    a => { a[6].captured_bytes--; a[8].captured_bytes++; },
+    a => { a[7].captured_bytes = a[7].bytes; },
+    a => { a[7].captured_bytes--; a[9].captured_bytes++; },
+    a => { a[9].bytes = 1; a[0].bytes += 195228671; },
+  ]) {
+    assert.throws(() => report(captureFixture(change)), /captured bytes/);
+  }
+  const mixed = captureFixture();
+  mixed.logs.Restart = detailedFixture().logs.Restart;
+  assert.throws(() => report(mixed), /mixed capture profiles/);
+});
+
+test("flags verification delays even when the full search is fast", () => {
+  const delayed = field => detailedFixture(artifacts => {
+    const file = artifacts[7];
+    file.wall_us += 30_000_000;
+    file[field] += 30_000_000;
+    if (field === "other_us") file.open_us += 30_000_000;
+  });
+  for (const mode of ["Inference", "Restart", "Search"]) {
+    const input = detailedFixture();
+    input.limits = {verifyMs: 30000, verifyOtherMs: 1000, firstMs: 60000};
+    for (const field of ["read_us", "hash_us", "other_us"]) {
+      input.logs[mode] = delayed(field).logs[mode];
+      const {metrics, exceeded} = report(input);
+      assert.equal(metrics.verifyMs, 30001.575);
+      assert.deepEqual(exceeded, field === "other_us" ? ["verifyMs", "verifyOtherMs"] : ["verifyMs"]);
+    }
+  }
+});
+
+test("uses independent maxima for verification and time outside reading and hashing", () => {
+  const input = fixture();
+  input.logs.Restart = fixture(([a]) => { a.wall_us += 5000; a.other_us += 5000; }).logs.Restart;
+  input.logs.Inference = fixture(([a]) => { a.wall_us += 8000; a.read_us += 8000; }).logs.Inference;
+  input.limits = {verifyMs: 9.575, verifyOtherMs: 5};
+  const {metrics, exceeded} = report(input);
+  assert.equal(metrics.verifyMs, 9.575);
+  assert.equal(metrics.verifyOtherMs, 5.175);
+  assert.deepEqual(exceeded, ["verifyOtherMs"]);
 });
 
 test("checks only explicit limits and never skips the slowest run", () => {

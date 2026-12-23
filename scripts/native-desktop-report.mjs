@@ -110,6 +110,17 @@ function fileTiming(artifacts, slowestIndex) {
   };
 }
 
+// Only the streamed CPU desktop policy captures both graphs and the bounded
+// constant prefixes. Legacy workers omitted these counters entirely.
+function capturedBytes(artifacts, timing) {
+  if (!artifacts.some(a => Object.hasOwn(a, "captured_bytes"))) return;
+  const expected = [0, 0, 0, 0, 0, 32170510, 495165, 466944, 162495, 199680];
+  const sizes = artifacts.map(a => a.captured_bytes);
+  check(timing && artifacts.every((a, i) => sizes[i] === expected[i] && sizes[i] <= a.bytes),
+    "captured bytes");
+  return {tokenizer: sizes[5], graphs: sizes[6] + sizes[8], constants: sizes[7] + sizes[9]};
+}
+
 function startup(log) {
   const loadUs = positive(one(log, /^phase load (\d+) us$/gm)[0]);
   const profile = JSON.parse(one(log, /^startup profile (\{.*\})$/gm)[0]);
@@ -134,9 +145,10 @@ function startup(log) {
   const slowest = artifacts.reduce((a, b) => a.other_us >= b.other_us ? a : b);
   const maxFileOtherIndex = artifacts.indexOf(slowest);
   const timing = fileTiming(artifacts, maxFileOtherIndex);
+  const captured = capturedBytes(artifacts, timing);
   return {loadMs: loadUs / 1000, cpuMs, verifyMs: wall / 1000, readMs: read / 1000, hashMs: hash / 1000,
     outsideFilesMs: overhead / 1000, maxFileOtherMs: slowest.other_us / 1000,
-    maxFileOtherIndex, ...(timing && {fileTiming: timing}),
+    maxFileOtherIndex, ...(timing && {fileTiming: timing}), ...(captured && {capturedBytes: captured}),
     otherMs: (wall - read - hash) / 1000, longestReadMs: longest / 1000};
 }
 
@@ -164,6 +176,8 @@ const measurements = {
   stopMs: r => Math.max(r.inference.stopMs, ...r.restarts.map(a => a.stopMs)),
   retryMs: r => Math.max(r.inference.retryMs, ...r.restarts.map(a => a.retryMs)),
   pollMaxMs: r => r.inference.pollMaxMs,
+  verifyMs: r => Math.max(...Object.values(r.loads).map(load => load.verifyMs)),
+  verifyOtherMs: r => Math.max(...Object.values(r.loads).map(load => load.otherMs)),
   firstMs: r => r.search.firstMs,
   cpuMs: r => r.search.cpuMs,
   cpuPercent: r => r.search.cpuPercent,
@@ -188,6 +202,8 @@ export function report({workerSha256, referenceSha256, backgroundWorkers, logs, 
   const loads = {inference: startup(logs.Inference), restart: startup(logs.Restart), search: startup(logs.Search)};
   check(Object.values(loads).every(load => Boolean(load.fileTiming) === Boolean(loads.search.fileTiming)),
     "mixed file timing profiles");
+  check(Object.values(loads).every(load => Boolean(load.capturedBytes) === Boolean(loads.search.capturedBytes)),
+    "mixed capture profiles");
   validate(limits);
   const data = {schema: "offline-desktop-cpu-v1", workerSha256, referenceSha256, backgroundWorkers,
     ...policy, loads, archive, inference, restarts, search};
