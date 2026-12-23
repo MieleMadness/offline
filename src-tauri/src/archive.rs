@@ -81,23 +81,26 @@ pub fn inspect_archive(path: String) -> Result<ArchiveReport, String> {
     scan_zip(zip, name)
 }
 
-fn safe_entry_name(name: &str) -> Option<String> {
+// Inventory and preview share the same canonical ZIP path. Borrow ordinary
+// forward-slash names even when they lie beyond the displayed preview.
+fn safe_entry_name(name: &str) -> Option<std::borrow::Cow<'_, str>> {
     if name.is_empty() || name.len() > MAX_NAME_BYTES || name.contains('\0') {
         return None;
     }
-    let clean = name.replace('\\', "/");
-    if clean.starts_with('/')
-        || clean.split('/').any(|part| {
-            part == ".." || part.contains(':') || part.chars().any(char::is_control)
-        })
+    let clean = if name.contains('\\') {
+        std::borrow::Cow::Owned(name.replace('\\', "/"))
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    if clean.starts_with('/') || clean.contains(':') || clean.chars().any(char::is_control)
+        || clean.split('/').any(|part| part == "..")
     {
         return None;
     }
     Some(clean)
 }
 
-fn classify(path: &str) -> &'static str {
-    let lower = path.to_ascii_lowercase();
+fn classify_lowercase(lower: &str) -> &'static str {
     let basename = lower.rsplit('/').next().unwrap_or("");
     let extension = basename.rsplit('.').next().unwrap_or("");
 
@@ -152,7 +155,18 @@ pub(crate) fn checked_metadata<R: Read + Seek>(
 pub(crate) fn scan_zip_checked<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     archive_name: String,
+    check: impl FnMut(usize, usize) -> Result<(), String>,
+) -> Result<ArchiveReport, String> {
+    inventory_checked(archive, archive_name, check, |_, _| {})
+}
+
+// Only supply validated non-directory names and their original ZIP slots.
+// Callers must finish the entire inventory before reading any document.
+pub(crate) fn inventory_checked<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    archive_name: String,
     mut check: impl FnMut(usize, usize) -> Result<(), String>,
+    mut visit: impl FnMut(usize, &str),
 ) -> Result<ArchiveReport, String> {
     if archive.len() > MAX_ZIP_ENTRIES {
         return Err(format!(
@@ -173,6 +187,7 @@ pub(crate) fn scan_zip_checked<R: Read + Seek>(
     let mut total_files = 0_usize;
     let mut total_uncompressed_bytes = 0_u64;
     let mut looks_like_facebook = false;
+    let mut lower = String::new();
 
     for index in 0..archive.len() {
         check(index, archive.len())?;
@@ -187,15 +202,15 @@ pub(crate) fn scan_zip_checked<R: Read + Seek>(
             return Err("The archive contains a path that could escape its folder.".into());
         }
 
-        let lower = name.to_ascii_lowercase();
-        if lower.contains("your_facebook_activity/")
+        lower.clear();
+        lower.push_str(&name);
+        lower.make_ascii_lowercase();
+        looks_like_facebook = looks_like_facebook || lower.contains("your_facebook_activity/")
             || lower.starts_with("facebook/")
             || lower.contains("facebook_information/")
-            || lower.starts_with("messages/inbox/")
-        {
-            looks_like_facebook = true;
-        }
-        let section = classify(&name);
+            || lower.starts_with("messages/inbox/");
+        visit(index, &lower);
+        let section = classify_lowercase(&lower);
         let bytes = entry.size();
         total_files += 1;
         total_uncompressed_bytes = total_uncompressed_bytes.saturating_add(bytes);
@@ -214,7 +229,7 @@ pub(crate) fn scan_zip_checked<R: Read + Seek>(
                 .take(12)
                 .collect();
             entries.push(ArchiveEntry {
-                path: name,
+                path: name.into_owned(),
                 section,
                 bytes,
                 kind: extension,
@@ -315,12 +330,12 @@ mod tests {
 
     #[test]
     fn recognizes_categories() {
-        assert_eq!(classify("your_facebook_activity/posts/your_posts_1.json"), "posts");
-        assert_eq!(classify("messages/inbox/A/message_1.json"), "messages");
-        assert_eq!(classify("photos/portrait.heic"), "photos");
-        assert_eq!(classify("photos/movie.mov"), "videos");
-        assert_eq!(classify("connections/friends/your_friends.json"), "friends");
-        assert_eq!(classify("account/profile_information.json"), "profile");
+        assert_eq!(classify_lowercase("your_facebook_activity/posts/your_posts_1.json"), "posts");
+        assert_eq!(classify_lowercase("messages/inbox/A/message_1.json"), "messages");
+        assert_eq!(classify_lowercase("photos/portrait.heic"), "photos");
+        assert_eq!(classify_lowercase("photos/movie.mov"), "videos");
+        assert_eq!(classify_lowercase("connections/friends/your_friends.json"), "friends");
+        assert_eq!(classify_lowercase("account/profile_information.json"), "profile");
     }
 
     #[test]

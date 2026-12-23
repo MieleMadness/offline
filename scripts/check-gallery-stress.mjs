@@ -110,49 +110,49 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   };
   const measureSearch=unique && process.env.OFFLINE_GALLERY_REOPEN==='1';
   let connectionStarted=performance.now();
-  const opening=connectionStarted;
+  const importing=process.env.OFFLINE_GALLERY_IMPORT==='1';
+  const attempts=Number(process.env.OFFLINE_GALLERY_VERIFY_PASSES??1);
+  assert.ok(Number.isInteger(attempts) && attempts>=1 && attempts<=5);
   let token;
-  if(process.env.OFFLINE_GALLERY_IMPORT==='1'){
-    // Keep the full inventory in WebView2, as the app does. Return only counts
-    // and the ephemeral source token to the harness.
-    const result=await evaluate(`(async()=>{
-      const call=window.__TAURI_INTERNALS__.invoke;
-      const {archive,token}=await call('read_profile_archive',{jobId:await call('reserve_import'),path:${JSON.stringify(fixture)}});
-      return {token,hash:archive.sourceSha256,total:archive.report.totalFiles,shown:archive.report.entries.length};
-    })()`);
-    console.error('Profile import ms',Math.round(performance.now()-opening));
-    const movies=process.env.OFFLINE_GALLERY_LIVE==='1'?1:0;
-    const assets=process.env.OFFLINE_GALLERY_ASSETS==='1'?1+Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES):0;
-    assert.equal(result.total,count+movies+assets+Number(process.env.OFFLINE_PAYLOAD_GIB||0));
-    assert.equal(result.shown,5000);
-    assert.equal(result.hash,expected);
-    token=result.token;
-  }else{
-    const attempts=Number(process.env.OFFLINE_GALLERY_VERIFY_PASSES??1);
-    assert.ok(Number.isInteger(attempts) && attempts>=1 && attempts<=5);
-    for(let pass=1;pass<=attempts;pass++){
-      const since=performance.now();
-      connectionStarted=since;
+  for(let pass=1;pass<=attempts;pass++){
+    const since=performance.now();
+    connectionStarted=since;
+    if(importing){
+      // Keep the full inventory in WebView2, as the app does. Return only counts
+      // and the ephemeral source token to the harness.
+      const result=await evaluate(`(async()=>{
+        const call=window.__TAURI_INTERNALS__.invoke;
+        const {archive,token}=await call('read_profile_archive',{jobId:await call('reserve_import'),path:${JSON.stringify(fixture)}});
+        return {token,hash:archive.sourceSha256,total:archive.report.totalFiles,shown:archive.report.entries.length};
+      })()`);
+      console.error('Profile import ms',Math.round(performance.now()-connectionStarted));
+      const movies=process.env.OFFLINE_GALLERY_LIVE==='1'?1:0;
+      const assets=process.env.OFFLINE_GALLERY_ASSETS==='1'?1+Number(process.env.OFFLINE_GALLERY_EXTRA_MOVIES):0;
+      assert.equal(result.total,count+movies+assets+Number(process.env.OFFLINE_PAYLOAD_GIB||0));
+      assert.equal(result.shown,5000);
+      assert.equal(result.hash,expected);
+      token=result.token;
+    }else{
       token=await invoke('open_media_source',{path:fixture,expected});
       console.error('Verify source ms',Math.round(performance.now()-since),'pass',pass);
-      assert.equal(await writable(),false,'verified ZIP should deny write access');
-      if(pass<attempts){
-        if(measureSearch){
-          const sessionId=crypto.randomUUID();
-          const start=performance.now();
-          await invoke('begin_photo_gallery',{sessionId,token});
-          const first=await invoke('page_photo_gallery',{sessionId,offset:0,limit:24,folder:null,query:''});
-          console.error('Connection sample',pass,JSON.stringify({indexMs:Math.round(performance.now()-start),throughPageMs:Math.round(performance.now()-since)}));
-          assert.equal(first.total,count);
-          assert.equal(first.entries[0].path,rootAt(0)+'Lake/Folder-0/shot-0.jpg');
-          await sample(sessionId,pass);
-          await invoke('end_photo_gallery',{sessionId});
-        }
-        await invoke('close_media_source',{token});
-        // A write-capable open between passes can perturb subsequent Windows
-        // opens. Check token revocation here and probe release on final close.
-        await assert.rejects(invoke('begin_photo_gallery',{token,sessionId:crypto.randomUUID()}),/closed/);
+    }
+    assert.equal(await writable(),false,'verified ZIP should deny write access');
+    if(pass<attempts){
+      if(measureSearch){
+        const sessionId=crypto.randomUUID();
+        const start=performance.now();
+        await invoke('begin_photo_gallery',{sessionId,token});
+        const first=await invoke('page_photo_gallery',{sessionId,offset:0,limit:24,folder:null,query:''});
+        console.error('Connection sample',pass,JSON.stringify({indexMs:Math.round(performance.now()-start),throughPageMs:Math.round(performance.now()-since)}));
+        assert.equal(first.total,count);
+        assert.equal(first.entries[0].path,rootAt(0)+'Lake/Folder-0/shot-0.jpg');
+        await sample(sessionId,pass);
+        await invoke('end_photo_gallery',{sessionId});
       }
+      await invoke('close_media_source',{token});
+      // A write-capable open between passes can perturb subsequent Windows
+      // opens. Check token revocation here and probe release on final close.
+      await assert.rejects(invoke('begin_photo_gallery',{token,sessionId:crypto.randomUUID()}),/closed/);
     }
   }
   let sessionId=crypto.randomUUID();

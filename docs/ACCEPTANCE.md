@@ -1,5 +1,57 @@
 # Offline — Family archive acceptance checklist
 
+## Import timing and Windows file opens
+
+Use the optimized [gallery test host](#verifying-and-reopening-shared-and-legacy-folders) built with `gallery-qa`. A normal app build omits these timers. The test driver uses a newly generated ZIP and an isolated WebView2 profile. Each pass reserves a new import, compares the native digest with the independent fingerprint, checks the inventory totals and tests the read lock. Closing the old connection must revoke its token before another import. PowerShell checks the ZIP again after the host exits.
+
+```powershell
+$exe = 'src-tauri/target/release/examples/workspace_qa.exe'
+$import = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto','-ImportFirst')
+pwsh @import -Count 200000 -UniquePaths -VerifyPasses 3
+pwsh @import -Count 100000 -UniquePaths -PathRepeats 16 -LegacyNames -VerifyPasses 3
+pwsh @import -Count 100000 -DisjointPaths -PathRepeats 42 -VerifyPasses 2
+pwsh @import -Count 200000 -UniquePaths -ExtraMovies 2047
+pwsh @import -Count 250000 -DisjointPaths
+pwsh @import -Count 200000 -UniquePaths -ProbeOpen
+```
+
+The native timer records the read-only open, full fingerprint, ZIP parse, inventory, social preview, optional photo index, and directory retention or disposal. The driver also measures the entire import call, including the WebView2 round trip. The first photo page is timed separately. An elapsed value of zero means less than one millisecond. Native timing lines contain elapsed times and a cache status only.
+
+### Independent read-only opens
+
+`-ProbeOpen` measures four .NET opens of the same generated ZIP before launching the application. Each uses read access and read-only sharing. The middle two request sequential access. All four handles close before the app starts. Run this control separately because it can change subsequent timings.
+
+| Synthetic ZIP and temporary volume | Default | Sequential | Sequential | Default |
+| --- | ---: | ---: | ---: | ---: |
+| 200,000 photos, 649 MB, C: | 11,018 ms | 11,010 ms | 11,001 ms | 1 ms |
+| 200,000 photos, 649 MB, D: | 11,016 ms | 11,007 ms | 11,014 ms | 11,004 ms |
+| 100,000 deep paths, 559 MB, C: | 11,007 ms | 11,005 ms | 11,001 ms | 11,013 ms |
+| 100,000 legacy names, 365 MB, C: | 6 ms | 1 ms | <1 ms | <1 ms |
+
+The delay reproduced without the app running. Moving the synthetic test to D: and requesting sequential access did not reliably shorten it. The measurements do not establish a file-size threshold, identify the Windows component responsible or describe external-drive behavior. They do not justify changing the production sharing mode or verification. For the D: control only, the test process used the checkout's ignored output directory for TEMP and TMP.
+
+### Import pass comparison
+
+Run `cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --lib compare_inventory_and_preview_passes -- --ignored --nocapture`. The test alternates the two implementations on 100,000 synthetic photo paths and two JSON documents, six samples each. It compares the serialized report and social preview on every run. With ZIP opening, hashing and directory parsing outside the timer, local medians were 673 ms for separate passes and 218 ms for a combined pass. This isolates the duplicate directory walk. Both modes use the current inventory code.
+
+The profile importer collects validated JSON and HTML entry numbers during inventory. It reads content only after the full directory succeeds. The same balanced preview order and text budgets apply. Independent social scans and resumable history still perform their own validation. A regression fixture places the documents after 5,001 photos and compares the inventory and preview with the independent readers.
+
+### Windows import results
+
+Each row lists consecutive fresh imports of the same fixture with v0.79.0. Values are milliseconds. The photo page starts after the import returns. The fixtures have no text records, so these desktop runs measure media-heavy ZIPs. The paired test and mixed-format tests above cover preview ordering.
+
+| Fixture | Read-only open | Inventory | Photo index preparation | Full import | First photo page |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 200,000 shared-parent photos | 1 / 1 / <1 | 526 / 361 / 381 | 174 / 154 / 144 | 1,656 / 1,284 / 1,282 | 14 / 19 / 19 |
+| 100,000 legacy names | <1 / 1 / 1 | 238 / 216 / 219 | 96 / 89 / 87 | 927 / 865 / 848 | 13 / 14 / 12 |
+| 100,000 deep paths | 11,016 / 11,014 | 2,499 / 1,519 | 348 / 443 | 16,024 / 14,606 | 21 / 27 |
+| 200,000 photos and 2,049 MOVs | 11,016 | 1,625 | 433 | 14,751 | 28 |
+| 250,000 unrelated folders | 11,008 | 629 | 215 | 12,894 | 24 |
+
+All ten imports passed. Each of the five fixtures passed both independent fingerprint checks. The mixed fixture also verified Live Photo matches and clip access. The first page measures metadata return, before visible thumbnails.
+
+A separate v0.78.0 control after the standalone opens took 1,913 ms on the shared-parent layout, 1,164 ms on the legacy layout and 13,198 ms on the deep layout. The old build did not time its file open during import. System load and file caching varied. The combined pass saved CPU work, but the deep-folder total was slower in the new desktop runs. For the 250,000-entry run, 11,008 of 12,894 ms elapsed before hashing. The remaining 1,886 ms included 506 ms hashing, 390 ms parsing, 629 ms inventory, 215 ms gallery preparation and 95 ms releasing the large directory, plus rounding and IPC.
+
 ## Fresh searches and first gallery visits
 
 The synthetic Windows driver now checks five unrelated searches on the first visit to a new connection before applying any other filter. They cover a long folder and filename match, a miss, two other paths and a filename. Each search checks the result count and original ZIP slot. Repeated and narrowed searches run separately on a later visit.
