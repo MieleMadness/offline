@@ -1,5 +1,9 @@
 # Offline — Product Roadmap
 
+## December 23, 2026 · [Less waiting in CPU matrix multiplication and attention](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Windows desktop worker temporarily raises the priority of its three existing vision helpers during explicit recognition. In two starts per build with ten competing tasks, eight photos took 54.03 s to search, down from 62.71 s. With eight tasks the mean fell from 48.70 to 46.61 s. Both comparisons used less total CPU time, with slightly higher utilization while active. Peak working set stayed near 590 MiB. These results cover one Windows PC.
+
 ## December 23, 2026 · [Per-image recognition under CPU contention](NATIVE_PHOTO_ADAPTER.md)
 
 The optional Windows CPU worker now gives its dedicated thread a short priority increase for the final calculation of an uncached photo in a desktop search. Vision keeps its previous scheduling. In two starts per setting the final calculation averaged 124 ms less per photo with eight competing tasks and 166 ms less with ten. First searches averaged 75.83 versus 75.68 s and 88.64 versus 83.65 s respectively. A 14.02 s individual recognition still occurred. The desktop report can check each photo without exposing names.

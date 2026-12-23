@@ -164,8 +164,8 @@ fn serve_pending_query(
     }
 }
 
-// Keep desktop submissions, archive I/O and the runtime pools at inherited
-// priority. Only adjust the dedicated worker while it owns a specific job.
+// Change only the dedicated worker here. The CPU vision session handles
+// its helpers separately while the vision graph is active.
 #[cfg(windows)]
 mod scheduling {
     use super::super::Checkpoint;
@@ -199,8 +199,8 @@ mod scheduling {
         adjust(THREAD_PRIORITY_BELOW_NORMAL)
     }
 
-    // The vision graph runs at normal priority. Only the shorter final image
-    // calculation changes the coordinator's priority, never a runtime pool.
+    // The coordinator stays at normal priority during vision. Its own
+    // adjustment starts only after the vision helpers have been restored.
     pub(super) fn image_check(
         check: impl Fn(Checkpoint) -> Result<(), String>,
     ) -> impl FnMut(Checkpoint) -> Result<(), String> {
@@ -234,8 +234,7 @@ mod scheduling {
             println!("testing normal image priority");
             return None;
         }
-        let available = std::thread::available_parallelism().map_or(1, usize::from);
-        if super::worker_threads(available, super::mains_without_saver()) != 4 {
+        if !super::foreground_cpu() {
             return None;
         }
         let guard = adjust(THREAD_PRIORITY_ABOVE_NORMAL);
@@ -568,6 +567,12 @@ fn worker_threads(available: usize, mains: bool) -> usize {
         8.. => 2,
         _ => 1,
     }
+}
+
+#[cfg(windows)]
+pub(super) fn foreground_cpu() -> bool {
+    let available = thread::available_parallelism().map_or(1, usize::from);
+    worker_threads(available, mains_without_saver()) == 4
 }
 
 fn automatic_threads() -> usize {

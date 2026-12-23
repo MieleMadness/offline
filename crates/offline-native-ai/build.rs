@@ -14,11 +14,11 @@ const INPUTS: &[(&str, &str)] = &[
     ),
     (
         "miele-photo-ai-native/Cargo.toml",
-        "d429a70ace09337ba5883e40f1c3116e4941e5cbeda995af32acf612b25b07ae",
+        "6168a9a91288faa10a700f3f2dfef6cb058c160bfd1aa40619c1590cfbd4307e",
     ),
     (
         "miele-photo-ai-native/src/lib.rs",
-        "a022911b91e044b59fae9c24a5f45547ecf84b4b0cc1c94fb79558364ff38029",
+        "719a257c0c8a29fd7d14a8cf8a749167a783ab99ec85449dc58e3842205e0f99",
     ),
     (
         "miele-photo-ai-native/src/directml_probe.rs",
@@ -70,7 +70,7 @@ fn main() {
             manifest.display()
         );
     }
-    let root = Path::new("../.open-photo/0.1.22");
+    let root = Path::new("../.open-photo/0.1.23");
     println!("cargo:rerun-if-changed={}", root.display());
     for (file, expected) in INPUTS {
         let bytes = fs::read(root.join(file)).expect("run scripts/prepare-native-ai.mjs first");

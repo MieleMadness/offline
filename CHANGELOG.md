@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · CPU vision under load
+
+- Reduced waiting for matrix multiplication and attention during explicit desktop searches on eligible Windows systems. The optional worker uses its existing four-thread vision pool. In local tests, searches finished faster and took less CPU time, with higher CPU utilization during processing.
+- Added batch vision timing limits and per-image helper counts to the synthetic desktop report.
+
 ## Unreleased · Per-image CPU recognition
 
 - Shortened the final image calculation in local tests under CPU load by temporarily adjusting the optional Windows worker’s priority. The change applies on mains power with energy saver off and at least 12 available logical processors.

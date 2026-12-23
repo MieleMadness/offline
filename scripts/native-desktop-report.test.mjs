@@ -73,7 +73,8 @@ test("reports only measured values and preserves all seven replacements", () => 
     maxFileOtherMs: 0.01, maxFileOtherIndex: 0, verifyMs: 1.575, readMs: 0.9, hashMs: 0.5,
     otherMs: 0.175, longestReadMs: 0.08});
   assert.deepEqual(r.metrics, {ticketMs: 65, stopMs: 30, retryMs: 500, pollMaxMs: 0.01,
-    verifyMs: 1.575, verifyOtherMs: 0.175, recognitionMs: 2250, firstMs: 60000, cpuMs: 144000,
+    verifyMs: 1.575, verifyOtherMs: 0.175, batchVisionMs: 16000, batchVisionCpuMs: 40000,
+    recognitionMs: 2250, firstMs: 60000, cpuMs: 144000,
     cpuPercent: 20, peakWorkingMiB: 600, peakPrivateMiB: 200, retainedPrivateMiB: 20});
   assert.doesNotMatch(JSON.stringify(r), /sensitive|private-file|startup profile/);
 });
@@ -99,6 +100,36 @@ test("attributes both graph clocks to the same photo even if polling lags", () =
   // The slowest vision and image-text graphs belong to different photos.
   assert.equal(metrics.recognitionMs, 2275);
   assert.deepEqual(exceeded, ["recognitionMs"]);
+});
+
+test("reports applied helper priorities per photo and budgets both vision clocks", () => {
+  const input = fixture();
+  input.limits = {batchVisionMs: 16000, batchVisionCpuMs: 39999};
+  let index = 0;
+  input.logs.Search = input.logs.Search.replaceAll("graph vision", () => {
+    const count = [3, 0, 2][index++];
+    return count === undefined ? "graph vision" : "foreground vision helpers " + count + "\r\ngraph vision";
+  });
+  const {search, exceeded} = report(input);
+  assert.deepEqual(search.images.slice(0, 3).map(image => image.raisedVisionHelpers), [3, 0, 2]);
+  assert.ok(!Object.hasOwn(search.images[3], "raisedVisionHelpers"));
+  assert.deepEqual(exceeded, ["batchVisionCpuMs"]);
+});
+
+test("rejects invalid, repeated and misplaced vision priority markers", () => {
+  const marker = "foreground vision helpers 3\r\n";
+  for (const [anchor, insertion] of [
+    ["graph vision", "foreground vision helpers 4\r\n"],
+    ["graph vision", "foreground vision helpers -1\r\n"],
+    ["graph vision", marker + marker],
+    ["phase preprocess", marker],
+    ["phase vision", marker],
+    ["pass 0", marker],
+  ]) {
+    const input = fixture();
+    input.logs.Search = input.logs.Search.replace(anchor, insertion + anchor);
+    assert.throws(() => report(input), /vision helper/);
+  }
 });
 
 test("rejects incomplete, inconsistent and out-of-order per-photo timings", () => {

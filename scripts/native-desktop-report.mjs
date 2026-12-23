@@ -157,6 +157,9 @@ function startup(log) {
 function imageTimings(log, photos, firstPass, firstMs, cpuMs, startup) {
   const events = [...log.matchAll(/^(phase|graph) (archive and decode|preprocess|vision|image text)\b(.*)$/gm)];
   check(events.length === 6 * photos.length, "image checkpoint count");
+  // Power policy can change between photos. Absence also covers older workers.
+  const helpers = [...log.matchAll(/^foreground vision helpers\b(.*)$/gm)];
+  let hint = 0;
   let next = 0, elapsed = 0, cpu = 0;
   function stage(name, graph = false) {
     const event = events[next++];
@@ -168,6 +171,13 @@ function imageTimings(log, photos, firstPass, firstMs, cpuMs, startup) {
   const images = photos.map((photo, index) => {
     const [archive] = stage("archive and decode");
     const [preprocess] = stage("preprocess");
+    const placement = helpers[hint];
+    let raisedVisionHelpers;
+    if (placement && placement.index < events[next].index) {
+      check(placement.index > events[next - 1].index && /^ [0-3]$/.test(placement[1]), "vision helpers");
+      raisedVisionHelpers = Number(placement[1]);
+      hint++;
+    }
     const [vision, visionCpu] = stage("vision", true);
     check(stage("vision")[0] === vision, "vision clock");
     const [text, textCpu] = stage("image text", true);
@@ -175,11 +185,12 @@ function imageTimings(log, photos, firstPass, firstMs, cpuMs, startup) {
     check(events[next - 1].index < photo.index && photo.index < firstPass.index, "image receipt order");
     elapsed += archive + preprocess + vision + text;
     cpu += visionCpu + textCpu;
-    return {index, archiveDecodeMs: archive / 1000, preprocessMs: preprocess / 1000,
+    return {index, ...(raisedVisionHelpers !== undefined && {raisedVisionHelpers}), archiveDecodeMs: archive / 1000, preprocessMs: preprocess / 1000,
       visionMs: vision / 1000, visionCpuMs: visionCpu / 1000,
       imageTextMs: text / 1000, imageTextCpuMs: textCpu / 1000,
       recognitionMs: (vision + text) / 1000, recognitionCpuMs: (visionCpu + textCpu) / 1000};
   });
+  check(hint === helpers.length, "vision helper order");
   check(counter(elapsed) && counter(cpu) && elapsed + Math.round(startup.loadMs * 1000) <= Math.round(firstMs * 1000)
     && cpu + Math.round(startup.cpuMs * 1000) <= Math.round(cpuMs * 1000), "image totals");
   return images;
@@ -212,6 +223,8 @@ const measurements = {
   pollMaxMs: r => r.inference.pollMaxMs,
   verifyMs: r => Math.max(...Object.values(r.loads).map(load => load.verifyMs)),
   verifyOtherMs: r => Math.max(...Object.values(r.loads).map(load => load.otherMs)),
+  batchVisionMs: r => r.search.images.reduce((total, image) => total + Math.round(image.visionMs * 1000), 0) / 1000,
+  batchVisionCpuMs: r => r.search.images.reduce((total, image) => total + Math.round(image.visionCpuMs * 1000), 0) / 1000,
   recognitionMs: r => Math.max(...r.search.images.map(image => image.recognitionMs)),
   firstMs: r => r.search.firstMs,
   cpuMs: r => r.search.cpuMs,

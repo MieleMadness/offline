@@ -1,5 +1,7 @@
 //! Opt-in native photo retrieval. Only ranked matches reach the desktop.
 mod desktop;
+#[cfg(windows)]
+mod vision_pool;
 pub use desktop::DesktopPhotos;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits, RgbImage};
 use miele_photo_ai_core::{MODEL_KEY, OUTPUT_DIMENSIONS};
@@ -139,6 +141,8 @@ impl Drop for ReclaimAfterSession {
 /// The owner checks its workspace generation and cancellation at every checkpoint.
 pub struct PhotoSearch<'a> {
     session: Session,
+    #[cfg(windows)]
+    vision_pool: vision_pool::VisionPool,
     sources: &'a MediaSources,
     token: String,
     #[cfg(windows)]
@@ -173,14 +177,26 @@ impl<'a> PhotoSearch<'a> {
         } else {
             options
         };
-        let session = Session::load_checked(bundle, options, environment, |point| {
+        let admission = |point| {
             check(point)?;
             if point == Checkpoint::ArtifactRead {
                 check_source()
             } else {
                 sources.check_native(token)
             }
-        })?;
+        };
+        #[cfg(windows)]
+        let vision_pool = vision_pool::VisionPool::default();
+        #[cfg(windows)]
+        let session = Session::load_with_vision_threads(
+            bundle,
+            options,
+            environment,
+            admission,
+            vision_pool.clone(),
+        )?;
+        #[cfg(not(windows))]
+        let session = Session::load_checked(bundle, options, environment, admission)?;
         #[cfg(all(windows, test))]
         {
             assert_eq!(session.has_directml_vision(), probe);
@@ -191,6 +207,8 @@ impl<'a> PhotoSearch<'a> {
         }
         Ok(Self {
             session,
+            #[cfg(windows)]
+            vision_pool,
             sources,
             token: token.into(),
             #[cfg(windows)]
@@ -250,14 +268,27 @@ impl<'a> PhotoSearch<'a> {
         run: Option<&InferenceRun>,
         mut check: impl FnMut(Checkpoint) -> Result<(), String>,
     ) -> Result<NativeVector, String> {
+        #[cfg(windows)]
+        let mut priority = None;
         let vector = self.session.image_rgb_with_run(
             rgb.width(),
             rgb.height(),
             rgb.into_raw(),
             run,
             |point| {
+                // On interruption ORT can return without VisionFinished.
+                // The guard also drops when encode_photo returns an error.
+                #[cfg(windows)]
+                if point == Checkpoint::VisionFinished {
+                    priority = None;
+                }
                 check(point)?;
-                self.sources.check_native(&self.token)
+                self.sources.check_native(&self.token)?;
+                #[cfg(windows)]
+                if point == Checkpoint::Vision && run.is_some() {
+                    priority = self.vision_pool.foreground();
+                }
+                Ok(())
             },
         )?;
         NativeVector::new(vector)
