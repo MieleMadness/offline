@@ -88,7 +88,29 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   `},bundle:true,write:false,format:'iife',platform:'browser',jsx:'automatic',globalName:'ScrollQA',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
   await evaluate(ui.outputFiles[0].text+';true');
   await mark('Before open');
-  const opening=performance.now();
+  const unique=process.env.OFFLINE_GALLERY_UNIQUE==='1';
+  const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';
+  const rootAt=i=>process.env.OFFLINE_GALLERY_DISJOINT==='1'?'Root-'+i+'/'+prefix:prefix;
+  // The first filter must run before any other search, including exact folders.
+  // Alternate unrelated terms to force full scans instead of narrowing results.
+  const sample=async(sessionId,pass)=>{
+    const ms=[];
+    for(const [query,target] of [
+      ['ORIGINALS/LAKES/FOLDER-'+(count-1)+'/SHOT-',count-1],
+      ['nonexistent-files/',-1],['Lake/FOLDER-0/',0],
+      ['Lakes/folder-1/shot-1.jpg',1],['SHOT-'+(count-2)+'.JPG',count-2],
+    ]){
+      const at=performance.now();
+      const result=await invoke('page_photo_gallery',{sessionId,offset:0,limit:24,folder:null,query});
+      ms.push(Math.round(performance.now()-at));
+      assert.equal(result.total,target===-1?0:1);
+      assert.deepEqual(result.entries.map(row=>row.zipIndex),target===-1?[]:[target]);
+    }
+    console.error('Search sample',pass,JSON.stringify(ms));
+  };
+  const measureSearch=unique && process.env.OFFLINE_GALLERY_REOPEN==='1';
+  let connectionStarted=performance.now();
+  const opening=connectionStarted;
   let token;
   if(process.env.OFFLINE_GALLERY_IMPORT==='1'){
     // Keep the full inventory in WebView2, as the app does. Return only counts
@@ -110,10 +132,22 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
     assert.ok(Number.isInteger(attempts) && attempts>=1 && attempts<=5);
     for(let pass=1;pass<=attempts;pass++){
       const since=performance.now();
+      connectionStarted=since;
       token=await invoke('open_media_source',{path:fixture,expected});
       console.error('Verify source ms',Math.round(performance.now()-since),'pass',pass);
       assert.equal(await writable(),false,'verified ZIP should deny write access');
       if(pass<attempts){
+        if(measureSearch){
+          const sessionId=crypto.randomUUID();
+          const start=performance.now();
+          await invoke('begin_photo_gallery',{sessionId,token});
+          const first=await invoke('page_photo_gallery',{sessionId,offset:0,limit:24,folder:null,query:''});
+          console.error('Connection sample',pass,JSON.stringify({indexMs:Math.round(performance.now()-start),throughPageMs:Math.round(performance.now()-since)}));
+          assert.equal(first.total,count);
+          assert.equal(first.entries[0].path,rootAt(0)+'Lake/Folder-0/shot-0.jpg');
+          await sample(sessionId,pass);
+          await invoke('end_photo_gallery',{sessionId});
+        }
         await invoke('close_media_source',{token});
         // A write-capable open between passes can perturb subsequent Windows
         // opens. Check token revocation here and probe release on final close.
@@ -121,9 +155,6 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       }
     }
   }
-  const unique=process.env.OFFLINE_GALLERY_UNIQUE==='1';
-  const rootAt=i=>process.env.OFFLINE_GALLERY_DISJOINT==='1'?'Root-'+i+'/'+prefix:prefix;
-  const prefix=process.env.OFFLINE_GALLERY_PREFIX??'photos/';
   let sessionId=crypto.randomUUID();
   const page=(offset,folder=null,query='')=>invoke('page_photo_gallery',{sessionId,offset,limit:24,folder,query});
   const start=performance.now();
@@ -132,6 +163,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
   assert.equal(first.total,count);
   assert.equal(first.entries[0].path,rootAt(0)+(unique?'Lake/Folder-0/':'Lake/')+'shot-0.jpg');
   const initialIndexMs=Math.round(performance.now()-start);
+  if(measureSearch) console.error('Connection sample','final',JSON.stringify({indexMs:initialIndexMs,throughPageMs:Math.round(performance.now()-connectionStarted)}));
   if(process.env.OFFLINE_GALLERY_REOPEN!=='1') await mark('Index ms '+initialIndexMs);
   if(process.env.OFFLINE_GALLERY_REOPEN==='1'){
     // Time the first visible canvases separately from ZIP verification.
@@ -154,6 +186,7 @@ export async function stressGallery({invoke,build,root,fixture,expected,fingerpr
       await evaluate('ScrollQA.mount(null,[]);true');
       await pause(250);
       assert.deepEqual(await evaluate('ScrollQA.state()'),[0,0,false,true]);
+      if(measureSearch && visit===0) await sample(sessionId,'final');
       if(visit<2){
         await invoke('end_photo_gallery',{sessionId});
         await assert.rejects(page(0),/no longer open/);
