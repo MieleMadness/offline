@@ -8,6 +8,8 @@ mod heic;
 pub(crate) mod library;
 #[path = "photo_range.rs"]
 mod photo_range;
+#[path = "photo_search.rs"]
+mod photo_search;
 #[path = "photo_names.rs"]
 mod photo_names;
 use photo_range::{PageRanges, PhotoRange};
@@ -48,9 +50,13 @@ pub struct PhotoPage {
 }
 
 /// Only list formats the bounded reader can display. Others remain in ZIP.
-fn preview_extension(name: &str) -> Option<&'static str> {
-    let extension = name.rsplit('.').next()?.to_ascii_lowercase();
-    match extension.as_str() {
+pub(crate) fn preview_extension(name: &str) -> Option<&'static str> {
+    let suffix = name.rsplit('.').next()?;
+    if suffix.len() > 4 { return None; }
+    let mut bytes = [0u8; 4];
+    bytes[..suffix.len()].copy_from_slice(suffix.as_bytes());
+    bytes.make_ascii_lowercase();
+    match std::str::from_utf8(&bytes[..suffix.len()]).ok()? {
         "jpg" | "jpeg" => Some("jpg"),
         "png" => Some("png"),
         "gif" => Some("gif"),
@@ -72,14 +78,16 @@ fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), S
 }
 
 fn scan_photo_members<R: Read + Seek>(
-    zip: &mut ZipArchive<R>, ranges: bool, mut visit: impl FnMut(&str, u64, usize, Option<PhotoRange>, u64),
+    zip: &mut ZipArchive<R>, ranges: bool, mut check: impl FnMut() -> Result<(), String>, mut visit: impl FnMut(&str, u64, usize, Option<PhotoRange>, u64),
 ) -> Result<(), String> {
     if zip.len() > MAX_ZIP_ENTRIES {
         return Err("The ZIP exceeds the supported directory limit.".into());
     }
     let stems = if ranges { photo_range::MovieStems::collect(zip) } else { None };
     let end = zip.central_directory_start();
+    let mut folders = photo_search::Folders::default();
     for index in 0..zip.len() {
+        if index % 512 == 0 { check()?; }
         // Directory metadata only: no images are decompressed by this command.
         let item = crate::archive::checked_metadata(zip, index)
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
@@ -87,7 +95,7 @@ fn scan_photo_members<R: Read + Seek>(
         if preview_extension(item.name()).is_none() { continue; }
         // The strict member grammar rejects every prefix, root and parent
         // component without allocating a platform PathBuf for each photo.
-        if !safe_zip_member(item.name()) {
+        if !folders.validate(item.name()) {
             return Err("The archive contains an unsafe photo reference.".into());
         }
         let size = item.size();
@@ -137,8 +145,9 @@ fn list_photo_folder<R: Read + Seek>(
     validate_photo_page(offset, limit, query)?;
     let needle = query.trim().to_lowercase();
     let mut page = PhotoPage::new(offset, limit);
-    scan_photo_members(zip, false, |path, bytes, index, _, _| {
-        if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
+    let mut search = photo_search::Search::default();
+    scan_photo_members(zip, false, || Ok(()), |path, bytes, index, _, _| {
+        if search.matches(path, folder, &needle) {
             page.add(limit, path, bytes, index);
         }
     })?;
@@ -158,10 +167,6 @@ impl PhotoMatches {
         Self { needle, folder: folder.map(str::to_owned), positions: Vec::new() }
     }
 
-    fn matches(&self, path: &str) -> bool {
-        photo_folder_matches(path, self.folder.as_deref())
-            && (self.needle.is_empty() || path.to_lowercase().contains(&self.needle))
-    }
 }
 
 // Read only the requested rows when the normalized filter has not changed.
@@ -181,12 +186,13 @@ fn indexed_page(
                 Some(last) if last.folder.as_deref() == folder && next.needle.contains(&last.needle) => last.positions,
                 _ => (0..count as u32).collect(),
             };
+            let mut search = photo_search::Search::default();
             let mut kept = 0;
             for i in 0..positions.len() {
                 path.clear();
                 let position = positions[i];
                 row(position as usize, &mut path)?;
-                if next.matches(&path) {
+                if search.matches(&path, folder, &next.needle) {
                     positions[kept] = position;
                     kept += 1;
                 }
@@ -241,9 +247,16 @@ impl PhotoDirectory {
         Ok((directory.pack(zip, path_budget)?.then_some(directory), page))
     }
 
-    // Validate the entire ZIP and collect matches before planning any path storage.
     fn collect<R: Read + Seek>(
         zip: &mut ZipArchive<R>, offset: usize, limit: usize, query: &str, folder: Option<&str>,
+    ) -> Result<(Self, PhotoPage, Vec<u64>), String> {
+        Self::collect_checked(zip, offset, limit, query, folder, || Ok(()))
+    }
+
+    // Validate the entire ZIP and collect matches before planning any path storage.
+    fn collect_checked<R: Read + Seek>(
+        zip: &mut ZipArchive<R>, offset: usize, limit: usize, query: &str, folder: Option<&str>,
+        check: impl FnMut() -> Result<(), String>,
     ) -> Result<(Self, PhotoPage, Vec<u64>), String> {
         let mut headers = Vec::with_capacity(zip.len().min(MAX_ZIP_ENTRIES));
         let needle = query.trim().to_lowercase();
@@ -251,9 +264,10 @@ impl PhotoDirectory {
         let mut matches = (!needle.is_empty() || folder.is_some())
             .then(|| PhotoMatches::new(needle.clone(), folder));
         let mut photos = Vec::with_capacity(zip.len().min(MAX_ZIP_ENTRIES));
-        scan_photo_members(zip, true, |path, bytes, index, location, header| {
+        let mut search = photo_search::Search::default();
+        scan_photo_members(zip, true, check, |path, bytes, index, location, header| {
             headers.push(header);
-            if photo_folder_matches(path, folder) && (needle.is_empty() || path.to_lowercase().contains(&needle)) {
+            if search.matches(path, folder, &needle) {
                 page.add(limit, path, bytes, index);
                 if let Some(last) = &mut matches { last.positions.push(photos.len() as u32); }
             }
@@ -363,7 +377,7 @@ struct SharedPhotos {
 impl SharedPhotos {
     fn build<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Self, String> {
         let mut photos = Vec::new();
-        scan_photo_members(zip, false, |_, bytes, index, _, _| {
+        scan_photo_members(zip, false, || Ok(()), |_, bytes, index, _, _| {
             photos.push(PhotoRef { index: index as u32, bytes: bytes as u32 });
         })?;
         Ok(Self { photos, matches: None })
@@ -395,6 +409,22 @@ enum CachedDirectory {
 pub(crate) struct ReopenIndex {
     index: Arc<photo_names::Index>,
     movies: Arc<library::stream::Movies>,
+}
+
+// Fresh imports already parsed the directory and checked all local headers.
+// Keep only the same bounded offsets a gallery would retain. An unavailable
+// optimization leaves the normal validated on-demand path in charge.
+pub(crate) fn index_imported_photos<R: Read + Seek>(
+    zip: &mut ZipArchive<R>, file: &mut (impl Read + Seek), mut check: impl FnMut() -> Result<(), String>,
+) -> Result<Option<ReopenIndex>, String> {
+    let (directory, _, headers) = PhotoDirectory::collect_checked(zip, 0, 0, "", None, &mut check)?;
+    check()?;
+    if directory.photos.is_empty() { return Ok(None); }
+    let movies = Arc::new(library::stream::Movies::capture(zip));
+    check()?;
+    let names = photo_names::Names::build(zip, file, &directory.photos, headers, None)?;
+    check()?;
+    Ok(names.and_then(|names| names.reusable()).map(|index| ReopenIndex { index, movies }))
 }
 
 pub(crate) struct GallerySession {
@@ -1126,6 +1156,28 @@ mod tests {
         let (overflow, last) = PhotoDirectory::build_page(&mut zip, used-1, names.len()-1, 1, "", None).unwrap();
         assert!(overflow.is_none());
         assert_eq!(last.entries[0].path, "other.png");
+    }
+
+    #[test]
+    fn imported_index_preserves_exact_names_and_rejects_partial_validation() {
+        let mut zip = fixture(&[("trip/Été.jpg", PNG), ("trip/Été.mov", b"movie"), ("trip/blue.jpg", PNG)]);
+        let mut file = zip.clone().into_inner();
+        let saved = index_imported_photos(&mut zip, &mut file, || Ok(())).unwrap().unwrap();
+        let mut rows = photo_names::Names::reopen(&saved.index);
+        let page = rows.page(&mut file, 0, 2, "ÉTÉ", Some("trip")).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.entries[0].path, "trip/Été.jpg");
+        assert!(rows.location(&mut file, 0, "trip/Été.jpg").unwrap().sibling.is_some());
+        assert!(rows.location(&mut file, 0, "trip/blue.jpg").is_none());
+        let mut checks = 0;
+        let cancelled = index_imported_photos(&mut zip, &mut file, || {
+            checks += 1;
+            if checks == 2 { return Err("stop".into()); }
+            Ok(())
+        });
+        assert_eq!(cancelled.err().as_deref(), Some("stop"));
+        let mut bad = fixture(&[("ok.jpg", PNG), ("../outside.jpg", PNG)]);
+        assert!(index_imported_photos(&mut bad, &mut file, || Ok(())).is_err());
     }
 
     #[test]

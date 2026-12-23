@@ -1,5 +1,55 @@
 # Offline — Family archive acceptance checklist
 
+## Fresh searches and first gallery visits
+
+The synthetic Windows driver now checks five unrelated searches on the first visit to a new connection before applying any other filter. They cover a long folder and filename match, a miss, two other paths and a filename. Each search checks the result count and original ZIP slot. Repeated and narrowed searches run separately on a later visit.
+
+Use the [optimized test host](#verifying-and-reopening-shared-and-legacy-folders) and the same v0.78.0 scripts for both versions. The three-pass cases close the source and reject stale tokens between connections. The first two passes query the initial page immediately. The last pass checks visible thumbnails before querying. Each run uses an isolated, recently generated ZIP.
+
+```powershell
+$exe = 'src-tauri/target/release/examples/workspace_qa.exe'
+$gallery = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto')
+pwsh @gallery -Count 200000 -UniquePaths -VerifyPasses 3
+pwsh @gallery -Count 100000 -DisjointPaths -LegacyNames -PathRepeats 16 -VerifyPasses 3
+pwsh @gallery -Count 100000 -DisjointPaths -PathRepeats 42 -VerifyPasses 3
+pwsh @gallery -Count 200000 -UniquePaths -ImportFirst
+pwsh @gallery -Count 200000 -UniquePaths -ExtraMovies 2047 -ImportFirst
+pwsh @gallery -Count 250000 -DisjointPaths
+```
+
+A query can reuse the lowercase form of a shared directory segment. Only exact matches at complete slash boundaries qualify. The matcher keeps enough text on both sides to find terms spanning either boundary. The unreduced path still determines exact folder membership, display spelling and file identity. Unit tests compare the optimized results against whole-path Unicode lowercase matching, including Greek final sigma, dotted I and multibyte boundaries.
+
+On Windows, a fresh import can prepare a compact index when the directory exceeds the gallery reader budget and has at least 4,096 potential photos. The optimization uses the inventory's parsed ZIP and cached local header positions. Only an index within the existing 8 MiB reuse limit stays with the read-locked source. A failed optimization leaves gallery validation on demand. Cancellation prevents the import from registering its source. Ordinary reconnects still verify the original and defer indexing until the first gallery request.
+
+### Paired filter comparison
+
+To isolate search work from disk and desktop timing, run `cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib compare_fresh_search_filters -- --ignored --nocapture`. The test alternates the earlier whole-path matcher (mode 0) and the new matcher (mode 1) on the same in-memory names. It checks every result position and reports 20 samples per mode and layout. Local optimized medians in milliseconds follow.
+
+| Synthetic paths | Whole path | Shared folder text |
+| --- | ---: | ---: |
+| 200,000 photos with shared parents | 27.6 | 23.2 |
+| 100,000 legacy names after decoding | 261.1 | 17.2 |
+| 100,000 paths over 80 levels deep | 38.0 | 28.4 |
+
+These timings exclude reading and decoding ZIP names. They measure one part of a search. The legacy case is especially sensitive to Unicode lowercase conversion near the beginning of a long path.
+
+### Desktop measurements
+
+Times below are in milliseconds on one Windows PC. Each index starts at gallery creation and ends when the first 24 records return. Search is the median of the five unrelated queries across all connections in that row. The deep-folder baseline used one connection. The final build used three to repeat the earlier verification failure case. The other reconnect comparisons used three per build. Each import used one.
+
+| Archive | v0.77 first index | v0.78 first index | v0.77 fresh search | v0.78 fresh search |
+| --- | ---: | ---: | ---: | ---: |
+| 200,000 shared-parent photos, reconnect | 756 / 844 / 1,281 | 711 / 774 / 2,082 | 67 | 54 |
+| 100,000 legacy filenames, reconnect | 763 / 682 / 731 | 594 / 566 / 571 | 329 | 56 |
+| 100,000 deep paths, reconnect | 1,094 | 1,127 / 1,327 / 1,003 | 178 | 123 |
+| 200,000 shared-parent photos, fresh import | 1,521 | 15 | 147 | 51 |
+
+The fresh import through the first results took 4,476 ms on v0.77 and 13,063 ms on v0.78, including 13,046 ms in the latter import. Preparing the optional index shifts work to import. The timer does not isolate the file-open step during import. This result does not establish an end-to-end speedup. On reconnect, the shared-parent and deep fixtures still waited about 11 seconds for the read-only Windows file handle before hashing. All three legacy opens took about 1 ms each. The shared-parent results still vary under load. A preliminary v0.78 build recorded a 329 ms shared-parent median and first indexes of 1,544–3,952 ms. It is excluded from the final-build table.
+
+A preliminary deep-folder run failed the native byte-count guard while the independent PowerShell fingerprints matched. The cause is unconfirmed. Native verification now reads from explicit offsets, requires EOF at the recorded length, rechecks file size and rewinds. A test moves a cloned handle's cursor between reads and checks the whole-file digest. No failed read is accepted as a complete ZIP.
+
+All six final desktop fixtures passed, including both independent fingerprint checks. The mixed import with 2,049 MOVs returned its first gallery page in 16 ms after import and preserved sibling and renamed Live Photo matches. At 250,000 entries the first index took 1,072 ms, the following two took 21 and 15 ms, and median fresh search took 79 ms. The fixtures exercise generated media and recently written files. External storage and integrated graphics remain separate tests.
+
 ## Verifying and reopening shared and legacy folders
 
 Build the isolated release example with opt-in native timings. The normal build leaves them disabled. Only elapsed times appear in the native log. Each command below generates a new synthetic archive. Repeated verification closes each previous connection, rejects its old token and verifies the entire ZIP again. Gallery visits then use the last connection.

@@ -45,9 +45,20 @@ fn hash(file: &mut File) -> Result<String, String> {
 
 fn hash_checked(file: &mut File, check: impl FnMut(u64, u64) -> Result<(), String>) -> Result<String, String> {
     let total = file.metadata().map_err(|_| "Could not read local source size.")?.len();
-    file.seek(SeekFrom::Start(0))
-        .map_err(|_| "Could not seek local source.")?;
-    let fingerprint = hash_reader(file, total, check)?;
+    // Always address the next verified byte explicitly. Do not depend on
+    // the implicit file cursor surviving between consecutive large reads.
+    let fingerprint = hash_ranges(total, |at, buffer| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            file.seek_read(buffer, at)
+        }
+        #[cfg(not(windows))]
+        {
+            file.seek(SeekFrom::Start(at))?;
+            file.read(buffer)
+        }
+    }, check)?;
     if file.metadata().map_err(|_| "Could not recheck local source size.")?.len() != total {
         return Err(SIZE_CHANGED.into());
     }
@@ -58,23 +69,34 @@ fn hash_checked(file: &mut File, check: impl FnMut(u64, u64) -> Result<(), Strin
 
 const SIZE_CHANGED: &str = "The local source size changed or the read was incomplete. Retry verification.";
 
+#[cfg(test)]
 fn hash_reader(
-    reader: &mut impl Read, total: u64, mut check: impl FnMut(u64, u64) -> Result<(), String>,
+    reader: &mut impl Read, total: u64, check: impl FnMut(u64, u64) -> Result<(), String>,
+) -> Result<String, String> {
+    hash_ranges(total, |_, buffer| reader.read(buffer), check)
+}
+
+fn hash_ranges(
+    total: u64, mut read_at: impl FnMut(u64, &mut [u8]) -> std::io::Result<usize>,
+    mut check: impl FnMut(u64, u64) -> Result<(), String>,
 ) -> Result<String, String> {
     let mut done = 0;
     let mut digest = source_hash::SourceHash::new();
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         check(done, total)?;
-        let count = match reader.read(&mut buffer) {
+        // Probe one byte at the recorded end. A short file or an extra
+        // byte is a failed verification, never a successful partial hash.
+        let wanted = (total - done).clamp(1, buffer.len() as u64) as usize;
+        let count = match read_at(done, &mut buffer[..wanted]) {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return Err("Could not verify local source.".into()),
             Ok(0) if done == total => return digest.finish(),
-            Ok(0) => return Err(SIZE_CHANGED.into()),
-            Ok(n) => n as u64,
+            Ok(n) if n > 0 && n <= wanted && done < total => n,
+            Ok(_) => return Err(SIZE_CHANGED.into()),
         };
-        done = done.checked_add(count).filter(|&end| end <= total).ok_or(SIZE_CHANGED)?;
-        digest.update(&buffer[..count as usize])?;
+        done += count as u64;
+        digest.update(&buffer[..count])?;
     }
 }
 pub(crate) fn open_locked(path: &str) -> Result<File, String> {
@@ -154,13 +176,26 @@ pub async fn read_profile_archive(
         let social = crate::social::scan_checked(&mut directory, |n, total| {
             job.report(if total == 0 { "organize" } else { "preview" }, n as u64, total as u64)
         })?;
+        // Inventory has already touched the local headers. Reuse the parsed
+        // directory only for photo-heavy ZIPs too large for a gallery reader.
+        // Regular reconnects remain lazy and never pre-read the photo payloads.
+        let oversized = cfg!(windows) && file.metadata().is_ok_and(|meta|
+            !gallery_budget(directory.len(), directory.central_directory_start(), meta.len()));
+        const MIN_IMPORT_PHOTOS: usize = 4096;
+        let gallery_index = if oversized && directory.file_names()
+            .filter(|name| crate::media::preview_extension(name).is_some())
+            .nth(MIN_IMPORT_PHOTOS - 1).is_some() {
+            crate::media::index_imported_photos(&mut directory, &mut file, || job.check()).ok().flatten()
+        } else { None };
+        // An optional gallery index may fail independently of the inventory,
+        // but cancellation must always prevent registering the source.
         job.report("preview", 1, 1)?;
         let directory = retain_small(&file, directory);
-        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file, directory))
+        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file, directory, gallery_index))
     }).await;
     imports.stop(Some(&job_id));
-    let (archive, file, directory) = result.map_err(|_| "Archive verification interrupted.")??;
-    Ok(ConnectedImport { archive, token: sources.register_media(file, directory, generation)? })
+    let (archive, file, directory, gallery_index) = result.map_err(|_| "Archive verification interrupted.")??;
+    Ok(ConnectedImport { archive, token: sources.register_media(file, directory, gallery_index, generation)? })
 }
 
 #[derive(Default)]
@@ -395,10 +430,13 @@ impl MediaSources {
 
     #[cfg(test)]
     pub(crate) fn register(&self, file: File, generation: usize) -> Result<String, String> {
-        self.register_media(file, None, generation)
+        self.register_media(file, None, None, generation)
     }
 
-    fn register_media(&self, file: File, directory: Option<MediaZip>, generation: usize) -> Result<String, String> {
+    fn register_media(
+        &self, file: File, directory: Option<MediaZip>, gallery_index: Option<crate::media::ReopenIndex>,
+        generation: usize,
+    ) -> Result<String, String> {
         let mut active = self.active.lock().map_err(|_| "Source session unavailable.")?;
         if generation != self.generation() {
             return Err("The workspace closed during verification.".into());
@@ -408,7 +446,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {gallery_index: None, motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
+            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {gallery_index, motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -451,7 +489,7 @@ pub async fn open_media_source(
     let generation = sources.generation();
     let (file, directory) = tauri::async_runtime::spawn_blocking(move || verified_media(&path, &expected))
         .await.map_err(|_| "Source verification interrupted.")??;
-    sources.register_media(file, directory, generation)
+    sources.register_media(file, directory, None, generation)
 }
 
 #[tauri::command]
@@ -606,6 +644,28 @@ pub async fn load_face_model(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verification_reads_explicit_ranges_even_if_the_shared_cursor_moves() {
+        let data: Vec<u8> = (0..2_100_007).map(|i| (i % 251) as u8).collect();
+        let path = std::env::temp_dir().join(format!("offline-ranges-{}.zip", uuid::Uuid::new_v4()));
+        fs::write(&path, &data).unwrap();
+        let mut file = open_locked(path.to_str().unwrap()).unwrap();
+        let mut other = file.try_clone().unwrap();
+        let mut visits = Vec::new();
+        let result = hash_checked(&mut file, |done, total| {
+            assert_eq!(total, data.len() as u64);
+            visits.push(done);
+            other.seek(SeekFrom::Start(17)).unwrap();
+            Ok(())
+        });
+        let position = file.stream_position().unwrap();
+        drop((file, other));
+        fs::remove_file(path).unwrap();
+        assert_eq!(result.unwrap(), format!("{:x}", Sha256::digest(&data)));
+        assert_eq!(position, 0);
+        assert_eq!(visits, [0, 1_048_576, 2_097_152, 2_100_007]);
+    }
+
     #[test]
     fn verification_requires_exact_bytes_and_honors_cancellation() {
         use std::io::{BufReader, Cursor, ErrorKind};

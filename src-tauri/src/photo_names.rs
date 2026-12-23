@@ -80,7 +80,11 @@ struct ByteNames([Option<char>; 128]);
 impl ByteNames {
     fn record(&mut self, raw: &[u8], expected: &str) -> bool {
         let mut chars = expected.chars();
-        for &byte in raw {
+        for (i, &byte) in raw.iter().enumerate() {
+            // A common legacy prefix often precedes a long ASCII suffix.
+            if byte.is_ascii() && i % 64 == 0 && raw[i..].is_ascii() {
+                return raw[i..] == *chars.as_str().as_bytes();
+            }
             let Some(ch) = chars.next() else { return false };
             if byte.is_ascii() {
                 if char::from(byte) != ch {
@@ -94,12 +98,20 @@ impl ByteNames {
     }
 
     fn decode(&self, raw: &[u8], out: &mut String) -> Result<(), String> {
-        for &byte in raw {
-            out.push(if byte.is_ascii() {
-                char::from(byte)
-            } else {
-                self.0[(byte - 128) as usize].ok_or(INVALID)?
-            });
+        // Bulk-copy ASCII runs. High bytes always use the verified mapping,
+        // even when two adjacent bytes happen to form a valid UTF-8 pair.
+        for block in raw.chunks(64) {
+            if block.is_ascii() {
+                out.push_str(std::str::from_utf8(block).map_err(|_| INVALID)?);
+                continue;
+            }
+            for &byte in block {
+                out.push(if byte.is_ascii() {
+                    char::from(byte)
+                } else {
+                    self.0[(byte - 128) as usize].ok_or(INVALID)?
+                });
+            }
         }
         Ok(())
     }

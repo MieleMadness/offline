@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.78.0 · Fresh gallery searches and import indexing (unreleased)
+
+- Reuse matching folder text during each gallery search, preserve exact path and Unicode behavior, and decode ASCII blocks in legacy names together.
+- Prepare a bounded photo index during eligible Windows imports while the verified ZIP directory is still available. Preserve on-demand validation when the optional index cannot be retained.
+- Verify ZIPs using explicit byte positions, check for premature EOF or extra bytes and test a moving file cursor.
+- Add [paired search comparisons and desktop measurements](docs/ACCEPTANCE.md#fresh-searches-and-first-gallery-visits) across new connections.
+
 ## v0.77.0 · Reopening large photo folders and verifying ZIP reads (unreleased)
 
 - Reuse the verified photo index on Windows even when many folders share a parent. Keep the 8 MiB limit, exact path and ZIP entry checks, and Live Photo references.
