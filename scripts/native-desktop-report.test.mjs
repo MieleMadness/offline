@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "vitest";
 import {spawnSync} from "node:child_process";
+import {readFileSync} from "node:fs";
 import {fileURLToPath} from "node:url";
 import {report} from "./native-desktop-report.mjs";
 
@@ -318,6 +319,24 @@ test("uses independent maxima for verification and time outside reading and hash
   assert.equal(metrics.verifyMs, 9.575);
   assert.equal(metrics.verifyOtherMs, 5.175);
   assert.deepEqual(exceeded, ["verifyOtherMs"]);
+});
+
+test("default limits accept a normal run and catch each recorded verification stall", () => {
+  const limits = JSON.parse(readFileSync(new URL("./native-desktop-limits.json", import.meta.url), "utf8"));
+  assert.deepEqual(report({...fixture(), limits}).exceeded, []);
+  // Recorded totals. Only the 30.02 s run has a breakdown: 29.38 s outside reads and hashing.
+  for (const ms of [7468, 21095, 30020]) {
+    const input = fixture(artifacts => {
+      artifacts[7].other_us += ms * 1000;
+      artifacts[7].wall_us += ms * 1000;
+    });
+    // Leave room in the first search for the longer load.
+    input.logs.Search = input.logs.Search.replace("pass 0 60s", "pass 0 89s");
+    assert.deepEqual(report({...input, limits}).exceeded, ["verifyMs", "verifyOtherMs"]);
+  }
+  const leak = fixture();
+  leak.logs.Search = leak.logs.Search.replace("private 20971520", "private 73400320");
+  assert.deepEqual(report({...leak, limits}).exceeded, ["retainedPrivateMiB"]);
 });
 
 test("checks only explicit limits and never skips the slowest run", () => {

@@ -234,7 +234,8 @@ function utilization(report, phase) {
   return 100 * batch(report, phase + "CpuMs") / batch(report, phase + "Ms") / report.processors;
 }
 
-// No implicit budgets. Use the worst observation for each supplied ceiling.
+// The caller supplies every ceiling. Use the worst observation for each.
+// test-native-desktop.ps1 starts from native-desktop-limits.json.
 const measurements = {
   ticketMs: r => Math.max(...r.archive.map(a => a.ticketMs)),
   stopMs: r => Math.max(r.inference.stopMs, ...r.restarts.map(a => a.stopMs)),

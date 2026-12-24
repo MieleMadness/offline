@@ -3,6 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$TestBinary,
     [ValidateRange(0,12)][int]$BackgroundWorkers = 0,
+    # Replace individual ceilings from native-desktop-limits.json.
     [hashtable]$Limits = @{}
 )
 $ErrorActionPreference = 'Stop'
@@ -12,8 +13,12 @@ $sampler = Join-Path $PSScriptRoot 'measure-native-vision-memory.ps1'
 if (!$env:OP_VARIETY_DIR -or !$env:OFFLINE_TEST_GEMMA) {
     throw 'Set OP_VARIETY_DIR and OFFLINE_TEST_GEMMA to the generated desktop batch and verified model.'
 }
+$ceilings = @{}
+$defaults = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'native-desktop-limits.json') | ConvertFrom-Json
+foreach ($limit in $defaults.PSObject.Properties) { $ceilings[$limit.Name] = $limit.Value }
+foreach ($name in $Limits.Keys) { $ceilings[$name] = $Limits[$name] }
 # Validate the runtime and budget names before starting an expensive workload.
-$Limits | ConvertTo-Json -Compress | node $reader --check-limits
+$ceilings | ConvertTo-Json -Compress | node $reader --check-limits
 if ($LASTEXITCODE) { throw 'Check Node and the desktop resource limits.' }
 $worker = (Resolve-Path -LiteralPath $TestBinary).Path
 $reference = Join-Path $env:OP_VARIETY_DIR 'reference.json'
@@ -43,7 +48,7 @@ if (($hashes -join ',') -cne (@(Get-InputHashes) -join ',')) {
     workerSha256 = $hashes[0]
     referenceSha256 = $hashes[1]
     backgroundWorkers = $BackgroundWorkers
-    limits = $Limits
+    limits = $ceilings
     logs = $logs
 } | ConvertTo-Json -Depth 4 -Compress | node $reader
-if ($LASTEXITCODE) { throw 'Desktop verification failed. Check diagnostics and any supplied limits.' }
+if ($LASTEXITCODE) { throw 'Desktop verification failed. Check diagnostics and the resource limits.' }

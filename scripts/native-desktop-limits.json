@@ -1,0 +1,17 @@
+{
+  "ticketMs": 500,
+  "stopMs": 500,
+  "retryMs": 2500,
+  "pollMaxMs": 50,
+  "verifyMs": 5000,
+  "verifyOtherMs": 1000,
+  "recognitionMs": 15000,
+  "batchRecognitionMs": 85000,
+  "batchRecognitionCpuPercent": 40,
+  "firstMs": 90000,
+  "cpuMs": 200000,
+  "cpuPercent": 40,
+  "peakWorkingMiB": 650,
+  "peakPrivateMiB": 400,
+  "retainedPrivateMiB": 64
+}
