@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest";
+import {describe, expect, it, vi} from "vitest";
 import {findMatchRange, safeEnd, safeStart} from "./search-text";
 
 const family = "👨‍👩‍👧"; // 8 UTF-16 units: 👨 ZWJ 👩 ZWJ 👧
@@ -74,6 +74,48 @@ describe("findMatchRange", () => {
     expect(range).toEqual({start: head.length + 1, end: head.length + 7});
     const cyrillic = "İ" + "ж".repeat(100_000);
     expect(findMatchRange(cyrillic + "Жук", "жук")).toEqual({start: cyrillic.length, end: cyrillic.length + 3});
+  });
+});
+
+describe("findMatchRange with a caller-supplied fold", () => {
+  const countFolds = <T>(run: () => T): [T, number] => {
+    const spy = vi.spyOn(String.prototype, "toLocaleLowerCase");
+    try {
+      const result = run();
+      return [result, spy.mock.calls.length];
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("returns identical ranges with and without the precomputed fold", () => {
+    const texts = ["Hello Needle world", "İİneedle", "aİb", "İxI\u0307 Needle", "ẞtraße STRASSE",
+      "Iİ\u0307Σ\u0300ΣI\u0300ς 😀Ì\ud800J\u0303x", "e\u0301e\u0301 E\u0301 needle", "  ", ""];
+    const needles = ["needle", "\u0307b", "ß", "strasse", "σ", "é", "e\u0301", " ", "i̇", "x", ""];
+    for (const text of texts) {
+      const folded = text.toLocaleLowerCase();
+      for (const needle of needles) {
+        expect(findMatchRange(text, needle, folded), JSON.stringify([text, needle])).toEqual(findMatchRange(text, needle));
+      }
+    }
+  });
+
+  it("does not lowercase the whole text again when the fold is supplied", () => {
+    const text = "Hello Needle world";
+    const folded = text.toLocaleLowerCase();
+    expect(countFolds(() => findMatchRange(text, "needle"))).toEqual([{start: 6, end: 12}, 1]);
+    expect(countFolds(() => findMatchRange(text, "needle", folded))).toEqual([{start: 6, end: 12}, 0]);
+    expect(countFolds(() => findMatchRange(text, "absent", folded))).toEqual([null, 0]);
+    // Length-changing text still lowercases runs to map offsets, but never the whole text.
+    const turkish = "İİ needle";
+    const turkishFolded = turkish.toLocaleLowerCase();
+    const [range, calls] = countFolds(() => findMatchRange(turkish, "needle", turkishFolded));
+    expect(range).toEqual({start: 3, end: 9});
+    expect(countFolds(() => findMatchRange(turkish, "needle"))[1]).toBe(calls + 1);
+  });
+
+  it("skips folding entirely for an empty needle", () => {
+    expect(countFolds(() => findMatchRange("İ abc", ""))).toEqual([null, 0]);
   });
 });
 

@@ -169,6 +169,23 @@ function Measure-FirstOpenSample([string]$Path,[Diagnostics.Stopwatch]$Clock,$St
     }
 }
 
+function Get-FirstOpenRedactedText([string]$Text,[string[]]$Paths) {
+    # Exception messages often carry full paths. Each given folder (temp root,
+    # scratch workspace) becomes '<temp>' and the user profile '<profile>',
+    # case-insensitively, longest first, with either slash style. Roots shorter
+    # than 3 characters (e.g. 'C:') are never replaced.
+    if (!$Text) { return $Text }
+    $rules=[Collections.Generic.List[object]]::new()
+    $add={ param($p,$mark) $p="$p".TrimEnd('\','/'); if ($p.Length -ge 3) { foreach ($form in $p,$p.Replace('\','/')) { $rules.Add([pscustomobject]@{ Path=$form; Mark=$mark }) } } }
+    foreach ($p in @($Paths)) { if ($p) { & $add $p '<temp>' } }
+    $userHome=[Environment]::GetFolderPath('UserProfile')
+    if ($userHome) { & $add $userHome '<profile>' }
+    foreach ($rule in @($rules | Sort-Object -Property { $_.Path.Length } -Descending)) {
+        $Text=[regex]::Replace($Text,[regex]::Escape($rule.Path),$rule.Mark,[Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    $Text
+}
+
 function Remove-FirstOpenFixture([string]$Path,[int]$Attempts=40) {
     # Returns elapsed milliseconds. Retries briefly if another process still holds the file.
     $timer=[Diagnostics.Stopwatch]::StartNew()
@@ -178,19 +195,20 @@ function Remove-FirstOpenFixture([string]$Path,[int]$Attempts=40) {
         if (!(Test-Path -LiteralPath $Path)) { return [Math]::Round($timer.Elapsed.TotalMilliseconds,1) }
         Start-Sleep -Milliseconds 250
     }
-    $cause=if ($last) { $last.Exception.Message } else { 'file still present' }
+    $cause=if ($last) { Get-FirstOpenRedactedText $last.Exception.Message @([IO.Path]::GetDirectoryName($Path),[IO.Path]::GetTempPath()) } else { 'file still present' }
     throw "Could not remove the first-open fixture '$([IO.Path]::GetFileName($Path))' after $Attempts attempts: $cause"
 }
 
-function Invoke-FirstOpenStep([scriptblock]$Measure,[scriptblock]$Cleanup) {
+function Invoke-FirstOpenStep([scriptblock]$Measure,[scriptblock]$Cleanup,[string[]]$RedactPaths=@()) {
     # Runs the measurement, then cleanup. A cleanup failure never replaces a
-    # measurement failure; it is reported as a warning in that case.
-    # Returns @{ Row; DeleteMs }.
+    # measurement failure: the measurement error is rethrown and the cleanup
+    # failure is a warning with $RedactPaths (and the temp root) redacted.
+    # If only cleanup fails, its error is thrown. Returns @{ Row; DeleteMs }.
     $primary=$null; $row=$null; $deleteMs=$null
     try { $row=& $Measure } catch { $primary=$_ }
     try { $deleteMs=& $Cleanup }
     catch {
-        if ($primary) { Write-Warning "First-open cleanup also failed: $($_.Exception.Message)" }
+        if ($primary) { Write-Warning "First-open cleanup also failed: $(Get-FirstOpenRedactedText $_.Exception.Message (@($RedactPaths)+[IO.Path]::GetTempPath()))" }
         else { throw }
     }
     if ($primary) { throw $primary }

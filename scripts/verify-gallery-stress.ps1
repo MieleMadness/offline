@@ -88,6 +88,8 @@ if (!$FirstOpen) {
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Regular mode also needs Get-FirstOpenRedactedText for cleanup warnings.
+if (!$FirstOpen) { . (Join-Path $PSScriptRoot 'first-open-benchmark.ps1') }
 $temp=[IO.Path]::GetTempPath()
 if ($FirstOpenWorkspace) {
     # Ignored by git. System temp settings are left alone.
@@ -126,6 +128,8 @@ $env:OFFLINE_GALLERY_CLOSE=if ($MeasureClose) { '1' } else { '0' }
 $env:OFFLINE_GALLERY_REOPEN=if ($TimeReopen) { '1' } else { '0' }
 $env:OFFLINE_PAYLOAD_GIB=[string]$PayloadGiB
 $env:OFFLINE_GALLERY_STARTUP=if ($StartupOnly) { '1' } else { '0' }
+# The run's own failure. Cleanup in the final block never replaces it.
+$runFailure=$null
 try {
     # Repeated, procedurally generated JPEGs keep the on-disk fixture small.
     $images=foreach($size in @(@(320,240),@(720,1280),@(1920,1080),@(4032,3024))) {
@@ -254,12 +258,14 @@ try {
                 $writer=[Diagnostics.Stopwatch]::StartNew()
                 New-GalleryZip $probe
                 $probeWriteMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
-                try {
+                # A probe-delete failure never replaces a probe-open failure.
+                $probeResult=Invoke-FirstOpenStep {
                     $writer.Restart()
                     $handle=Open-FirstOpenHandle $probe
-                    $probeOpenMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
-                    try { $probeBytes=[IO.RandomAccess]::GetLength($handle) } finally { $handle.Dispose() }
-                } finally { $probeDeleteMs=Remove-FirstOpenFixture $probe }
+                    $openMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
+                    try { [pscustomobject]@{ OpenMs=$openMs; Bytes=[IO.RandomAccess]::GetLength($handle) } } finally { $handle.Dispose() }
+                } { Remove-FirstOpenFixture $probe } @($qa.FullName,$temp)
+                $probeOpenMs=$probeResult.Row.OpenMs; $probeBytes=$probeResult.Row.Bytes; $probeDeleteMs=$probeResult.DeleteMs
                 if ($probeBytes -le 0) { throw 'First-open length probe is empty.' }
                 $lengthProbe=[ordered]@{ bytes=$probeBytes; writeMs=$probeWriteMs; openMs=$probeOpenMs; deleteMs=$probeDeleteMs }
                 Write-Output "First-open length probe bytes=$probeBytes writeMs=$probeWriteMs openMs=$probeOpenMs deleteMs=$probeDeleteMs (reference only, not a sample)"
@@ -273,7 +279,7 @@ try {
                 else { New-FirstOpenFiller $fixture $probeBytes (Get-FirstOpenFillerSeed $step.Sample) }
                 $age=[Diagnostics.Stopwatch]::StartNew()
                 $writeMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
-                $result=Invoke-FirstOpenStep { Measure-FirstOpenSample $fixture $age $step } { Remove-FirstOpenFixture $fixture }
+                $result=Invoke-FirstOpenStep { Measure-FirstOpenSample $fixture $age $step } { Remove-FirstOpenFixture $fixture } @($qa.FullName,$temp)
                 $row=$result.Row
                 $row | Add-Member -NotePropertyName WriteMs -NotePropertyValue $writeMs
                 $row | Add-Member -NotePropertyName DeleteMs -NotePropertyValue $result.DeleteMs
@@ -296,7 +302,7 @@ try {
         foreach ($row in $summary) { Write-Output (Format-FirstOpenSummary $row $FirstOpenSlowMs) }
         if ($FirstOpenResults) {
             # Synthetic measurements only. Temporary paths are redacted.
-            $message=if ($failure) { $failure.Exception.Message.Replace($qa.FullName,'<temp>') } else { $null }
+            $message=if ($failure) { Get-FirstOpenRedactedText $failure.Exception.Message @($qa.FullName,$temp) } else { $null }
             # Format 1 keys the summary by age alone. Any non-default variant list
             # keys it by (variant, age), which a format-1 reader would conflate,
             # so those files are format 2. Zip-only runs stay format 1 with
@@ -439,36 +445,53 @@ try {
         $hostFailure=$_
         throw
     } finally {
-        foreach ($counter in $engines) { $counter.Dispose() }
-        if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+        # Host shutdown and the cross-check never replace an earlier host/app
+        # failure: with one they are warnings, without one they are the error.
+        $shutdownError=$null
+        try {
+            foreach ($counter in $engines) { $counter.Dispose() }
+            if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
+        } catch { $shutdownError="Host shutdown failed: $(Get-FirstOpenRedactedText $_.Exception.Message @($qa.FullName,$temp))" }
+        if ($shutdownError -and $hostFailure) { Write-Warning $shutdownError; $shutdownError=$null }
         Get-Content -LiteralPath $log -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
-        # Cross-check even if the driver exited before reporting success. A
-        # cross-check problem never replaces an earlier host/app failure.
+        # Cross-check even if the driver exited before reporting success.
         try {
             $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
             $fingerprintError=if ($after -ne $before) { 'Independent ZIP fingerprints differ before and after the test.' } else { $null }
-        } catch { $fingerprintError="Independent ZIP fingerprint check failed: $($_.Exception.Message)" }
+        } catch { $fingerprintError="Independent ZIP fingerprint check failed: $(Get-FirstOpenRedactedText $_.Exception.Message @($qa.FullName,$temp))" }
         if ($fingerprintError) {
-            if ($hostFailure) { Write-Warning $fingerprintError }
+            if ($hostFailure -or $shutdownError) { Write-Warning $fingerprintError }
             else { throw $fingerprintError }
         } else { Write-Output 'Independent ZIP fingerprint unchanged' }
+        if ($shutdownError) { throw $shutdownError }
     }
+} catch {
+    $runFailure=$_
+    throw
 } finally {
-    if ($FirstOpenWorkspace) {
-        # Owned fixtures only, then the folder only if nothing else is inside.
-        # A cleanup error is a warning so it never replaces the run's own failure.
-        try {
+    # Cleanup never replaces the run's own failure: with one, a cleanup error is
+    # a redacted warning and the run's failure propagates; without one, the
+    # redacted cleanup error is the failure.
+    $cleanupError=$null
+    try {
+        if ($FirstOpenWorkspace) {
+            # Owned fixtures only, then the folder only if nothing else is inside.
             if (!(Remove-FirstOpenWorkspace $qa $firstOpenOwned)) { Write-Warning 'First-open workspace kept because it holds files this run did not create.' }
-        } catch { Write-Warning "First-open workspace cleanup failed: $($_.Exception.Message)" }
-    } elseif (($dir=Get-Item -LiteralPath $qa.FullName) -and $dir.Parent.FullName -eq $temp.TrimEnd('\') -and $dir.Name -match '^offline-native-history-[a-f0-9-]{36}$' -and !$dir.LinkType) {
-        # WebView2 children may still be flushing their isolated profile.
-        for ($retry=0; $retry -lt 20; $retry++) {
-            Start-Sleep -Milliseconds 500
-            try { Remove-Item -LiteralPath $dir.FullName -Force -Recurse -ErrorAction Stop; break }
-            catch {
-                if (!(Test-Path -LiteralPath $dir.FullName)) { break }
-                if ($retry -eq 19) { throw }
+        } elseif (($dir=Get-Item -LiteralPath $qa.FullName -ErrorAction SilentlyContinue) -and $dir.Parent.FullName -eq $temp.TrimEnd('\') -and $dir.Name -match '^offline-native-history-[a-f0-9-]{36}$' -and !$dir.LinkType) {
+            # WebView2 children may still be flushing their isolated profile.
+            for ($retry=0; $retry -lt 20; $retry++) {
+                Start-Sleep -Milliseconds 500
+                try { Remove-Item -LiteralPath $dir.FullName -Force -Recurse -ErrorAction Stop; break }
+                catch {
+                    if (!(Test-Path -LiteralPath $dir.FullName)) { break }
+                    if ($retry -eq 19) { throw }
+                }
             }
         }
+    } catch { $cleanupError=$_ }
+    if ($cleanupError) {
+        $what=if ($FirstOpenWorkspace) { 'First-open workspace' } else { 'Temporary folder' }
+        $text="$what cleanup failed: $(Get-FirstOpenRedactedText $cleanupError.Exception.Message @($qa.FullName,$temp))"
+        if ($runFailure) { Write-Warning $text } else { throw $text }
     }
 }

@@ -44,10 +44,12 @@ const range = (start: number, end: number): MatchRange => ({start, end: Math.max
  * drops U+0307), so lowered offsets are mapped back run by run: ASCII units
  * count one each without allocating, other runs are lowercased as a whole and
  * only the run holding a match boundary is walked per code point (clamped).
+ * Callers that already folded `text` may pass `folded`; it must equal
+ * `text.toLocaleLowerCase()` exactly, so a located hit is not lowercased twice.
  */
-export function findMatchRange(text: string, needle: string): MatchRange | null {
+export function findMatchRange(text: string, needle: string, folded?: string): MatchRange | null {
   if (!needle) return null;
-  const folded = text.toLocaleLowerCase();
+  folded ??= text.toLocaleLowerCase();
   const at = folded.indexOf(needle);
   if (at < 0) return null;
   const stop = at + needle.length;

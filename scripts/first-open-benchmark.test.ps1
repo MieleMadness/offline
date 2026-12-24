@@ -298,6 +298,62 @@ try {
         Assert-Equal '12.5' $ok.DeleteMs 'deleteMs'
     }
 
+    $tempText=$temp.FullName.TrimEnd('\')
+    $leaks={ param($Text) $Text.IndexOf($tempText,[StringComparison]::OrdinalIgnoreCase) -ge 0 }
+
+    Test-Case 'primary error is preserved when cleanup also fails, with a redacted warning' {
+        $ws=Join-Path $temp 'first-open-scratch-00000000-0000-0000-0000-000000000000'
+        $captured=[Collections.Generic.List[object]]::new()
+        $primary=$null
+        try {
+            Invoke-FirstOpenStep { throw 'Sample 2 Zip: first-open fixture is empty.' } { throw "Access to the path '$ws\first-open-2.zip' is denied." } @($ws) 3>&1 | ForEach-Object { $captured.Add($_) }
+        } catch { $primary=$_ }
+        if (!$primary) { throw 'Primary error was swallowed' }
+        Assert-Equal 'Sample 2 Zip: first-open fixture is empty.' $primary.Exception.Message 'primary message'
+        $warnings=@($captured | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+        Assert-Equal '1' $warnings.Count 'one cleanup warning'
+        Assert-Equal "First-open cleanup also failed: Access to the path '<temp>\first-open-2.zip' is denied." $warnings[0].Message 'warning text'
+    }
+
+    Test-Case 'cleanup error surfaces when the measurement succeeds' {
+        $held=Join-Path $temp 'first-open-12.zip'
+        [IO.File]::WriteAllBytes($held,[byte[]](1..32))
+        $state=@{ Lock=$null }
+        $step=[pscustomobject]@{ Sample=12; Round=1; TargetAgeMs=0; Variant='Zip' }
+        $captured=[Collections.Generic.List[object]]::new()
+        $err=$null
+        try {
+            # Lock only after the measurement, so only cleanup fails.
+            Invoke-FirstOpenStep {
+                $row=Measure-FirstOpenSample $held ([Diagnostics.Stopwatch]::StartNew()) $step
+                $state.Lock=[IO.File]::Open($held,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+                $row
+            } { Remove-FirstOpenFixture $held 2 } @($temp.FullName) 3>&1 | ForEach-Object { $captured.Add($_) }
+        } catch { $err=$_ }
+        finally { if ($state.Lock) { $state.Lock.Dispose() } }
+        if (!$state.Lock) { throw 'Measurement did not succeed' }
+        if (!$err) { throw 'Cleanup error was swallowed' }
+        if ($err.Exception.Message -notmatch "first-open-12\.zip' after 2 attempts: .+") { throw "Wrong error: $($err.Exception.Message)" }
+        if (& $leaks $err.Exception.Message) { throw "Temp path leaked: $($err.Exception.Message)" }
+        Assert-Equal '0' @($captured | Where-Object { $_ -is [Management.Automation.WarningRecord] }).Count 'no warning'
+        $null=Remove-FirstOpenFixture $held
+    }
+
+    Test-Case 'warning text redacts temp and profile paths' {
+        $userHome=[Environment]::GetFolderPath('UserProfile')
+        $upper=$tempText.ToUpperInvariant()
+        $text=Get-FirstOpenRedactedText "a '$upper\x.zip' b '$($tempText.Replace('\','/'))/y.dat' c '$userHome\Other\z'" @("$($temp.FullName)\")
+        Assert-Equal "a '<temp>\x.zip' b '<temp>/y.dat' c '<profile>\Other\z'" $text 'redacted'
+        if (& $leaks $text) { throw "Temp path leaked: $text" }
+        Assert-Equal 'C:\x' (Get-FirstOpenRedactedText 'C:\x' @('C:\')) 'drive root untouched'
+        Assert-Equal '' "$(Get-FirstOpenRedactedText '' @($temp.FullName))" 'empty text'
+        # The step warning also redacts the system temp root without being asked.
+        $sysTemp=[IO.Path]::GetTempPath().TrimEnd('\')
+        $captured=[Collections.Generic.List[object]]::new()
+        try { Invoke-FirstOpenStep { throw 'primary' } { throw "denied '$sysTemp\q.zip'" } 3>&1 | ForEach-Object { $captured.Add($_) } } catch { }
+        Assert-Equal "First-open cleanup also failed: denied '<temp>\q.zip'" (@($captured | Where-Object { $_ -is [Management.Automation.WarningRecord] })[0].Message) 'default temp redaction'
+    }
+
     Test-Case 'fixture removal reports the cause after its attempts' {
         $held=Join-Path $temp 'first-open-9.zip'
         [IO.File]::WriteAllBytes($held,[byte[]](1,2,3))

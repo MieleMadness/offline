@@ -108,11 +108,8 @@ Review fixes from an independent read-only review:
 - The drive report adds filesystem, drive type, a system-drive flag and a linked-scratch flag. The same object goes to the console line and to the JSON `drive` field.
 
 Still open:
-- The host-mode final cleanup can still mask the host exit-code failure.
 - The GPU-counter warnings drop the exception message.
 - Bus or media type and Defender state are not recorded.
-- A probe delete failure in `finally` can replace the probe's open error (`verify-gallery-stress.ps1`).
-- Cleanup warnings print raw exception messages, which can contain the full user-profile path (console only, not JSON).
 - ZIP-only variant runs (`Zip,ZipAsDat`) have no length probe to compare against.
 - Proposal, not implemented: hold one history reader across pause/resume in `HistoryImportControls` so a resume no longer reopens and re-hashes the ZIP (about 23 s per resume). See the assessment below.
 
@@ -128,6 +125,13 @@ This is a review only. No code was changed.
 ### Search parity outcomes (2026-12-24)
 
 The excerpt mapping and emoji/flag boundary fixes are implemented in `src/search-text.ts` with tests. Two of 383 tests timed out on the first full run and passed on two reruns. The three field differences remain open, with recommendations in [the roadmap](ROADMAP.md). The preview does not highlight matches (`QuickSearch.tsx:97`). Saved history does.
+
+### Search and benchmark diagnostics polish (2026-12-24)
+
+- Saved-history `describe()` lowercases each candidate field once and passes that lowercased copy to `findMatchRange(text, needle, folded?)`, so a located hit is not lowercased again. Matching is unchanged. The preview path is unchanged because the string it matches and the string it builds the excerpt from are different. Spy tests in `src/search-text.test.ts` count the calls.
+- `Get-FirstOpenRedactedText` replaces temp and workspace paths with `<temp>` and the user profile with `<profile>` in cleanup warnings and removal errors. Final cleanup, host shutdown and the length probe (which now runs through `Invoke-FirstOpenStep`) no longer hide the primary error. After a successful run, a workspace cleanup failure is now an error instead of a warning. Gaps: short 8.3 path forms are not matched, and a Ctrl+C stop is not recorded as the primary error.
+- Checks: first-open script tests pass, 386/386 Vitest tests pass with no timeouts, and `tsc -b` and `vite build` succeed. The two earlier timeouts were never named. Likely causes are the 600,000-iteration PBKDF2 tests (`vault`, `backup`, `face-data`) and the large-text tests under the 5 s default.
+- Proposed next tasks that need no hardware: record per-test durations to name the slow tests; derive one test key per file or use fewer test iterations, keeping one test at the production count; set explicit timeouts on the large-text tests; include the exception message in the GPU-counter warnings.
 
 The ignored `out/first-open-control.ps1` remains the one-sample reference. The new mode replaces its single age with a schedule, adds a second fingerprint path and stops on the first failure.
 

@@ -101,10 +101,10 @@ export function searchRows(index: SavedSearchIndex, filter: PreviewSearchKind, y
   return orderSaved(rows,"all",false,oldest);
 }
 
-function excerpt(text: string, needle: string, limit = 260) {
+function excerpt(text: string, needle: string, limit = 260, folded?: string) {
   if (text.length <= limit) return text;
   // Map the lowercased match back to original offsets (İ lowercases to two units).
-  const match = findMatchRange(text,needle)?.start ?? -1;
+  const match = findMatchRange(text,needle,folded)?.start ?? -1;
   const start = safeStart(text,Math.max(0,match-75));
   const end = safeEnd(text,Math.min(text.length,start+Math.max(limit,Math.min(needle.length+150,650))));
   return (start ? "…" : "") + text.slice(start,end) + (end < text.length ? "…" : "");
@@ -118,9 +118,12 @@ function describe(record: HistoryRecord, ref: SearchRef, query: string): SearchD
     title || (record.kind === "post" ? "Saved post" : "Account data record");
   // A metadata match should explain why the result was found without quoting unrelated messages.
   const candidates = ref.summary ? [extra,source] : [body,label,extra,source];
-  const context = candidates.find(field=>includes(field,needle)) ||
+  // find() stops at the first hit, so `folded` is that field's fold; reuse it for the excerpt.
+  let folded = "";
+  const found = candidates.find(field=>(folded = field.toLocaleLowerCase()).includes(needle));
+  const context = found ||
     (ref.summary ? extra || "Conversation name matched." : body || label || "No text supplied.");
-  return {title:excerpt(heading,needle,140),excerpt:excerpt(context,needle),source};
+  return {title:excerpt(heading,needle,140),excerpt:excerpt(context,needle,260,found ? folded : undefined),source};
 }
 
 export function readSearchPage(store: SavedReader, checkpoint: HistoryCheckpoint, rows: SearchRef[],
