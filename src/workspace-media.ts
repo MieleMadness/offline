@@ -2,8 +2,10 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ImportedArchive } from "./social-model";
 import type { WorkspaceOperation } from "./workspace-operations";
 import { requireUsableImport } from "./import-health";
+import { abortable } from "./history-source";
 
 export const importStages = {
+  open: "Opening ZIP. Archives with many files can take several seconds.",
   verify: "Verifying ZIP",
   inventory: "Checking archive entries",
   organize: "Organizing documents",
@@ -12,7 +14,10 @@ export const importStages = {
 
 export interface ImportProgress {
   stage: keyof typeof importStages;
-  percent: number;
+  /** Absent while the length of the stage is unknown. */
+  percent?: number;
+  /** Set when reconnecting a saved preview instead of importing. */
+  connect?: boolean;
 }
 
 interface ConnectedImport {
@@ -34,8 +39,11 @@ export class WorkspaceMedia {
     if (token) void this.call("close_media_source", { token }).catch(() => {});
   }
 
-  private async read(path: string, operation: WorkspaceOperation, update?: (p: ImportProgress) => void) {
+  private async run<T>(command: string, args: Record<string, unknown>, operation: WorkspaceOperation,
+    update: ((p: ImportProgress) => void) | undefined, tokenOf: (result: T) => string) {
     operation.check();
+    // Native progress starts only after Windows returns from the open.
+    update?.({ stage: "open" });
     const jobId = await this.call<string>("reserve_import");
     const cancel = () => { void this.call("cancel_import", { jobId }).catch(() => {}); };
     operation.signal.addEventListener("abort", cancel, { once: true });
@@ -43,9 +51,10 @@ export class WorkspaceMedia {
     try {
       operation.check();
       const progress = update ? new Channel<ImportProgress>(value => {
-        if (active && !operation.signal.aborted) update(value);
+        if (active && !operation.signal.aborted) update(value.stage === "organize" ? { stage: "organize" } : value);
       }) : undefined;
-      return await this.call<ConnectedImport>("read_profile_archive", { path, jobId, progress });
+      return await abortable(operation.signal, this.call<T>(command, { ...args, jobId, progress }),
+        result => this.close(tokenOf(result)));
     } catch (cause) {
       // Includes cancellation while the reservation was in flight.
       cancel();
@@ -57,7 +66,7 @@ export class WorkspaceMedia {
   }
 
   async stage(path: string, operation: WorkspaceOperation, update?: (p: ImportProgress) => void) {
-    const { archive, token } = await this.read(path, operation, update);
+    const { archive, token } = await this.run<ConnectedImport>("read_profile_archive", { path }, operation, update, result => result.token);
     try {
       operation.check();
       const health = requireUsableImport(archive);
@@ -83,9 +92,11 @@ export class WorkspaceMedia {
     this.staged = null;
   }
 
-  async reconnect(path: string, expected: string | undefined, operation: WorkspaceOperation) {
+  async reconnect(path: string, expected: string | undefined, operation: WorkspaceOperation,
+    update?: (p: ImportProgress) => void) {
     if (!expected) throw new Error(legacyMediaHelp);
-    const token = await this.call<string>("open_media_source", { path, expected });
+    const token = await this.run<string>("open_media_source", { path, expected }, operation,
+      update && (p => update({ ...p, connect: true })), token => token);
     try {
       operation.check();
     } catch (error) {

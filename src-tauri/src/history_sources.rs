@@ -1,11 +1,18 @@
 //! Ephemeral, context-bound source leases. No archive paths or session tokens are persisted.
 use super::*;
-use std::{collections::HashMap, io, sync::Mutex};
+use crate::faces::{MediaSources, SharedInput, VerifiedSource};
+use std::{collections::HashMap, io, sync::{Mutex, Weak}};
 
 type Registry = Arc<Mutex<HashMap<String, Arc<Source>>>>;
 #[derive(Clone, Default)]
 pub struct HistorySources(Registry);
-struct Bound { archive: ZipArchive<CheckedFile>, order: Vec<usize> }
+struct Bound { archive: ZipArchive<CheckedFile>, order: Vec<usize>, shared: Option<Weak<VerifiedSource>> }
+const CLOSED: &str = "The ZIP connection closed during this import. Choose the original ZIP again.";
+// Losing a shared connection must never look like damage or the end of the source.
+fn while_connected<T>(shared: Option<&Weak<VerifiedSource>>, result: Result<T, String>) -> Result<T, String> {
+    if shared.is_some_and(|s| s.upgrade().is_none_or(|source| source.check().is_err())) { return Err(CLOSED.into()); }
+    result
+}
 struct Source {
     scope: Cursor,
     stop: Arc<AtomicBool>,
@@ -13,18 +20,19 @@ struct Source {
     busy: AtomicBool,
     bound: Mutex<Option<Bound>>,
 }
-struct CheckedFile { file: File, stop: Arc<AtomicBool> }
+enum Input { Own(File), Shared(SharedInput) }
+struct CheckedFile { input: Input, stop: Arc<AtomicBool> }
 impl Read for CheckedFile {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         // Interrupted would be retried by Read helpers, so cancellation is a terminal I/O error.
         check_stop(Some(&self.stop)).map_err(io::Error::other)?;
-        self.file.read(bytes)
+        match &mut self.input { Input::Own(file) => file.read(bytes), Input::Shared(zip) => zip.read(bytes) }
     }
 }
 impl Seek for CheckedFile {
     fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
         check_stop(Some(&self.stop)).map_err(io::Error::other)?;
-        self.file.seek(position)
+        match &mut self.input { Input::Own(file) => file.seek(position), Input::Shared(zip) => zip.seek(position) }
     }
 }
 
@@ -96,23 +104,37 @@ impl HistorySources {
     }
 }
 impl Lease {
-    fn open(self, path: &str) -> Result<(), String> {
+    fn open(self, path: &str, media: &MediaSources) -> Result<(), String> {
         #[cfg(not(windows))]
-        let result = { let _ = path; Err("Verified history source sessions currently require Windows locking.".into()) };
+        let result = { let _ = (path, media); Err("Verified history source sessions currently require Windows locking.".into()) };
         #[cfg(windows)]
         let result = (|| {
             check_stop(Some(&self.source.stop))?;
             let mut bound = self.source.bound.lock().map_err(|_| "The history source is unavailable.")?;
             if bound.is_some() { return Err("This history source is already open.".into()); }
-            let file = crate::faces::open_locked(path)?;
-            if !file.metadata().map_err(|_| "Could not inspect the source ZIP.")?.is_file() { return Err("Choose a regular ZIP file.".into()); }
-            let mut reader = CheckedFile {file, stop: self.source.stop.clone()};
-            verify_hash(&mut reader, &self.source.scope.source_sha256, &self.source.stop)?;
-            let mut archive = ZipArchive::new(reader).map_err(|_| "The original ZIP is damaged.")?;
-            if archive.len() > MAX_ENTRIES { return Err("This ZIP exceeds the 250,000-entry safety limit.".into()); }
-            let order = balanced_text_order_checked(&mut archive, || check_stop(Some(&self.source.stop)))?;
+            let expected = &self.source.scope.source_sha256;
+            let stop = self.source.stop.clone();
+            // Opening can block for seconds, so prefer a connection that already verified this exact file.
+            let (reader, shared) = if let Some((input, source)) = media.verified_input(path, expected) {
+                (CheckedFile {input: Input::Shared(input), stop}, Some(source))
+            } else {
+                let file = crate::faces::open_locked(path)?;
+                // A cancelled run must say so, not report that the ZIP is unreadable.
+                check_stop(Some(&self.source.stop))?;
+                if !file.metadata().map_err(|_| "Could not inspect the source ZIP.")?.is_file() { return Err("Choose a regular ZIP file.".into()); }
+                let mut reader = CheckedFile {input: Input::Own(file), stop};
+                verify_hash(&mut reader, expected, &self.source.stop)?;
+                (reader, None)
+            };
+            let parsed = (|| -> Result<_, String> {
+                let mut archive = ZipArchive::new(reader).map_err(|_| "The original ZIP is damaged.")?;
+                if archive.len() > MAX_ENTRIES { return Err("This ZIP exceeds the 250,000-entry safety limit.".into()); }
+                let order = balanced_text_order_checked(&mut archive, || check_stop(Some(&self.source.stop)))?;
+                Ok((archive, order))
+            })();
             check_stop(Some(&self.source.stop))?;
-            *bound = Some(Bound {archive, order});
+            let (archive, order) = while_connected(shared.as_ref(), parsed)?;
+            *bound = Some(Bound {archive, order, shared});
             Ok(())
         })();
         if result.is_err() { self.source.retire.store(true, Ordering::SeqCst); }
@@ -122,9 +144,10 @@ impl Lease {
         let result = (|| {
             check_stop(Some(&self.source.stop))?;
             let mut guard = self.source.bound.lock().map_err(|_| "The history source is unavailable.")?;
-            let Bound {archive, order} = guard.as_mut().ok_or("Open and verify this source before reading it.")?;
-            let page = read_window(archive, order, cursor, Some(self.source.stop.clone()))?;
+            let Bound {archive, order, shared} = guard.as_mut().ok_or("Open and verify this source before reading it.")?;
+            let page = read_window(archive, order, cursor, Some(self.source.stop.clone()));
             check_stop(Some(&self.source.stop))?;
+            let page = while_connected(shared.as_ref(), page)?;
             if page.next_cursor.is_none() { self.source.retire.store(true, Ordering::SeqCst); }
             Ok(page)
         })();
@@ -139,9 +162,10 @@ pub fn reserve_history_source(owner: String, epoch: String, expected: String, so
 }
 #[tauri::command]
 pub async fn open_history_source(token: String, path: String, owner: String, epoch: String, expected: String,
-    sources: tauri::State<'_, HistorySources>) -> Result<(), String> {
+    sources: tauri::State<'_, HistorySources>, media: tauri::State<'_, MediaSources>) -> Result<(), String> {
+    let media = media.inner().clone();
     let lease = sources.lookup(&token, &owner, &epoch, &expected)?;
-    tauri::async_runtime::spawn_blocking(move || lease.open(&path)).await.map_err(|_| "History source verification was interrupted.")?
+    tauri::async_runtime::spawn_blocking(move || lease.open(&path, &media)).await.map_err(|_| "History source verification was interrupted.")?
 }
 #[tauri::command]
 pub async fn read_history_source(token: String, owner: String, epoch: String, expected: String, cursor: Option<String>,
@@ -232,7 +256,7 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
         let expected = format!("{:x}", Sha256::digest(&bytes)); let sources = HistorySources::default();
         let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-        sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).unwrap();
+        sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), &MediaSources::default()).unwrap();
         assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
         let first = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().read(context(OWNER, EPOCH, &expected, None).unwrap()).unwrap();
         assert_eq!(first.records.len(), 500); assert_eq!(sources.0.lock().unwrap().len(), 1);
@@ -251,7 +275,7 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let expected = format!("{:x}", Sha256::digest(&bytes)); let sources = HistorySources::default();
             let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-            sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).unwrap();
+            sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), &MediaSources::default()).unwrap();
             let lease = busy.then(|| sources.lookup(&token, OWNER, EPOCH, &expected).unwrap());
             sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
             if let Some(lease) = lease {
@@ -264,6 +288,155 @@ mod tests {
         }
     }
     #[cfg(windows)]
+    fn saved(bytes: &[u8]) -> (std::path::PathBuf, String) {
+        let path = std::env::temp_dir().join(format!("offline-shared-fictional-{}.zip", uuid::Uuid::new_v4()));
+        std::fs::write(&path, bytes).unwrap();
+        (path, format!("{:x}", Sha256::digest(bytes)))
+    }
+    #[cfg(windows)]
+    fn started(sources: &HistorySources, media: &MediaSources, path: &str, expected: &str) -> Result<String, String> {
+        let token = sources.reserve(OWNER, EPOCH, expected)?;
+        sources.lookup(&token, OWNER, EPOCH, expected)?.open(path, media).map(|_| token)
+    }
+    #[cfg(windows)]
+    fn page(sources: &HistorySources, token: &str, expected: &str, cursor: Option<&str>) -> Result<HistoryPage, String> {
+        sources.lookup(token, OWNER, EPOCH, expected)?.read(context(OWNER, EPOCH, expected, cursor)?)
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_history_shares_an_import_connection_without_opening_again() {
+        use crate::faces::{import_for_test, probe};
+        let (path, expected) = saved(&fixture("posts/one.json", 501));
+        let name = path.to_str().unwrap();
+        let (media, sources) = (MediaSources::default(), HistorySources::default());
+        let connection = import_for_test(&media, &Default::default(), name).unwrap();
+        let source = media.source(&connection).unwrap();
+        let busy = AtomicBool::new(true);
+        let pages = |media: &MediaSources| {
+            let token = started(&sources, media, name, &expected).unwrap();
+            let first = page(&sources, &token, &expected, None).unwrap();
+            let last = page(&sources, &token, &expected, first.next_cursor.as_deref()).unwrap();
+            assert_eq!((first.records.len(), last.records.len()), (500, 1));
+            serde_json::to_value([first, last]).unwrap()
+        };
+        // Gallery reads keep moving the shared file position while history reads.
+        let shared = std::thread::scope(|scope| {
+            scope.spawn(|| while busy.load(Ordering::SeqCst) {
+                tauri::async_runtime::block_on(source.read(|file| {
+                    file.seek(io::SeekFrom::Start(17)).map_err(|e| e.to_string())?;
+                    crate::faces::open_verified_zip(file).map(|zip| assert_eq!(zip.len(), 1))
+                })).unwrap();
+            });
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pages(&media)));
+            busy.store(false, Ordering::SeqCst);
+            result.unwrap()
+        });
+        assert_eq!(probe::opens(name), 1);
+        assert_eq!(sources.0.lock().unwrap().len(), 0);
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+        assert_eq!(shared, pages(&MediaSources::default()), "sharing must not change the records");
+        assert_eq!(probe::opens(name), 2);
+        drop(source); media.close(&connection);
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok()); std::fs::remove_file(path).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_history_opens_and_hashes_again_unless_the_connection_matches_exactly() {
+        use crate::faces::{connect_source, probe};
+        let bytes = fixture("posts/one.json", 1);
+        let ((path, expected), (copy, _)) = (saved(&bytes), saved(&bytes));
+        let (name, other) = (path.to_str().unwrap(), copy.to_str().unwrap());
+        let (media, sources) = (MediaSources::default(), HistorySources::default());
+        let connection = connect_source(&media, media.generation(), None, name, &expected).unwrap();
+        assert_eq!((probe::opens(name), probe::opens(other)), (1, 0));
+        // Same bytes at another path.
+        let token = started(&sources, &media, other, &expected).unwrap();
+        assert_eq!(probe::opens(other), 1);
+        sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+        // Same path, another expected fingerprint: the full hash rejects it.
+        assert!(started(&sources, &media, name, &"0".repeat(64)).unwrap_err().contains("does not match"));
+        assert_eq!(probe::opens(name), 2);
+        // A closed connection.
+        media.close(&connection);
+        let token = started(&sources, &media, name, &expected).unwrap();
+        assert_eq!(probe::opens(name), 3);
+        sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+        // A live handle that was never recorded as hashed.
+        media.register(File::open(&path).unwrap(), media.generation()).unwrap();
+        let token = started(&sources, &media, name, &expected).unwrap();
+        assert_eq!(probe::opens(name), 4);
+        sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+        media.reset();
+        assert_eq!(sources.0.lock().unwrap().len(), 0);
+        for path in [path, copy] { std::fs::remove_file(path).unwrap(); }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_lock_close_and_reload_end_shared_history_with_a_clear_error() {
+        use crate::faces::connect_source;
+        for ending in ["lock", "close", "reload", "close while waiting"] {
+            let (path, expected) = saved(&fixture("posts/one.json", 501));
+            let (media, sources) = (MediaSources::default(), HistorySources::default());
+            let connection = connect_source(&media, media.generation(), None, path.to_str().unwrap(), &expected).unwrap();
+            let token = started(&sources, &media, path.to_str().unwrap(), &expected).unwrap();
+            let first = page(&sources, &token, &expected, None).unwrap();
+            let next = first.next_cursor.as_deref();
+            let result = match ending {
+                "lock" => {
+                    // The app stops the import and drops the connection together.
+                    let lease = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap();
+                    sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+                    media.close(&connection);
+                    lease.read(context(OWNER, EPOCH, &expected, next).unwrap())
+                }
+                "close" => { media.close(&connection); page(&sources, &token, &expected, next) }
+                "reload" => { media.reset(); page(&sources, &token, &expected, next) }
+                _ => {
+                    let source = media.source(&connection).unwrap();
+                    let (entered, holding) = std::sync::mpsc::channel();
+                    let (resume, release) = std::sync::mpsc::channel::<()>();
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| tauri::async_runtime::block_on(source.read(move |_| {
+                            entered.send(()).unwrap();
+                            let _ = release.recv_timeout(crate::faces::probe::LIMIT);
+                            Ok(())
+                        })));
+                        holding.recv().unwrap();
+                        let reader = scope.spawn(|| page(&sources, &token, &expected, next));
+                        media.close(&connection);
+                        resume.send(()).unwrap();
+                        reader.join().unwrap()
+                    })
+                }
+            };
+            let error = result.err().expect("no page may be returned after the connection ends");
+            if ending == "lock" { assert!(error.contains("cancelled")); } else { assert_eq!(error, CLOSED, "{ending}"); }
+            assert_eq!(sources.0.lock().unwrap().len(), 0);
+            assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok()); std::fs::remove_file(path).unwrap();
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_cancelling_a_slow_history_open_returns_at_once_and_releases_later() {
+        let (path, expected) = saved(&fixture("posts/one.json", 1));
+        let name = path.to_str().unwrap(); let sources = HistorySources::default();
+        let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
+        let lease = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap();
+        let (entered, resume) = crate::faces::probe::hold_next(name);
+        std::thread::scope(|scope| {
+            let resume = resume;
+            let worker = scope.spawn(|| lease.open(name, &MediaSources::default()));
+            entered.recv_timeout(crate::faces::probe::LIMIT).unwrap();
+            sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+            // The blocked worker keeps its slot until Windows returns.
+            assert_eq!(sources.0.lock().unwrap().len(), 1);
+            resume.send(()).unwrap();
+            assert!(worker.join().unwrap().unwrap_err().contains("cancelled"));
+        });
+        assert_eq!(sources.0.lock().unwrap().len(), 0);
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok()); std::fs::remove_file(path).unwrap();
+    }
+    #[cfg(windows)]
     #[test]
     fn windows_failed_verification_and_unsafe_zip_release_reservations() {
         for unsafe_path in [false, true] {
@@ -272,7 +445,7 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let expected = if unsafe_path {format!("{:x}", Sha256::digest(&bytes))} else {"0".repeat(64)};
             let sources = HistorySources::default(); let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-            assert!(sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).is_err());
+            assert!(sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), &MediaSources::default()).is_err());
             assert_eq!(sources.0.lock().unwrap().len(), 0);
             assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok()); std::fs::remove_file(path).unwrap();
         }

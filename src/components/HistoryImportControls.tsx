@@ -24,7 +24,7 @@ interface Props extends ImportProps {
 type Phase = "choose" | "verify" | "read" | "pause" | "cancel";
 const labels: Record<Phase, string> = {
   choose: "Choose the original ZIP",
-  verify: "Verifying the ZIP and reading the next batch…",
+  verify: "Opening and checking the ZIP. This can take a while for large archives.",
   read: "Importing history…",
   pause: "Finishing this batch…",
   cancel: "Cancelling import…",

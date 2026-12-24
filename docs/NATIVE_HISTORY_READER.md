@@ -5,7 +5,7 @@ The Windows reader is a development foundation. The backend coordinator now uses
 ## Default session transport
 
 1. `reserve_history_source({owner, epoch, expected})` validates context and returns a random ephemeral token.
-2. `open_history_source({token, path, owner, epoch, expected})` runs on a blocking worker. It opens a regular ZIP read-only with Windows deny-write/delete sharing, verifies SHA-256 and caches the validated ZIP/directory order using that same handle.
+2. `open_history_source({token, path, owner, epoch, expected})` runs on a blocking worker. It opens a regular ZIP read-only with Windows deny-write/delete sharing, verifies SHA-256 and caches the validated ZIP/directory order using that same handle. A [live media connection](#sharing-a-live-media-connection) to the same file is used instead when there is one.
 3. `read_history_source({token, owner, epoch, expected, cursor})` reads a bounded window from that verified handle. No path or hash rescan is needed for later windows.
 4. `cancel_history_source({token, owner, epoch, expected})` signals a worker or releases an idle handle. EOF/errors retire the session automatically; missing-token cleanup is idempotent.
 
@@ -14,6 +14,14 @@ Tokens are bound to workspace/generation/source and reject overlapping native wo
 At most four reservations exist, including cancelled busy workers until their leases exit. Cancellation is checked around 1 MiB hash reads, native read/seek operations, directory entries, 16 KiB decompressed chunks and record visits. It cannot preempt one OS call or a bounded 4 MiB JSON/HTML parse. Directory sorting and other bounded processing finish before the next check. The ZIP and validated directory order are cached; each window still reparses one bounded document. Large-archive performance and memory are not established.
 
 The renderer transport releases late reservations, signals cancellation during opening/reading and rejects retargeting. It releases EOF before encrypted commit, allowing a failed commit to reopen/verify for retry. UI callers must abort abandoned sessions on lock/switch/replacement before these services are exposed in controls.
+
+## Sharing a live media connection
+
+Opening a ZIP with very many entries [can block for seconds](ACCEPTANCE.md#import-timing-and-windows-file-opens). If the app already holds a media connection to the same path string and expected SHA-256, history reads through it without opening or hashing the file again. That connection hashed the whole file on the handle it still holds, and Windows has refused writes and deletion since. Any other case opens and hashes the file as described above.
+
+History keeps its own position and asks the connection for one read of up to 64 KiB at a time. Every reader of a connection waits in arrival order, so a gallery and an import cannot starve each other. History waits while a single gallery operation finishes. Locking, closing the connection or reloading ends the shared session. The next read fails with a specific error and returns no page, so saved batches stay complete.
+
+A blocked open cannot be interrupted. The renderer stops waiting as soon as the user cancels, and the native worker discards its result when Windows returns. The worker keeps one of the four reservations until then.
 
 ## Legacy one-shot request and shared source validation
 

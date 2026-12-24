@@ -8,6 +8,24 @@ export interface NativeHistoryReader {
 export type HistorySourceInvoke = (command: string, args: Record<string, unknown>) => Promise<unknown>;
 const nativeInvoke: HistorySourceInvoke = (command, args) => invoke(command, args);
 
+/** Stop waiting as soon as the signal aborts. Windows cannot interrupt a blocked
+ * open, so a result that still arrives goes to `late`, and a late error is dropped. */
+export function abortable<T>(signal: AbortSignal, pending: Promise<T>, late?: (value: T) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, {once: true});
+    pending.then(value => {
+      signal.removeEventListener("abort", stop);
+      if (signal.aborted) late?.(value);
+      else resolve(value);
+    }, error => {
+      signal.removeEventListener("abort", stop);
+      reject(error);
+    });
+  });
+}
+
 /** One ephemeral source per reader. Tokens/paths never enter the history store. */
 export function createNativeHistoryReader(signal: AbortSignal, call: HistorySourceInvoke = nativeInvoke): NativeHistoryReader {
   let scope: {owner: string; epoch: string; expected: string} | undefined;
@@ -58,9 +76,9 @@ export function createNativeHistoryReader(signal: AbortSignal, call: HistorySour
         token = reserved; reservation = undefined;
       }
       stopped();
-      if (!ready) { await call("open_history_source", {token, path, ...scope}); ready = true; }
+      if (!ready) { await abortable(signal, call("open_history_source", {token, path, ...scope})); ready = true; }
       stopped();
-      const result = await call("read_history_source", {token, ...scope, cursor: request.cursor});
+      const result = await abortable(signal, call("read_history_source", {token, ...scope, cursor: request.cursor}));
       stopped();
       if (result && typeof result === "object" && "nextCursor" in result && result.nextCursor === null) {
         // Native EOF also retires the lease; releasing here is idempotent and permits quota retries.

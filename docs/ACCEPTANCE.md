@@ -45,6 +45,17 @@ The delay reproduced without the app running. Moving the synthetic test to D: an
 
 The delay follows the number of entries, not the file size or extension. Smaller archives wait once. At 200,000 entries every open waits about 11 seconds. This is consistent with software that inspects archive contents when a file opens, gives up at a fixed time and only remembers completed checks. That explanation is unconfirmed. Paths and names also matter, since some 100,000-entry archives above opened at once and others took 11 seconds.
 
+### Opens per connection
+
+| Flow | Opens |
+| --- | ---: |
+| Import, or reconnect a saved preview | 1 |
+| Browse photos, videos and media search after that | 0 |
+| Import history from the same path while that connection is live | 0 |
+| Import history without a matching live connection | 1 per run |
+
+Unit tests count these opens and hold one to imitate a slow Windows open, without a large archive. The first open still waits as long as Windows does. The app shows "Opening ZIP" without a percentage until it returns, and Cancel does not wait for it. On December 24 a metadata-only open of a generated 200,000-entry ZIP (27 MB) took 6.5 and 0.3 ms, while alternating read opens took 11,008 and 11,001 ms. Checking the path after the file picker should therefore not add another wait. The file picker itself was not timed.
+
 ### Import pass comparison
 
 Run `cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --lib compare_inventory_and_preview_passes -- --ignored --nocapture`. The test alternates the two implementations on 100,000 synthetic photo paths and two JSON documents, six samples each. It compares the serialized report and social preview on every run. With ZIP opening, hashing and directory parsing outside the timer, local medians were 673 ms for separate passes and 218 ms for a combined pass. This isolates the duplicate directory walk. Both modes use the current inventory code.

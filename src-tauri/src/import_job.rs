@@ -18,7 +18,7 @@ struct Slot {
 pub struct Imports(Mutex<Option<Slot>>);
 
 impl Imports {
-    fn reserve(&self) -> Result<String, String> {
+    pub(crate) fn reserve(&self) -> Result<String, String> {
         let mut slot = self.0.lock().map_err(|_| "Import unavailable.")?;
         if slot.is_some() {
             return Err("Another import is already in progress.".into());

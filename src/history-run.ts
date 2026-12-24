@@ -48,6 +48,12 @@ export function historyImportError(error: unknown) {
   if (message.includes("does not match the workspace's verified original")) {
     return "This ZIP differs from the original. Choose the exact export used for this profile.";
   }
+  if (message.includes("ZIP connection closed")) {
+    return "The ZIP connection closed before the import finished. Saved batches are intact. Choose the original ZIP to continue.";
+  }
+  if (message.includes("Close another history source")) {
+    return "A cancelled import is still closing. Wait a few seconds, then try again. Saved batches are unchanged.";
+  }
   if (message.includes("history backup limit")) {
     return "Import stopped at the backup limit of " + MAX_STREAM_BYTES / (1024 * 1024) + " MiB or 4,096 batches. Saved batches are intact. Back up this workspace before making changes.";
   }

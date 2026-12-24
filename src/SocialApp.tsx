@@ -357,7 +357,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     operations.cancel();
     setProgress(null);
     setBusy(false);
-    setNotice("Import cancelled. Your preview is unchanged.");
+    setNotice(progress.connect ? "Connection cancelled. Your preview is unchanged." : "Import cancelled. Your preview is unchanged.");
   }
 
   async function importZip() {
@@ -379,7 +379,6 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       operation.check();
       if (!selected || typeof selected !== "string") return;
       setNotice("");
-      setProgress({ stage: "verify", percent: 0 });
       const { archive: imported, health } = await media.stage(selected, operation, setProgress);
       operation.check();
       if (archive) {
@@ -453,8 +452,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       });
       operation.check();
       if (typeof selected !== "string") return null;
-      setNotice("Verifying the original ZIP…");
-      const token = await media.reconnect(selected, archive.sourceSha256, operation);
+      setNotice("");
+      const token = await media.reconnect(selected, archive.sourceSha256, operation, setProgress);
       operation.check();
       setSourceZip(token);
       setNotice("Original ZIP verified. Photos are connected for this session.");
@@ -466,7 +465,10 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
           typeof cause === "string" ? cause : "Could not connect the original ZIP.");
       }
       return null;
-    } finally { finish(operation); }
+    } finally {
+      if (!operation.signal.aborted) setProgress(null);
+      finish(operation);
+    }
   }
 
   async function exportBackup() {
@@ -669,9 +671,9 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       {progress && <div className="soc-import-progress">
         <span role="status">{importStages[progress.stage]}</span>
         <progress aria-label={importStages[progress.stage]} max={100}
-          value={progress.stage === "organize" ? undefined : progress.percent}/>
-        <span aria-hidden="true">{progress.stage === "organize" ? "" : progress.percent + "%"}</span>
-        <button type="button" className="soc-vault-action" onClick={cancelImport}>Cancel import</button>
+          value={progress.percent}/>
+        <span aria-hidden="true">{progress.percent === undefined ? "" : progress.percent + "%"}</span>
+        <button type="button" className="soc-vault-action" onClick={cancelImport}>{progress.connect ? "Cancel connection" : "Cancel import"}</button>
       </div>}
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
         <span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError("")}><X size={18}/></button>

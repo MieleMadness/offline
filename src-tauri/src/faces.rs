@@ -3,6 +3,11 @@
 mod zip_input;
 #[path = "source_hash.rs"]
 mod source_hash;
+#[path = "source_open.rs"]
+mod source_open;
+pub(crate) use source_open::open_locked;
+#[cfg(test)]
+pub(crate) use source_open::probe;
 use crate::media::library::stream::VideoStream;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,7 +16,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Condvar, Mutex, Weak},
 };
 use tauri::{Manager, State};
 
@@ -39,6 +44,7 @@ fn model(id: &str) -> Result<Model, String> {
         .find(|m| m.id == id)
         .ok_or("Unknown local face model.".into())
 }
+#[cfg(test)]
 fn hash(file: &mut File) -> Result<String, String> {
     hash_checked(file, |_, _| Ok(()))
 }
@@ -99,35 +105,19 @@ fn hash_ranges(
         digest.update(&buffer[..count])?;
     }
 }
-pub(crate) fn open_locked(path: &str) -> Result<File, String> {
-    if !Path::new(path)
-        .extension()
-        .is_some_and(|x| x.eq_ignore_ascii_case("zip"))
-    {
-        return Err("Choose a ZIP archive.".into());
-    }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.share_mode(1); // FILE_SHARE_READ: refuse modification/deletion while bound.
-    }
-    options.open(path).map_err(|_| {
-        "The ZIP could not be opened read-only. Close programs modifying it and retry.".into()
-    })
-}
 pub(crate) fn bound_source(path: &str, expected: &str) -> Result<File, String> {
-    verified_media(path, expected).map(|(file, _)| file)
+    verified_media(path, expected, |_, _| Ok(())).map(|(file, _)| file)
 }
 
-fn verified_media(path: &str, expected: &str) -> Result<(File, Option<MediaZip>), String> {
+fn verified_media(
+    path: &str, expected: &str, check: impl FnMut(u64, u64) -> Result<(), String>,
+) -> Result<(File, Option<MediaZip>), String> {
     #[cfg(feature = "gallery-qa")]
     let start = std::time::Instant::now();
     let mut file = open_locked(path)?;
     #[cfg(feature = "gallery-qa")]
     let locked = start.elapsed();
-    if hash(&mut file)? != expected {
+    if hash_checked(&mut file, check)? != expected {
         return Err("This ZIP does not match the workspace's verified original.".to_owned());
     }
     #[cfg(feature = "gallery-qa")]
@@ -156,64 +146,70 @@ pub struct ConnectedImport {
     token: String,
 }
 
+type Imported = (ImportedSource, File, Origin, Option<MediaZip>, Option<crate::media::ReopenIndex>);
+
+// Opens the ZIP once. Everything after this shares the returned handle.
+fn import_source(path: &str, mut job: crate::import_job::Reporter) -> Result<Imported, String> {
+    job.check()?;
+    #[cfg(feature = "gallery-qa")]
+    let start = std::time::Instant::now();
+    let mut file = open_locked(path)?;
+    #[cfg(feature = "gallery-qa")]
+    let locked = start.elapsed();
+    let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
+    #[cfg(feature = "gallery-qa")]
+    let hashed = start.elapsed();
+    let name = Path::new(path).file_name().and_then(|name| name.to_str())
+        .unwrap_or("Archive.zip").to_owned();
+    let mut directory = open_verified_zip(&mut file)?;
+    #[cfg(feature = "gallery-qa")]
+    let parsed = start.elapsed();
+    #[cfg(feature = "gallery-qa")]
+    let mut inventoried = parsed;
+    let (report, social) = crate::social::scan_profile(&mut directory, name, |stage, n, total| {
+        #[cfg(feature = "gallery-qa")]
+        if stage == "organize" { inventoried = start.elapsed(); }
+        job.report(stage, n as u64, total as u64)
+    })?;
+    #[cfg(feature = "gallery-qa")]
+    let previewed = start.elapsed();
+    // Inventory has already touched the local headers. Reuse the parsed
+    // directory only for photo-heavy ZIPs too large for a gallery reader.
+    // Regular reconnects remain lazy and never pre-read the photo payloads.
+    let oversized = cfg!(windows) && file.metadata().is_ok_and(|meta|
+        !gallery_budget(directory.len(), directory.central_directory_start(), meta.len()));
+    const MIN_IMPORT_PHOTOS: usize = 4096;
+    let gallery_index = if oversized && directory.file_names()
+        .filter(|name| crate::media::preview_extension(name).is_some())
+        .nth(MIN_IMPORT_PHOTOS - 1).is_some() {
+        crate::media::index_imported_photos(&mut directory, &mut file, || job.check()).ok().flatten()
+    } else { None };
+    // An optional gallery index may fail independently of the inventory,
+    // but cancellation must always prevent registering the source.
+    job.report("preview", 1, 1)?;
+    #[cfg(feature = "gallery-qa")]
+    let indexed = start.elapsed();
+    let directory = retain_small(&file, directory);
+    #[cfg(feature = "gallery-qa")]
+    eprintln!("Native import ms lock={} hash={} parse={} inventory={} preview={} gallery={} retain_or_drop={} cached={}",
+        locked.as_millis(), (hashed - locked).as_millis(), (parsed - hashed).as_millis(),
+        (inventoried - parsed).as_millis(), (previewed - inventoried).as_millis(),
+        (indexed - previewed).as_millis(), (start.elapsed() - indexed).as_millis(), gallery_index.is_some());
+    let origin = Origin::of(path, &source_sha256, &file)?;
+    Ok((ImportedSource { report, social, source_sha256 }, file, origin, directory, gallery_index))
+}
+
 #[tauri::command]
 pub async fn read_profile_archive(
     job_id: String, webview: tauri::Webview, progress: Option<tauri::ipc::JavaScriptChannelId>,
     imports: State<'_, crate::import_job::Imports>, path: String, sources: State<'_, MediaSources>,
 ) -> Result<ConnectedImport, String> {
     let generation = sources.generation();
-    let mut job = imports.start(&job_id, progress.map(|p| p.channel_on(webview)))?;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        job.check()?;
-        #[cfg(feature = "gallery-qa")]
-        let start = std::time::Instant::now();
-        let mut file = open_locked(&path)?;
-        #[cfg(feature = "gallery-qa")]
-        let locked = start.elapsed();
-        let source_sha256 = hash_checked(&mut file, |n, total| job.report("verify", n, total))?;
-        #[cfg(feature = "gallery-qa")]
-        let hashed = start.elapsed();
-        let name = Path::new(&path).file_name().and_then(|name| name.to_str())
-            .unwrap_or("Archive.zip").to_owned();
-        let mut directory = open_verified_zip(&mut file)?;
-        #[cfg(feature = "gallery-qa")]
-        let parsed = start.elapsed();
-        #[cfg(feature = "gallery-qa")]
-        let mut inventoried = parsed;
-        let (report, social) = crate::social::scan_profile(&mut directory, name, |stage, n, total| {
-            #[cfg(feature = "gallery-qa")]
-            if stage == "organize" { inventoried = start.elapsed(); }
-            job.report(stage, n as u64, total as u64)
-        })?;
-        #[cfg(feature = "gallery-qa")]
-        let previewed = start.elapsed();
-        // Inventory has already touched the local headers. Reuse the parsed
-        // directory only for photo-heavy ZIPs too large for a gallery reader.
-        // Regular reconnects remain lazy and never pre-read the photo payloads.
-        let oversized = cfg!(windows) && file.metadata().is_ok_and(|meta|
-            !gallery_budget(directory.len(), directory.central_directory_start(), meta.len()));
-        const MIN_IMPORT_PHOTOS: usize = 4096;
-        let gallery_index = if oversized && directory.file_names()
-            .filter(|name| crate::media::preview_extension(name).is_some())
-            .nth(MIN_IMPORT_PHOTOS - 1).is_some() {
-            crate::media::index_imported_photos(&mut directory, &mut file, || job.check()).ok().flatten()
-        } else { None };
-        // An optional gallery index may fail independently of the inventory,
-        // but cancellation must always prevent registering the source.
-        job.report("preview", 1, 1)?;
-        #[cfg(feature = "gallery-qa")]
-        let indexed = start.elapsed();
-        let directory = retain_small(&file, directory);
-        #[cfg(feature = "gallery-qa")]
-        eprintln!("Native import ms lock={} hash={} parse={} inventory={} preview={} gallery={} retain_or_drop={} cached={}",
-            locked.as_millis(), (hashed - locked).as_millis(), (parsed - hashed).as_millis(),
-            (inventoried - parsed).as_millis(), (previewed - inventoried).as_millis(),
-            (indexed - previewed).as_millis(), (start.elapsed() - indexed).as_millis(), gallery_index.is_some());
-        Ok::<_, String>((ImportedSource { report, social, source_sha256 }, file, directory, gallery_index))
-    }).await;
+    let job = imports.start(&job_id, progress.map(|p| p.channel_on(webview)))?;
+    let result = tauri::async_runtime::spawn_blocking(move || import_source(&path, job)).await;
     imports.stop(Some(&job_id));
-    let (archive, file, directory, gallery_index) = result.map_err(|_| "Archive verification interrupted.")??;
-    Ok(ConnectedImport { archive, token: sources.register_media(file, directory, gallery_index, generation)? })
+    let (archive, file, origin, directory, gallery_index) = result.map_err(|_| "Archive verification interrupted.")??;
+    Ok(ConnectedImport { archive, token: sources.register_media(file, Some(origin), directory, gallery_index, generation)? })
 }
 
 // Clones share both revocation and generation with the optional photo worker.
@@ -223,7 +219,41 @@ pub struct MediaSources {
     active: Arc<Mutex<HashMap<String, Arc<VerifiedSource>>>>,
 }
 
+// What was hashed on the handle this source still holds.
+struct Origin { path: String, sha256: String, length: u64 }
+impl Origin {
+    fn of(path: &str, sha256: &str, file: &File) -> Result<Self, String> {
+        let length = file.metadata().map_err(|_| "Could not check the verified ZIP size.")?.len();
+        Ok(Self { path: path.into(), sha256: sha256.into(), length })
+    }
+}
+
+// First come, first served. A plain mutex lets one busy reader keep retaking
+// the file, so a long gallery scan and a history import could starve each other.
+#[derive(Default)]
+struct Turns { next: Mutex<(u64, u64)>, ready: Condvar }
+struct Turn<'a>(&'a Turns);
+impl Turns {
+    fn wait(&self) -> Turn<'_> {
+        let mut state = self.next.lock().unwrap_or_else(|error| error.into_inner());
+        let ticket = state.0;
+        state.0 += 1;
+        while state.1 != ticket {
+            state = self.ready.wait(state).unwrap_or_else(|error| error.into_inner());
+        }
+        Turn(self)
+    }
+}
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.next.lock().unwrap_or_else(|error| error.into_inner()).1 += 1;
+        self.0.ready.notify_all();
+    }
+}
+
 pub(crate) struct VerifiedSource {
+    origin: Option<Origin>,
+    turns: Turns,
     // The cloned ZIP reader shares the same seek position as the verified
     // file. Both live under this lock and expire with this source token.
     file: Mutex<MediaFile>,
@@ -233,6 +263,28 @@ pub(crate) struct VerifiedSource {
 }
 
 pub(crate) type MediaZip = zip::ZipArchive<zip_input::ZipInput<File>>;
+
+/// Reads a live connection from another job. It never holds the file between
+/// reads, keeps its own position and cannot keep a closed source open.
+pub(crate) struct SharedRead { source: Weak<VerifiedSource>, position: u64 }
+pub(crate) type SharedInput = zip_input::ZipInput<SharedRead>;
+
+impl Read for SharedRead {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let source = self.source.upgrade().ok_or_else(|| std::io::Error::other("Source closed"))?;
+        let count = source.read_video_at(self.position, out)?;
+        self.position += count as u64;
+        Ok(count)
+    }
+}
+impl Seek for SharedRead {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        // ZipInput only seeks to absolute offsets.
+        let SeekFrom::Start(at) = to else { return Err(std::io::ErrorKind::Unsupported.into()) };
+        self.position = at;
+        Ok(at)
+    }
+}
 
 fn retain_small(file: &File, zip: MediaZip) -> Option<MediaZip> {
     let keep = reusable_directory(zip.len(), zip.central_directory_start(), file.metadata().ok()?.len());
@@ -355,10 +407,17 @@ impl VerifiedSource {
     // The ZIP reader and this handle share a cursor. Keep individual disk
     // reads short and release the lock before inflating or returning a range.
     pub(crate) fn read_video_at(&self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
-        let mut file = self.file.lock().map_err(|_| std::io::Error::other("Source unavailable"))?;
-        self.check().map_err(std::io::Error::other)?;
-        file.file.seek(SeekFrom::Start(offset))?;
-        file.file.read(out)
+        self.with_file(|state| {
+            state.file.seek(SeekFrom::Start(offset))?;
+            state.file.read(out)
+        }).map_err(std::io::Error::other)?
+    }
+
+    fn with_file<T>(&self, read: impl FnOnce(&mut MediaFile) -> T) -> Result<T, String> {
+        let _turn = self.turns.wait();
+        let mut file = self.file.lock().map_err(|_| "Source session unavailable.")?;
+        self.check()?;
+        Ok(read(&mut file))
     }
 
     // Serialize seeks on this handle only. Close never waits on decompression.
@@ -422,9 +481,7 @@ impl VerifiedSource {
     ) -> Result<T, String> {
         let source = Arc::clone(self);
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let mut file = source.file.lock().map_err(|_| "Source session unavailable.")?;
-            source.check()?;
-            read(&mut file)
+            source.with_file(read)?
         }).await.map_err(|_| "Reading the verified ZIP was interrupted.")?;
         self.check()?;
         result
@@ -454,11 +511,11 @@ impl MediaSources {
 
     #[cfg(any(test, feature = "native-ai-host"))]
     pub(crate) fn register(&self, file: File, generation: usize) -> Result<String, String> {
-        self.register_media(file, None, None, generation)
+        self.register_media(file, None, None, None, generation)
     }
 
     fn register_media(
-        &self, file: File, directory: Option<MediaZip>, gallery_index: Option<crate::media::ReopenIndex>,
+        &self, file: File, origin: Option<Origin>, directory: Option<MediaZip>, gallery_index: Option<crate::media::ReopenIndex>,
         generation: usize,
     ) -> Result<String, String> {
         let mut active = self.active.lock().map_err(|_| "Source session unavailable.")?;
@@ -470,7 +527,7 @@ impl MediaSources {
         }
         let token = uuid::Uuid::new_v4().to_string();
         active.insert(token.clone(), Arc::new(VerifiedSource {
-            gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {gallery_index, motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
+            origin, turns: Turns::default(), gallery: Mutex::new(None), video: Mutex::new(None), file: Mutex::new(MediaFile {gallery_index, motion: Default::default(), thumbnails: Default::default(), file, directory}), closed: AtomicBool::new(false),
         }));
         Ok(token)
     }
@@ -479,6 +536,21 @@ impl MediaSources {
         self.active.lock().ok()?.values().find_map(|source| {
             let current = source.video.lock().ok()?;
             current.as_ref().filter(|s| s.id == id).cloned()
+        })
+    }
+
+    /// A live connection to exactly this path and fingerprint. The whole file
+    /// was hashed on the handle it still holds, and Windows has refused writes
+    /// and deletion since. Anything else must be opened and hashed again.
+    #[cfg(windows)]
+    pub(crate) fn verified_input(&self, path: &str, sha256: &str) -> Option<(SharedInput, Weak<VerifiedSource>)> {
+        let active = self.active.lock().ok()?;
+        active.values().find_map(|source| {
+            let origin = source.origin.as_ref()?;
+            if origin.path != path || origin.sha256 != sha256 || source.check().is_err() { return None; }
+            let weak = Arc::downgrade(source);
+            let input = SharedRead { source: weak.clone(), position: 0 };
+            Some((SharedInput::new(input, origin.length), weak))
         })
     }
 
@@ -503,17 +575,39 @@ pub(crate) fn open_verified_zip(file: &mut File) -> Result<MediaZip, String> {
     MediaZip::new(zip_input::ZipInput::new(reader, length)).map_err(|_| "The original ZIP is damaged or unsupported.".into())
 }
 
-#[tauri::command]
-pub async fn open_media_source(
-    path: String, expected: String, sources: State<'_, MediaSources>,
+// A cancelled job never registers, even when the blocked open finishes later.
+pub(crate) fn connect_source(
+    sources: &MediaSources, generation: usize, mut job: Option<crate::import_job::Reporter>,
+    path: &str, expected: &str,
 ) -> Result<String, String> {
     if expected.len() != 64 || !expected.bytes().all(|x| x.is_ascii_hexdigit()) {
         return Err("Re-import this workspace to verify its original ZIP.".into());
     }
+    let (file, directory) = verified_media(path, expected, |done, total| {
+        job.as_mut().map_or(Ok(()), |job| job.report("verify", done, total))
+    })?;
+    if let Some(job) = &job { job.check()?; }
+    let origin = Origin::of(path, expected, &file)?;
+    sources.register_media(file, Some(origin), directory, None, generation)
+}
+
+#[tauri::command]
+pub async fn open_media_source(
+    path: String, expected: String, job_id: Option<String>, webview: tauri::Webview,
+    progress: Option<tauri::ipc::JavaScriptChannelId>,
+    imports: State<'_, crate::import_job::Imports>, sources: State<'_, MediaSources>,
+) -> Result<String, String> {
     let generation = sources.generation();
-    let (file, directory) = tauri::async_runtime::spawn_blocking(move || verified_media(&path, &expected))
-        .await.map_err(|_| "Source verification interrupted.")??;
-    sources.register_media(file, directory, None, generation)
+    let channel = progress.map(|p| p.channel_on(webview));
+    let job = match &job_id {
+        Some(id) => Some(imports.start(id, channel)?),
+        None => None,
+    };
+    let sources = sources.inner().clone();
+    let result = tauri::async_runtime::spawn_blocking(move ||
+        connect_source(&sources, generation, job, &path, &expected)).await;
+    if let Some(id) = &job_id { imports.stop(Some(id)); }
+    result.map_err(|_| "Source verification interrupted.")?
 }
 
 #[tauri::command]
@@ -666,9 +760,99 @@ pub async fn load_face_model(
     .map_err(|_| "Model loading interrupted.")?
 }
 
+/// The import command without its webview.
+#[cfg(test)]
+pub(crate) fn import_for_test(
+    sources: &MediaSources, jobs: &crate::import_job::Imports, path: &str,
+) -> Result<String, String> {
+    let generation = sources.generation();
+    let id = jobs.reserve()?;
+    let result = import_source(path, jobs.start(&id, None)?);
+    jobs.stop(Some(&id));
+    let (_, file, origin, directory, gallery_index) = result?;
+    sources.register_media(file, Some(origin), directory, gallery_index, generation)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::import_job::Imports;
+
+    #[test]
+    fn import_and_reconnect_each_open_the_archive_once() {
+        let path = fixture("[]");
+        let name = path.to_str().unwrap();
+        let expected = hash(&mut File::open(&path).unwrap()).unwrap();
+        let sources = MediaSources::default();
+        let imported = import_for_test(&sources, &Imports::default(), name).unwrap();
+        assert_eq!(probe::opens(name), 1);
+        let first_use = |token: &str| {
+            let source = sources.source(token).unwrap();
+            let _gallery = source.begin_gallery().unwrap();
+            tauri::async_runtime::block_on(source.read_directory(|zip| Ok(zip.len()))).unwrap();
+            tauri::async_runtime::block_on(source.read(|file| open_verified_zip(file).map(|zip| zip.len()))).unwrap();
+            source.read_video_at(0, &mut [0; 4]).unwrap();
+        };
+        first_use(&imported);
+        assert_eq!(probe::opens(name), 1);
+        let reconnected = connect_source(&sources, sources.generation(), None, name, &expected).unwrap();
+        first_use(&reconnected);
+        assert_eq!(probe::opens(name), 2);
+        sources.reset();
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn cancelling_a_slow_open_frees_the_job_and_discards_the_late_result() {
+        let path = fixture("[]");
+        let name = path.to_str().unwrap();
+        let expected = hash(&mut File::open(&path).unwrap()).unwrap();
+        for reconnect in [false, true] {
+            let (sources, jobs) = (MediaSources::default(), Imports::default());
+            let (started, resume) = probe::hold_next(name);
+            std::thread::scope(|scope| {
+                let resume = resume; // Dropped on a failed assertion, so the worker always ends.
+                let id = jobs.reserve().unwrap();
+                let job = jobs.start(&id, None).unwrap();
+                let worker = scope.spawn(|| if reconnect {
+                    connect_source(&sources, sources.generation(), Some(job), name, &expected).err()
+                } else {
+                    import_source(name, job).err()
+                });
+                started.recv_timeout(probe::LIMIT).unwrap();
+                jobs.stop(Some(&id));
+                // The open is still blocked, yet the next job can already begin.
+                let next = jobs.reserve().unwrap();
+                resume.send(()).unwrap();
+                assert_eq!(worker.join().unwrap().unwrap(), "Import cancelled.");
+                assert!(jobs.start(&next, None).is_ok(), "a late job must not disturb the next one");
+            });
+            assert!(sources.active.lock().unwrap().is_empty());
+            assert!(OpenOptions::new().write(true).open(&path).is_ok());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn source_turns_are_served_in_arrival_order() {
+        let turns = Turns::default();
+        let order = Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            let first = turns.wait();
+            for i in 0..4 {
+                let (turns, order) = (&turns, &order);
+                scope.spawn(move || {
+                    let _turn = turns.wait();
+                    order.lock().unwrap().push(i);
+                });
+                while turns.next.lock().unwrap().0 != i + 2 { std::thread::yield_now(); }
+            }
+            assert!(order.lock().unwrap().is_empty());
+            drop(first);
+        });
+        assert_eq!(order.into_inner().unwrap(), [0, 1, 2, 3]);
+    }
+
     #[test]
     fn verification_reads_explicit_ranges_even_if_the_shared_cursor_moves() {
         let data: Vec<u8> = (0..2_100_007).map(|i| (i % 251) as u8).collect();
@@ -886,7 +1070,7 @@ mod tests {
         assert_eq!(result.unwrap_err(), "cancelled");
         let expected = hash(&mut file).unwrap();
         drop(file);
-        let (bound, directory) = verified_media(path.to_str().unwrap(), &expected).unwrap();
+        let (bound, directory) = verified_media(path.to_str().unwrap(), &expected, |_, _| Ok(())).unwrap();
         let mut zip = directory.unwrap();
         let report = crate::archive::scan_zip_checked(&mut zip, "synthetic.zip".into(), |_, _| Ok(())).unwrap();
         assert_eq!(serde_json::to_value(report).unwrap()["totalFiles"], 1);

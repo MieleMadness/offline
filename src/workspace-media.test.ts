@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
-import { WorkspaceMedia } from "./workspace-media";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Channel } from "@tauri-apps/api/core";
+import { WorkspaceMedia, type ImportProgress } from "./workspace-media";
 import { WorkspaceOperations } from "./workspace-operations";
 import type { ImportedArchive } from "./social-model";
 
@@ -27,6 +28,10 @@ function setup() {
 }
 
 describe("media ownership in a single mounted workspace", () => {
+  // Channel registers its callback with the webview.
+  beforeAll(() => { vi.stubGlobal("window", { __TAURI_INTERNALS__: { transformCallback: () => 1 } }); });
+  afterAll(() => { vi.unstubAllGlobals(); });
+
   it("keeps the live connection during review and never saves the token in the preview", async () => {
     const { operations, call, media, closed } = setup();
     const op = operations.begin()!;
@@ -65,7 +70,8 @@ describe("media ownership in a single mounted workspace", () => {
     const op = operations.begin()!;
     call.mockResolvedValueOnce("live");
     await media.reconnect("renamed.zip", archive.sourceSha256, op);
-    expect(call).toHaveBeenCalledWith("open_media_source", { path: "renamed.zip", expected: archive.sourceSha256 });
+    expect(call).toHaveBeenCalledWith("open_media_source",
+      { path: "renamed.zip", expected: archive.sourceSha256, jobId: "job", progress: undefined });
     call.mockResolvedValueOnce({ archive, token: "review" });
     await media.stage("review.zip", op);
     operations.cancel();
@@ -96,6 +102,54 @@ describe("media ownership in a single mounted workspace", () => {
     expect(closed()).toEqual(["late"]);
     media.clear();
     expect(closed()).toEqual(["late", "live"]);
+  });
+
+  it.each(["import", "reconnect"])("shows a slow %s as opening and lets Cancel return before Windows does", async kind => {
+    const { operations, call, media, closed } = setup();
+    const op = operations.begin()!;
+    const updates: ImportProgress[] = [];
+    let opened!: (value: unknown) => void;
+    call.mockReturnValueOnce(new Promise(done => { opened = done; }));
+    const pending = kind === "import" ? media.stage("slow.zip", op, p => updates.push(p))
+      : media.reconnect("slow.zip", archive.sourceSha256, op, p => updates.push(p));
+    // No percentage while Windows blocks the open: nothing has been read yet.
+    expect(updates).toEqual([kind === "import" ? { stage: "open" } : { stage: "open", connect: true }]);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    operations.cancel();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(call).toHaveBeenCalledWith("cancel_import", { jobId: "job" });
+    expect(closed()).toEqual([]);
+    // The user can start again while the first open is still blocked.
+    const retry = operations.begin()!;
+    call.mockResolvedValueOnce("second");
+    expect(await media.reconnect("other.zip", archive.sourceSha256, retry)).toBe("second");
+    opened(kind === "import" ? { archive, token: "late" } : "late");
+    await vi.waitFor(() => expect(closed()).toEqual(["late"]));
+    expect(() => media.accept()).toThrow();
+    media.clear();
+    expect(closed()).toEqual(["late", "second"]);
+  });
+
+  it("ignores a late failure and reports native progress for a reconnect", async () => {
+    const { operations, call, media } = setup();
+    const updates: ImportProgress[] = [];
+    let fail!: (error: unknown) => void;
+    let progress!: Channel<ImportProgress>;
+    call.mockImplementationOnce((_command, args) => {
+      progress = args.progress;
+      return new Promise((_done, reject) => { fail = reject; });
+    });
+    const pending = media.reconnect("slow.zip", archive.sourceSha256, operations.begin()!, p => updates.push(p));
+    await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    progress.onmessage({ stage: "verify", percent: 40 });
+    progress.onmessage({ stage: "organize", percent: 0 });
+    operations.cancel();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    progress.onmessage({ stage: "verify", percent: 90 });
+    fail("Import cancelled."); // Vitest fails the run on an unhandled rejection.
+    await new Promise(done => setTimeout(done, 0));
+    expect(updates).toEqual([{ stage: "open", connect: true },
+      { stage: "verify", percent: 40, connect: true }, { stage: "organize", connect: true }]);
   });
 
   it.each(["import", "reconnect"])("closes a late %s after switching profiles", async kind => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { historyImportError } from "./history-run";
 import { createNativeHistoryReader, type HistorySourceInvoke, type NativeHistoryRequest } from "./history-source";
 
 const request: NativeHistoryRequest = {path: "C:/fictional.zip", owner: "fictional-owner",
@@ -59,6 +60,28 @@ describe("native history source transport", () => {
     expect(calls.at(-1)!.command).toBe("cancel_history_source"); finish(null);
     await expect(pending).rejects.toMatchObject({name: "AbortError"});
     expect(calls.some(item => item.command === "read_history_source")).toBe(false);
+  });
+
+  it.each(["open_history_source", "read_history_source"])("returns from a cancelled %s that Windows is still blocking", async blocked => {
+    const token = crypto.randomUUID(); let fail!: (value: unknown) => void, started!: () => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const {call, calls} = mock(async command => {
+      if (command === "reserve_history_source") return token;
+      if (command === blocked) { started(); return new Promise((_resolve, reject) => { fail = reject; }); }
+      return null;
+    });
+    const controller = new AbortController(), reader = createNativeHistoryReader(controller.signal, call);
+    const pending = reader(request); await waiting; controller.abort();
+    // The native call never settles before these assertions.
+    await expect(pending).rejects.toMatchObject({name: "AbortError"}); await reader.close!();
+    expect(calls.filter(item => item.command === "cancel_history_source")).toHaveLength(1);
+    fail("The history source session was cancelled."); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(calls.at(-1)!.command).toBe("cancel_history_source");
+  });
+
+  it("explains a lost connection and a source that is still closing", () => {
+    expect(historyImportError("The ZIP connection closed during this import. Choose the original ZIP again.")).toMatch(/connection closed.*Saved batches are intact/);
+    expect(historyImportError("Close another history source before opening one.")).toMatch(/still closing/);
   });
 
   it("does not return a late batch after cancellation", async () => {
