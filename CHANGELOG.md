@@ -1,5 +1,176 @@
 # Changelog
 
+## Unreleased · Native photo search
+
+- Reuse verified results across desktop, individual and background requests for the same archive. Keep recently matched photos when a batch changes.
+- Interrupt active recognition when an individual or background photo ticket is cancelled.
+
+## Unreleased · Recognition CPU measurements
+
+- Added optional limits for CPU use during vision and total recognition, along with total recognition time and CPU time.
+- Measured throughput of synthetic background tasks across each desktop test. Search scheduling stays unchanged.
+
+## Unreleased · CPU vision under load
+
+- Reduced waiting for matrix multiplication and attention during explicit desktop searches on eligible Windows systems. The optional worker uses its existing four-thread vision pool. In local tests, searches finished faster and took less CPU time, with higher CPU utilization during processing.
+- Added batch vision timing limits and per-image helper counts to the synthetic desktop report.
+
+## Unreleased · Per-image CPU recognition
+
+- Shortened the final image calculation in local tests under CPU load by temporarily adjusting the optional Windows worker’s priority. The change applies on mains power with energy saver off and at least 12 available logical processors.
+- Added per-photo stage timings and an optional limit on the slowest recognition to the synthetic desktop test.
+
+## Unreleased · CPU model loading
+
+- The optional native worker now reuses the verified graph and constant bytes during streamed CPU setup, avoiding four file opens per load.
+- The synthetic desktop check validates how many bytes the loader copies and accepts optional verification limits across startup and restarts.
+
+## Unreleased · Model verification under contention
+
+- Stop acquiring the ZIP registry lock before and after every model read. Preserve cancellation, revocation and all model integrity checks.
+- Pin shared library 0.1.21 and attribute verification delays to host callbacks, path checks, opening files, tokenizer capture, closing and residual work. Older timing reports remain readable.
+
+## Unreleased · Desktop verification under CPU load
+
+- Run ZIP interruption, source switching, seven consecutive restarts and full reference comparisons in one CPU check. Report startup, memory and cancellation timings with optional resource limits.
+- Time out stalled measurement processes, check that every restart finished and track gaps between memory samples.
+
+## Unreleased · Native ZIP search cancellation
+
+- Stop a pending photo read during ZIP directory parsing and extraction. Keep cancellation separate from unreadable images and let the next request reuse the verified handle.
+- Pin shared library 0.1.20 for diagnostic verification timings. Add reproducible archive and inference cancellation modes to the Windows measurement script.
+
+## Unreleased · CPU tokenizer initialization
+
+- Pin shared library 0.1.19. Parse merge pairs directly from the verified tokenizer bytes and release the input before building the lookup tables. Report median and slowest tokenizer initialization in the Windows comparison script.
+
+## Unreleased · CPU vision graph initialization
+
+- Pin shared library 0.1.18. Load 65 vision constants together and share one external range across 113 projections. Report median, sample standard deviation and slowest vision graph startup in the Windows comparison script.
+
+## Unreleased · CPU text graph initialization
+
+- Pin shared library 0.1.17. Reduce the number of external tensors the text model opens at startup. Report median, standard deviation and slowest text graph initialization in the Windows benchmark reader.
+
+## Unreleased · CPU model startup
+
+- Pin the shared 0.1.16 loader. It reads the verified BPE tokenizer directly, reducing temporary allocations and startup CPU time. Add an isolated startup test and separate CPU, memory and component timings to the Windows comparison tools.
+
+## Unreleased · First CPU search under load
+
+- Pin private library 0.1.15. Compare larger dynamic work blocks in four-thread CPU vision. Report startup, whole-search and recognition variability separately in the local benchmark reader.
+
+## Unreleased · CPU recognition measurements
+
+- Pin private engine 0.1.14. Add a test-only option to reuse temporary memory within one CPU vision call. Keep the existing launcher policy. Compare timing variation across repeated first searches and identical photos with a local log reader.
+
+## Unreleased · CPU search startup
+
+- Pin private engine 0.1.12. Overlap verified CPU setup on eligible four-thread desktop searches. Preserve the original thread policy during recognition, model admission and idle release. Add cumulative load timings to native search tests.
+
+## Unreleased · CPU-only photo recognition
+
+- Pin private native library 0.1.11. Reduce peak CPU working memory in the optional desktop worker and report recognition CPU seconds and average active logical processors in the Windows sampler.
+
+## Unreleased · CPU use during photo search
+
+- Pin shared library 0.1.10 in the optional native adapter. Decode compressed weights on demand for CPU photo and query processing. Keep the existing priority, archive checks and idle cleanup. The measurement script now supports `-CpuOnly` without graphics counters.
+
+## Unreleased · Search under CPU contention
+
+- Keep the inherited Windows priority for explicit desktop photo searches. Restore normal scheduling after lower-priority background jobs. Add optional competing CPU work to the Windows memory test.
+
+## Unreleased · Memory after photo search
+
+- On Windows, the optional native launcher asks the default heap to return unused pages after unloading a search model. Add separate immediate and delayed memory readings to the synthetic CPU and GPU tests.
+
+## Unreleased · GPU image recognition transfers
+
+- Pin private library 0.1.8 in the optional test adapter. Add four-session memory measurements, handle stops that land after vision completes and check cancellation during the final image calculation. The launcher continues to use CPU.
+
+## Unreleased · Graphics memory during image recognition
+
+- Pin the test adapter to private library 0.1.7. Compare graphics and process memory for one photo batch or repeated archive switches with the new Windows measurement script. The normal launcher keeps its CPU settings.
+
+## Unreleased · Graphics processor comparison for image recognition
+
+- Add Windows test coverage for the private 0.1.6 image encoder. Measure first searches, CPU use, memory, ranking, interruption and restart with synthetic photos. Keep the desktop launcher on CPU.
+
+## Unreleased · Active CPU use in desktop photo search
+
+- Use three threads for text when the optional worker uses four for vision. Keep smaller configurations unchanged. Look for ready search results at 450 ms in addition to the existing early checks.
+
+## Unreleased · Less padding in photo search
+
+- Skip trailing padding in the optional desktop model while keeping all real image patches. The eight-photo test removed 7.3% of input positions. CPU savings depend on image shape and machine load.
+
+## Unreleased · Faster processing of distinct photos
+
+- The optional Windows desktop photo search can use four CPU threads when at least 12 logical processors are available and the PC is plugged in with energy saver off. It checks again whenever the model reloads. This reduces search time at the cost of additional CPU work.
+
+## Unreleased · Stop during ZIP scanning
+
+- Let Stop cancel the initial ZIP scan in the optional desktop launcher. Skip opening unrelated files when selecting photo candidates.
+
+## Unreleased · First photo search
+
+- Skip repeated image analysis for files with identical oriented pixels and dimensions, even when their metadata differs. Keep every file in the results.
+- Read large ZIP directories in blocks during optional desktop photo searches.
+
+## Unreleased · Desktop photo search performance
+
+- Reduce memory held between searches in the optional desktop launcher. Use two CPU threads for photo inference when at least eight logical processors are available, with a single-thread fallback.
+
+## Unreleased · Faster photo search restarts
+
+- Interrupt a running model calculation when you stop a search, change archives or close the active source in the optional desktop launcher. A delayed Stop for an older search leaves the new search running.
+
+## Unreleased · Native search cancellation
+
+- Send Stop during a pending progress request and ignore late results or errors from that request.
+
+## Unreleased · Desktop search memory
+
+- Release the optional desktop model and in-memory image cache after five idle minutes. Keep an open archive connected and reload on demand.
+
+## Unreleased · Desktop photo comparison
+
+- Compare the selected photos sequentially on the worker without a round trip to the interface between images. Reduce progress checks during long operations and interrupt the wait on Stop or a change of archive.
+
+## Unreleased · Desktop photo search
+
+- Reuse up to eight successful image embeddings for repeated searches and duplicate photos in the same active archive. A source change discards the cache.
+
+## Unreleased · Desktop photo comparison
+
+- Add a separate native launcher for local photo search with the pinned model. Keep the standard provider selection and saved text indexes intact.
+- Show progress, stop and retry controls. Clear stale results on archive changes and put search results above model pack inspection.
+- Run the dedicated Windows photo thread below normal priority when available. Keep one worker through source changes and release model memory after the active archive closes.
+
+## Unreleased · Archive image reads
+
+- Validate photo dimensions directly on the JPEG or PNG bytes from the archive. The native worker skips one Base64 encoding and two decodings per photo. Desktop previews and desktop AI still receive the same MIME type and Base64 content.
+
+## Unreleased · Switching photo archives
+
+- Reuse a loaded CPU model when switching registered archives in one worker. Cancel existing tickets, reject old members and release the model when the active source closes.
+
+## Unreleased · Photo archive comparisons
+
+- Compare decoded pixels and all image and query vector components with Open Photo for three generated images. This developer test leaves the desktop search engine and existing indexes unchanged.
+
+## Unreleased · Native photo worker
+
+- Let one pending search use the existing CPU session between background decoding and image analysis. Keep the decoded photo, cancellation and source ownership intact.
+- Prioritize direct queries and photos over queued background photos in the opt-in adapter. Report displaced work to the caller.
+- Switch registered sources on one thread, reclaim cancelled queue slots and compare a generated 24 MP archive photo with Open Photo.
+
+- Run the opt-in photo adapter on a dedicated thread. Reject excess work, validate query limits before loading, and invalidate pending results when a ticket, source or worker is dropped or closed.
+
+## Local engineering verification
+
+- Add a separate, opt-in native photo search adapter for generated cross-app checks. The standard backend and saved indexes are unchanged. See [adapter scope](docs/NATIVE_PHOTO_ADAPTER.md).
+
 ## v0.79.0 · Import time and Windows file opening (unreleased)
 
 - Collect preview document positions during inventory and reuse normalized names. Keep directory validation, cancellation, preview limits and saved history order intact.

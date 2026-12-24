@@ -80,6 +80,35 @@ fn validate_photo_page(offset: usize, limit: usize, query: &str) -> Result<(), S
 fn scan_photo_members<R: Read + Seek>(
     zip: &mut ZipArchive<R>, ranges: bool, mut check: impl FnMut() -> Result<(), String>, mut visit: impl FnMut(&str, u64, usize, Option<PhotoRange>, u64),
 ) -> Result<(), String> {
+    scan_members(zip, ranges, |index, _| {
+        if index % 512 == 0 { check()?; }
+        Ok(true)
+    }, |name, size, index, location, header| {
+        visit(name, size, index, location, header);
+        true
+    })
+}
+
+/// A native search can reject unrelated names from the central directory
+/// before building a reader for each entry. All previewable names still go
+/// through the same path, duplicate, index and size checks as the gallery.
+pub(crate) fn scan_search_photos<R: Read + Seek>(
+    mut zip: ZipArchive<R>, stopped: impl Fn() -> bool,
+    mut visit: impl FnMut(&str, u64, &'static str, usize) -> bool,
+) -> Result<(), String> {
+    scan_members(&mut zip, false, |_, name| {
+        if stopped() { return Err("Photo scan cancelled".into()); }
+        Ok(preview_extension(name).is_some())
+    }, |name, size, index, _, _| {
+        visit(name, size, preview_extension(name).expect("validated photo"), index)
+    })
+}
+
+// `include` runs before an entry is opened. `visit` returns false to stop.
+fn scan_members<R: Read + Seek>(
+    zip: &mut ZipArchive<R>, ranges: bool, mut include: impl FnMut(usize, &str) -> Result<bool, String>,
+    mut visit: impl FnMut(&str, u64, usize, Option<PhotoRange>, u64) -> bool,
+) -> Result<(), String> {
     if zip.len() > MAX_ZIP_ENTRIES {
         return Err("The ZIP exceeds the supported directory limit.".into());
     }
@@ -87,7 +116,8 @@ fn scan_photo_members<R: Read + Seek>(
     let end = zip.central_directory_start();
     let mut folders = photo_search::Folders::default();
     for index in 0..zip.len() {
-        if index % 512 == 0 { check()?; }
+        let name = zip.name_for_index(index).ok_or("The ZIP has unreadable media metadata.")?;
+        if !include(index, name)? { continue; }
         // Directory metadata only: no images are decompressed by this command.
         let item = crate::archive::checked_metadata(zip, index)
             .map_err(|_| "The ZIP contains unreadable media metadata.".to_string())?;
@@ -108,8 +138,9 @@ fn scan_photo_members<R: Read + Seek>(
         if zip.index_for_name(name) != Some(index) {
             return Err("The archive has ambiguous duplicate photo names.".into());
         }
-        if size <= image_limit(name) {
-            visit(name, size, index, photo_range::eligible(zip, name, location, stems.as_ref()), header);
+        if size <= image_limit(name)
+            && !visit(name, size, index, photo_range::eligible(zip, name, location, stems.as_ref()), header) {
+            break;
         }
     }
     Ok(())
@@ -678,10 +709,25 @@ fn safe_zip_member(name: &str) -> bool {
         && (!unicode || !name.chars().any(char::is_control))
 }
 
+// Validated original bytes for native inference. Only the desktop bridge
+// needs Base64, so the native adapter takes ownership of this buffer.
+pub(crate) struct ImageBytes {
+    mime: &'static str,
+    pub(crate) bytes: Vec<u8>,
+}
+
+impl ImageBytes {
+    fn into_response(self) -> ArchiveImage {
+        ArchiveImage { mime: self.mime, data: STANDARD.encode(self.bytes), motion: None, asset_match: None, hdr: None }
+    }
+}
+
+#[cfg(test)]
 fn read_image<R: Read + Seek>(mut zip: ZipArchive<R>, path: &str, preferred_index: Option<usize>) -> Result<ArchiveImage, String> {
     read_from_directory(&mut zip, path, preferred_index)
 }
 
+#[cfg(test)]
 fn read_from_directory<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
@@ -692,6 +738,23 @@ pub(crate) fn read_preview<R: Read + Seek>(
     zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>, thumbnail: bool,
     motion_index: Option<&mut live_photo::MotionIndex>,
 ) -> Result<ArchiveImage, String> {
+    let bytes = read_member_bytes(zip, path, preferred_index, None)?;
+    let asset = if motion_index.is_some() && (heic::is_heic(path) || supported_mime(path,&bytes)==Some("image/jpeg")) {
+        live_photo::photo_id(&bytes)
+    } else { None };
+    let motion = match (motion_index, asset) {
+        (Some(lookup), Some(id)) => lookup.find(zip, id),
+        (Some(_), None) => motion_candidate(zip, path),
+        _ => None,
+    };
+    let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
+    finish_preview(path, bytes, thumbnail, motion, asset_match)
+}
+
+// Identity, path and size checks shared by previews and native inference.
+fn read_member_bytes<R: Read + Seek>(
+    zip: &mut ZipArchive<R>, path: &str, preferred_index: Option<usize>, stopped: Option<&dyn Fn() -> bool>,
+) -> Result<Vec<u8>, String> {
     if zip.len() > MAX_ZIP_ENTRIES { return Err("The ZIP exceeds the supported directory limit.".into()); }
     if !safe_zip_member(path) { return Err("Invalid image reference in archive.".into()); }
     let limit = image_limit(path);
@@ -736,23 +799,16 @@ pub(crate) fn read_preview<R: Read + Seek>(
     let mut entry = zip.by_index(index).map_err(|_| "The image could not be opened.".to_string())?;
     if entry.size() > limit { return Err(too_large.into()); }
     let mut bytes = Vec::with_capacity(entry.size() as usize);
-    entry.by_ref().take(limit + 1).read_to_end(&mut bytes)
-        .map_err(|_| "The archived image could not be read.".to_string())?;
+    let mut limited = entry.by_ref().take(limit + 1);
+    match stopped {
+        Some(stop) => crate::desktop_photos::reader::read_member(limited, stop, &mut bytes),
+        None => limited.read_to_end(&mut bytes),
+    }.map_err(|_| "The archived image could not be read.".to_string())?;
     if bytes.len() as u64 > limit { return Err(too_large.into()); }
     if bytes.len() as u64 != entry.size() {
         return Err("Incomplete image data.".into());
     }
-    drop(entry);
-    let asset = if motion_index.is_some() && (heic::is_heic(path) || supported_mime(path,&bytes)==Some("image/jpeg")) {
-        live_photo::photo_id(&bytes)
-    } else { None };
-    let motion = match (motion_index, asset) {
-        (Some(lookup), Some(id)) => lookup.find(zip, id),
-        (Some(_), None) => motion_candidate(zip, path),
-        _ => None,
-    };
-    let asset_match = (asset.is_some() && motion.is_some()).then_some(true);
-    finish_preview(path, bytes, thumbnail, motion, asset_match)
+    Ok(bytes)
 }
 
 impl GallerySession {
@@ -778,6 +834,21 @@ impl GallerySession {
     }
 }
 
+const UNSUPPORTED_IMAGE: &str = "This file is not a supported JPEG, PNG, GIF or WebP image.";
+
+// A small compressed image can still expand to an enormous pixel buffer.
+// Apply the existing inference limit before *any* browser or native decode.
+fn checked_dimensions(bytes: &[u8]) -> Result<imagesize::ImageSize, String> {
+    let dimensions = imagesize::blob_size(bytes)
+        .map_err(|_| "This image header is damaged or unsupported.")?;
+    if dimensions.width == 0 || dimensions.height == 0
+        || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
+    {
+        return Err("This image is above the 25-megapixel safety limit.".into());
+    }
+    Ok(dimensions)
+}
+
 fn finish_preview(path: &str, mut bytes: Vec<u8>, thumbnail: bool, motion: Option<String>, asset_match: Option<bool>) -> Result<ArchiveImage, String> {
     let mut hdr = None;
     let mime = if heic::is_heic(path) {
@@ -787,18 +858,8 @@ fn finish_preview(path: &str, mut bytes: Vec<u8>, thumbnail: bool, motion: Optio
         supported_mime("preview.jpg", &bytes)
     } else {
         supported_mime(path, &bytes)
-    }.ok_or(
-        "This file is not a supported JPEG, PNG, GIF or WebP image."
-    )?;
-    // A small compressed image can still expand to an enormous pixel buffer.
-    // Apply the existing inference limit before *any* browser decode.
-    let dimensions = imagesize::blob_size(&bytes)
-        .map_err(|_| "This image header is damaged or unsupported.")?;
-    if dimensions.width == 0 || dimensions.height == 0
-        || dimensions.width.saturating_mul(dimensions.height) > 25_000_000
-    {
-        return Err("This image is above the 25-megapixel safety limit.".into());
-    }
+    }.ok_or(UNSUPPORTED_IMAGE)?;
+    let dimensions = checked_dimensions(&bytes)?;
     // Keep full-size JPEGs out of the renderer during fast scrolling.
     // A codec failure falls back to the validated browser path.
     #[cfg(windows)]
@@ -833,14 +894,28 @@ pub async fn read_archive_image(
 pub(crate) fn read_ai_image<R: Read + Seek>(
     zip: ZipArchive<R>, path: &str, index: Option<usize>,
 ) -> Result<ArchiveImage, String> {
+    read_ai_image_bytes(zip, path, index).map(ImageBytes::into_response)
+}
+
+pub(crate) fn read_ai_image_bytes<R: Read + Seek>(
+    zip: ZipArchive<R>, path: &str, index: Option<usize>,
+) -> Result<ImageBytes, String> {
+    read_ai_image_bytes_checked(zip, path, index, None)
+}
+
+pub(crate) fn read_ai_image_bytes_checked<R: Read + Seek>(
+    mut zip: ZipArchive<R>, path: &str, index: Option<usize>, stopped: Option<&dyn Fn() -> bool>,
+) -> Result<ImageBytes, String> {
     if heic::is_heic(path) {
         return Err("AI similarity supports JPEG and PNG images only.".into());
     }
-    let image = read_image(zip, path, index)?;
-    if !matches!(image.mime, "image/jpeg" | "image/png") {
+    let bytes = read_member_bytes(&mut zip, path, index, stopped)?;
+    let mime = supported_mime(path, &bytes).ok_or(UNSUPPORTED_IMAGE)?;
+    if !matches!(mime, "image/jpeg" | "image/png") {
         return Err("AI similarity supports JPEG and PNG images only.".into());
     }
-    Ok(image)
+    checked_dimensions(&bytes)?;
+    Ok(ImageBytes { mime, bytes })
 }
 
 #[tauri::command]
@@ -886,10 +961,78 @@ mod tests {
         assert!(read_image(broken, "photo.png", None).is_err());
     }
 
+    fn synthetic_png() -> Vec<u8> {
+        STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==").unwrap()
+    }
+
+    #[test]
+    #[ignore = "local timing of archive reads and AI input validation only"]
+    fn large_ai_image_read_profile() {
+        // Padding exercises the 4 MiB input limit without creating a large bitmap.
+        let mut png = synthetic_png();
+        png.resize(MAX_IMAGE_BYTES as usize, 0);
+        let path = "photos/padded.png";
+        let zip = fixture(&[(path, &png)]);
+        for previous in [true, false] {
+            let mut elapsed = std::time::Duration::ZERO;
+            for _ in 0..10 {
+                let archive = zip.clone();
+                let start = std::time::Instant::now();
+                let bytes = if previous {
+                    let image = read_image(archive, path, Some(0)).unwrap();
+                    let decoded = STANDARD.decode(&image.data).unwrap();
+                    imagesize::blob_size(&decoded).unwrap();
+                    drop(decoded);
+                    STANDARD.decode(image.data).unwrap()
+                } else {
+                    read_ai_image_bytes(archive, path, Some(0)).unwrap().bytes
+                };
+                elapsed += start.elapsed();
+                assert_eq!(bytes, png);
+            }
+            println!("previous={previous} mean={:?}", elapsed / 10);
+        }
+    }
+
+    #[test]
+    fn native_scan_preserves_gallery_indices_and_checks_every_candidate() {
+        let files = fixture(&[
+            ("notes/entry.txt", b"text"), ("photos/a.JPEG", PNG),
+            ("more.json", b"{}"), ("photos/b.PnG", PNG), ("photos/c.gif", PNG),
+        ]);
+        let mut found = Vec::new();
+        scan_search_photos(files.clone(), || false, |path, size, kind, index| {
+            found.push((path.to_owned(), size, kind, index));
+            true
+        }).unwrap();
+        let mut gallery = Vec::new();
+        scan_photo_members(&mut files.clone(), false, || Ok(()), |path, size, index, _, _| {
+            gallery.push((path.to_owned(), size, preview_extension(path).unwrap(), index));
+        }).unwrap();
+        assert_eq!(found, gallery);
+        assert_eq!(found.iter().map(|entry| entry.3).collect::<Vec<_>>(), [1, 3, 4]);
+        assert!(scan_search_photos(files, || true, |_, _, _, _| panic!()).is_err());
+        let unsafe_name = fixture(&[("notes.txt", b"ok"), ("../hidden.jpg", PNG)]);
+        assert!(scan_search_photos(unsafe_name, || false, |_, _, _, _| panic!()).is_err());
+    }
+
+    #[test]
+    fn native_ai_and_desktop_keep_identical_compressed_image_bytes() {
+        let png = synthetic_png();
+        let path = "photos/synthetic.png";
+        let open = || fixture(&[(path, &png)]);
+        let native = read_ai_image_bytes(open(), path, Some(0)).unwrap();
+        assert_eq!(native.bytes, png);
+        for image in [read_image(open(), path, None).unwrap(), read_ai_image(open(), path, Some(0)).unwrap()] {
+            assert_eq!(image.mime, native.mime);
+            assert_eq!(image.data, STANDARD.encode(&png));
+        }
+    }
+
     #[test]
     fn ai_image_gate_rejects_animated_wrong_index_and_oversized_pixels() {
         // Completely synthetic 2x2 PNG with no family content.
-        let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg==").unwrap();
+        let png = synthetic_png();
         let gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff";
         let small = fixture(&[("photos/synthetic.png", &png), ("photos/animated.gif", gif)]);
         assert_eq!(read_ai_image(small, "photos/synthetic.png", Some(0)).unwrap().mime, "image/png");

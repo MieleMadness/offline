@@ -6,6 +6,7 @@ import type { ImportedArchive } from "../social-model";
 import OfflineModelPack from "./OfflineModelPack";
 import AiResultDetails, { type AiResultTarget } from "./AiResultDetails";
 import { detectEmbeddedBundle, embeddedModelRevision, embedWithBundledModel, type EmbeddedBundle } from "../embedded-ai";
+import { nativePhotosEnabled, searchNativePhotos } from "../native-photo-search";
 import { MAX_EMBEDDED_PHOTOS, searchBundledPhotos } from "../embedded-photo-search";
 import { fingerprint, searchIndex, textChunks, validIndex } from "../text-index";
 import { buildTextIndex, type SaveIndex } from "../text-checkpoints";
@@ -25,8 +26,13 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState<SearchStatus | null>(null);
   const [skippedPhotos, setSkippedPhotos] = useState(0);
+  const [photoProgress, setPhotoProgress] = useState<{ done: number; total: number } | null>(null);
+  const [nativePhotos, setNativePhotos] = useState(false);
+  const photoOwner = useRef<string | null>(null);
   const [embedded, setEmbedded] = useState<EmbeddedBundle | null>(null);
-  const photoIndex = embedded && archive.imageIndex?.modelRevision === embeddedModelRevision(embedded)
+  // Only the packaged model keeps resumable photo vectors.
+  const savesPhotos = !nativePhotos && !!embedded && !!archive.sourceSha256;
+  const photoIndex = savesPhotos && embedded && archive.imageIndex?.modelRevision === embeddedModelRevision(embedded)
     && archive.imageIndex.sourceSha256 === archive.sourceSha256 ? archive.imageIndex : undefined;
   const resumePhotos = photoIndex && photoIndex.slots.length < photoIndex.total;
   const prepared = useMemo(() => {
@@ -45,12 +51,23 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
   const alive = useRef(true);
   const pending = useRef(false);
   const cancelled = useRef(false);
+  const photoAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     alive.current = true;
     void checkModels();
-    return () => { alive.current = false; cancelled.current = true; };
+    return () => { alive.current = false; cancelled.current = true; photoAbort.current?.abort(); };
   }, []);
+
+  useEffect(() => {
+    if (photoOwner.current && photoOwner.current !== sourceZip) {
+      cancelled.current = true;
+      photoAbort.current?.abort();
+      photoOwner.current = null;
+      setResults([]);
+      setSkippedPhotos(0);
+    }
+  }, [sourceZip]);
 
   useEffect(() => { setSkippedPhotos(0); }, [query]);
 
@@ -58,18 +75,24 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
     if (pending.current) return false;
     pending.current = true;
     cancelled.current = false;
+    photoOwner.current = null;
+    setPhotoProgress(null);
     setBusy(message);
     setSkippedPhotos(0);
     setError("");
     return true;
   }
   function finish() {
+    photoAbort.current = null;
     pending.current = false;
-    if (alive.current) setBusy("");
+    if (alive.current) { setPhotoProgress(null); setBusy(""); }
   }
   function stopped() { return cancelled.current || !alive.current; }
 
   async function checkModels() {
+    const native = await nativePhotosEnabled().catch(() => false);
+    if (!alive.current) return;
+    setNativePhotos(native);
     try {
       const available = await detectEmbeddedBundle();
       if (!alive.current) return;
@@ -85,8 +108,12 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
       const value = await invoke<SearchStatus>("ai_search_status");
       if (alive.current) { setStatus(value); setError(""); }
     } catch {
-      if (alive.current) setError(
-        "The optional local AI runtime is unavailable. Keyword search still works.");
+      if (alive.current) {
+        if (native) {
+          setStatus({ textReady: false, imagesReady: true });
+          setError("");
+        } else setError("The optional local AI runtime is unavailable. Keyword search still works.");
+      }
     }
   }
 
@@ -154,15 +181,30 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
       if (images) {
         const token = sourceZip ?? await onConnect();
         if (!token || stopped()) return;
-        if (embedded) {
-          const save = createIndexWriter();
-          const comparison = await searchBundledPhotos(embedded, token, query, () => !alive.current, (done, total) => {
-            if (!stopped()) setBusy("Comparing local photos " + done + " of " + total + "…");
-          }, archive.sourceSha256 ? {
-            sourceSha256: archive.sourceSha256, index: archive.imageIndex,
-            pause: () => cancelled.current,
-            save: imageIndex => save({ ...archive, imageIndex }),
-          } : undefined);
+        photoOwner.current = token;
+        if (nativePhotos || embedded) {
+          const progress = (done: number, total: number) => {
+            if (!stopped()) {
+              setPhotoProgress({ done, total });
+              setBusy("Comparing local photos " + done + " of " + total + "…");
+            }
+          };
+          let comparison;
+          if (nativePhotos) {
+            setBusy("Comparing local photos…");
+            photoAbort.current = new AbortController();
+            comparison = await searchNativePhotos(token, query, stopped, progress, photoAbort.current.signal);
+          } else {
+            const save = createIndexWriter();
+            // Pausing saves the checked photos first. Without a source
+            // fingerprint there is nothing to resume, so it stops instead.
+            comparison = await searchBundledPhotos(embedded!, token, query,
+              archive.sourceSha256 ? () => !alive.current : stopped, progress, archive.sourceSha256 ? {
+                sourceSha256: archive.sourceSha256, index: archive.imageIndex,
+                pause: () => cancelled.current,
+                save: imageIndex => save({ ...archive, imageIndex }),
+              } : undefined);
+          }
           matches = comparison.matches;
           skipped = comparison.skipped;
         } else {
@@ -190,27 +232,19 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
         if (!matches.length) setError("No readable text or supported images were found.");
       }
     } catch (cause) {
-      if (alive.current) setError(cause instanceof Error ? cause.message :
+      // A failed save while pausing must still be reported.
+      if (images && savesPhotos ? alive.current : !stopped()) setError(cause instanceof Error ? cause.message :
         typeof cause === "string" ? cause : "Local AI search failed.");
     } finally { finish(); }
   }
 
   const disabled = !!busy;
-  return <details className="soc-local-search">
-    <summary>Local AI search</summary>
-    <p>Index all imported posts, messages and account records in this workspace, then search by meaning.
-      Saved workspaces keep their index encrypted. Session indexes stay in memory.
-      Image search uses this profile’s verified ZIP. If disconnected, choose the original ZIP when prompted. The embedded model compares up to {MAX_EMBEDDED_PHOTOS} JPEG/PNG photos per query (4 MiB and 25 megapixels each); the Ollama development fallback checks up to eight.
-      Results may include unrelated items. Image similarity results may be inaccurate; this model does not generate captions.</p>
-    {embedded ? <p className="soc-ai-provider" role="status">
-      Packaged MediaPipe / EmbeddingGemma 2 assets detected. Text and bounded photo
-      similarity are configured to use the same local model, without Ollama or cloud
-      inference. Windows model loading and hardware behavior are verified only when
-      inference is attempted; this preview is not yet air-gap certified.
-    </p> : (!status?.textReady || !status?.imagesReady) && <div className="soc-search-setup">
-      <p>No approved model is bundled in this development build. Optional semantic
+  const textControls = <>
+    <p>Index posts, messages and account records to search by meaning. Saved indexes are encrypted with the archive. Session indexes stay in memory.</p>
+    {!embedded && (!status?.textReady || (!nativePhotos && !status?.imagesReady)) && <div className="soc-search-setup">
+      {nativePhotos ? <p>Ollama is optional for text search.</p> : <p>No approved model is bundled in this development build. Optional semantic
         search currently uses locally installed Ollama. The future Complete installer
-        will include a pinned MediaPipe runtime and model, with no first-run download.</p>
+        will include a pinned MediaPipe runtime and model, with no first-run download.</p>}
       {!status?.textReady && <button type="button" disabled={disabled}
         onClick={() => install(false)}>Download EmbeddingGemma 2 for Ollama</button>}
       <button type="button" disabled={disabled} onClick={checkModels}>Check models</button>
@@ -241,6 +275,25 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
     </div>
     {indexNotice && <p role="status">{indexNotice}</p>}
     {prepared.error && <p className="soc-search-index-warning" role="alert">{prepared.error}</p>}
+  </>;
+  return <details className="soc-local-search">
+    <summary>Local AI search</summary>
+    <p>Search photos in this profile’s verified ZIP. If prompted, select the original archive.
+      {nativePhotos
+        ? " This computer compares up to eight JPEG or PNG photos per search."
+        : <> The embedded model compares up to {MAX_EMBEDDED_PHOTOS} JPEG or PNG photos. Ollama compares up to eight.</>}
+      {" "}Each photo can be up to 4 MiB and 25 megapixels. Matches can be inaccurate.</p>
+    {nativePhotos ? <p className="soc-ai-provider" role="status">
+      <strong>Native photo search</strong> · Photos stay on this computer.
+    </p> : embedded ? <p className="soc-ai-provider" role="status">
+      Packaged MediaPipe / EmbeddingGemma 2 assets detected. Text and bounded photo
+      similarity are configured to use the same local model, without Ollama or cloud
+      inference. Windows model loading and hardware behavior are verified only when
+      inference is attempted; this preview is not yet air-gap certified.
+    </p> : null}
+    {nativePhotos && !status?.textReady
+      ? <details className="soc-text-setup"><summary>Set up optional text search</summary>{textControls}</details>
+      : textControls}
     <label>Describe what to find
       <input value={query} maxLength={250} disabled={disabled} onChange={event => {
         setQuery(event.target.value);
@@ -250,10 +303,10 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
     <div className="soc-search-actions">
       <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !chunks.length || !complete}
         onClick={() => search(false)}>Search text</button>
-      <button type="button" disabled={disabled || !query.trim() || !status?.textReady || !status?.imagesReady}
+      <button type="button" disabled={disabled || !query.trim() || (!nativePhotos && (!status?.textReady || !status?.imagesReady))}
         onClick={() => search(true)}>{resumePhotos ? "Resume photo search" : "Search images in ZIP"}</button>
     </div>
-    {embedded && archive.sourceSha256 && <div className="soc-index-progress soc-photo-progress">
+    {savesPhotos && <div className="soc-index-progress soc-photo-progress">
       <div className="soc-index-count">
         <strong>Photo index</strong>
         {photoIndex && <span>{photoIndex.slots.length} of {photoIndex.total} checked</span>}
@@ -267,16 +320,19 @@ export default function LocalSearch({ archive, sourceZip, onConnect, protectedPr
           : "Photo search progress stays in memory until you save an encrypted copy."}</p>
     </div>}
     {busy && <p role="status">{busy}</p>}
-    {(busy.startsWith("Comparing local photos") || busy === "Pausing after this photo…") && <button disabled={cancelled.current}
-      className="soc-ai-stop" type="button" onClick={() => {
+    {photoProgress && photoProgress.total > 0 && !savesPhotos && <progress aria-label="Photos compared"
+      className="soc-photo-compare" max={photoProgress.total} value={photoProgress.done}/>}
+    {(busy.startsWith("Comparing local photos") || busy === "Pausing after this photo…") && <button
+      className="soc-ai-stop" type="button" disabled={cancelled.current} onClick={() => {
         cancelled.current = true;
-        setBusy("Pausing after this photo…");
-      }}>Pause photo search</button>}
+        photoAbort.current?.abort();
+        setBusy(savesPhotos ? "Pausing after this photo…" : "Stopping after the current local photo…");
+      }}>{savesPhotos ? "Pause photo search" : "Stop photo comparison"}</button>}
     {error && <p role="status">{error}</p>}
     {skippedPhotos > 0 && <p role="status">Skipped {skippedPhotos} unsupported or unreadable {skippedPhotos === 1 ? "photo" : "photos"}.</p>}
-    <OfflineModelPack/>
     <LocalSearchResults archive={archive} sourceZip={sourceZip} matches={results} showPrivate={showPrivate}
       onTogglePrivate={() => setShowPrivate(value => !value)}/>
+    <OfflineModelPack/>
   </details>;
 }
 
