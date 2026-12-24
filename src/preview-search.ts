@@ -1,5 +1,6 @@
 import type { SocialArchive } from "./social-model";
 import { yearOf } from "./social-model";
+import { findMatchRange, safeEnd, safeStart } from "./search-text";
 
 export type PreviewSearchKind = "all" | "post" | "message" | "data";
 export type MatchKind = Exclude<PreviewSearchKind, "all">;
@@ -22,9 +23,10 @@ export interface PreviewSearchPage {
 function excerpt(value: string, needle: string): string {
   const text = value.replace(/\s+/g, " ").trim();
   if (text.length <= 230) return text || "No readable text supplied.";
-  const position = text.toLocaleLowerCase().indexOf(needle);
-  const start = position < 0 ? 0 : Math.max(0, position - 65);
-  const end = Math.min(text.length, start + 230);
+  // Map the lowercased match back to original offsets (İ lowercases to two units).
+  const position = findMatchRange(text, needle)?.start ?? -1;
+  const start = safeStart(text, position < 0 ? 0 : Math.max(0, position - 65));
+  const end = safeEnd(text, Math.min(text.length, start + 230));
   return (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
 }
 

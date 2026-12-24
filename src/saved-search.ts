@@ -4,6 +4,7 @@ import type {MatchKind, PreviewSearchKind} from "./preview-search";
 import {orderSaved, readSavedPage, savedTimestamp, scanSaved,
   type Position, type Progress, type SavedReader, type SavedReference} from "./saved-pages";
 import {yearOf} from "./social-model";
+import {findMatchRange, safeEnd, safeStart} from "./search-text";
 
 export interface SearchBookmark extends Position {
   query: string;
@@ -102,11 +103,10 @@ export function searchRows(index: SavedSearchIndex, filter: PreviewSearchKind, y
 
 function excerpt(text: string, needle: string, limit = 260) {
   if (text.length <= limit) return text;
-  const match = text.toLocaleLowerCase().indexOf(needle);
-  let start = Math.max(0,match-75);
-  let end = Math.min(text.length,start+Math.max(limit,Math.min(needle.length+150,650)));
-  if (start && /[\uDC00-\uDFFF]/.test(text.charAt(start))) start--;
-  if (/[\uD800-\uDBFF]/.test(text.charAt(end-1))) end++;
+  // Map the lowercased match back to original offsets (İ lowercases to two units).
+  const match = findMatchRange(text,needle)?.start ?? -1;
+  const start = safeStart(text,Math.max(0,match-75));
+  const end = safeEnd(text,Math.min(text.length,start+Math.max(limit,Math.min(needle.length+150,650))));
   return (start ? "…" : "") + text.slice(start,end) + (end < text.length ? "…" : "");
 }
 

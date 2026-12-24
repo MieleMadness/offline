@@ -5,6 +5,7 @@
 - Collect preview document positions during inventory and reuse normalized names. Keep directory validation, cancellation, preview limits and saved history order intact.
 - Add [repeatable import and Windows file-open comparisons](docs/ACCEPTANCE.md#import-timing-and-windows-file-opens). Opt-in native timings separate opening, hashing, parsing, inventory, preview and gallery preparation.
 - Keep read-only sharing and full-file verification. Independent Windows opens reproduced intermittent waits with both default and sequential access.
+- Keep keyword excerpts on the match in the preview and saved history when lowercasing changes text length (Turkish `İ`, Lithuanian dots). Excerpts no longer split emoji, skin tones, ZWJ sequences or flags. Add language parity and field parity tests. Three field differences remain open (see the roadmap).
 
 ## v0.78.0 · Fresh gallery searches and import indexing (unreleased)
 

@@ -66,14 +66,12 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Time the complete Windows import](ACCEPTANCE.md#windows-import-results). Separate file open, verification, ZIP parsing, inventory, preview and gallery work. Reproduce the intermittent 11-second wait outside Offline on both local volumes.
 - [x] Run the opt-in [first-open benchmark](ACCEPTANCE.md#first-open-benchmark) on fresh synthetic ZIPs at alternating ages, with repeats and fingerprint checks. All five fresh 200,000-entry opens waited 11.0 seconds. One of three waited at 60 seconds. The reopen after hashing waited too. With `-FirstOpenWorkspace` on D:, all four opens waited, including both at 60 seconds.
 - [x] Run the [content and extension variants](ENGINEERING_HANDOFF.md#content-and-extension-variants-measured-2026-12-24) of the first-open benchmark (`-FirstOpenVariants`). Eight samples (n=2 per variant, D:) showed the wait follows ZIP content, not the `.zip` extension. The 28 script tests pass.
-- [ ] Decide the search differences pinned by `src/language-search-parity.test.ts` and `src/search-field-parity.test.ts`, then fix the bugs they found:
-  - The preview excerpt can split an emoji.
-  - Text that changes length when lowercased (`İ`) can push the excerpt past the match.
-  - Message paths and data category IDs are searched only in saved history.
-  - Only the preview matches queries that span two fields.
-  - Only the preview limits queries to 200 characters.
-
-  The tests are not committed yet. The emoji and `İ` excerpt fixes are in progress.
+- [x] Fix the excerpt bugs found by `src/language-search-parity.test.ts`. Excerpts in both views now map lowercased matches back to the original text (`İ`, tr/az `I\u0307`, lt dots). They never split surrogate pairs, ZWJ or skin-tone emoji, or flag pairs (`src/search-text.ts`). Unicode tests cover large synthetic texts and pass in any host locale.
+- [ ] Decide the three remaining differences pinned by `src/search-field-parity.test.ts`. These are recommendations only and none is implemented:
+  - Saved history also searches message source paths and data category IDs. Recommendation: stop, because `inbox` or `messages` matches every thread.
+  - Only the preview matches a query spanning two joined fields. Recommendation: match each field separately, as saved history does, and leave cross-field search to multi-word search.
+  - Only the preview truncates queries to 200 characters, while the input allows 250. Recommendation: remove the truncation.
+- [ ] Search excerpts still lowercase the text twice: once to match the record and once to map the excerpt. A very long run without ASCII that contains `İ` is mapped one code point at a time.
 - [ ] Investigate the Windows wait on a second machine and slower external storage with the [read-only control](ACCEPTANCE.md#independent-read-only-opens). The responsible Windows component is still unknown. On 2026-12-24, the content/extension variants (n=2 each, D:) showed that the roughly 11 s wait follows ZIP content, not the `.zip` extension. Same-length filler opens in about 4 ms. This points to content scanning, which is not yet confirmed. Keep the read lock and full verification.
 - [ ] Reduce first-page variation after reconnect and deep-folder inventory cost. Repeat cold first-page and search tests separately from fresh import timing.
 - [ ] Exercise conflicting Unicode extra fields at scale and mixed legacy encodings beyond the translated-name budget. The original v0.75.0 mismatch lacked enough evidence for a definitive diagnosis.

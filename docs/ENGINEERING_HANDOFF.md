@@ -114,7 +114,20 @@ Still open:
 - A probe delete failure in `finally` can replace the probe's open error (`verify-gallery-stress.ps1`).
 - Cleanup warnings print raw exception messages, which can contain the full user-profile path (console only, not JSON).
 - ZIP-only variant runs (`Zip,ZipAsDat`) have no length probe to compare against.
-- Next TypeScript-only step: hold one history reader across pause/resume in `HistoryImportControls` so a resume no longer reopens and re-hashes the ZIP (about 23 s per resume). Keep the lock, full hash, cancellation and revocation. Needs a release control and an idle timeout.
+- Proposal, not implemented: hold one history reader across pause/resume in `HistoryImportControls` so a resume no longer reopens and re-hashes the ZIP (about 23 s per resume). See the assessment below.
+
+### Paused-history reader assessment (2026-12-24, read-only)
+
+This is a review only. No code was changed.
+- **Locking.** The ZIP is opened with `FILE_SHARE_READ` (`faces.rs:114`). While paused, the user cannot rename, move or delete it. A hung app keeps the lock. Each held session takes one of four slots (`history_sources.rs:63`).
+- **Cancellation.** Today the reader closes in `history-run.ts` `finally` and is tied to the workspace lease signal. A reader held after `finish(lease)` would escape profile lock, workspace switch and replacement. It needs its own abort path for those cases, unmount, an idle timer and a release control. Resuming without the file dialog also changes the UI text and flow, so it is not UI-free.
+- **Privacy.** The native session keeps the open archive and validated member order, which contain personal file names (`history_sources.rs:8,115`). The JS closure keeps the path.
+- **Alternatives without native or UI changes:** none skip the hash. `Lease::open` always runs the full SHA-256 check (`history_sources.rs:110`), and TypeScript cannot read size or modification time (no fs plugin). A fingerprint-first check needs a native protocol change.
+- **Recommendation:** if approved as a UI task, hold the reader for a few minutes at most. Release it on lock, switch, replacement, unmount and window close.
+
+### Search parity outcomes (2026-12-24)
+
+The excerpt mapping and emoji/flag boundary fixes are implemented in `src/search-text.ts` with tests. Two of 383 tests timed out on the first full run and passed on two reruns. The three field differences remain open, with recommendations in [the roadmap](ROADMAP.md). The preview does not highlight matches (`QuickSearch.tsx:97`). Saved history does.
 
 The ignored `out/first-open-control.ps1` remains the one-sample reference. The new mode replaces its single age with a schedule, adds a second fingerprint path and stops on the first failure.
 
