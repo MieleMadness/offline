@@ -234,6 +234,13 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
     return () => { current = false; };
   }, [activeProfileId, vaultRefresh]);
 
+  const waiting = useRef(false);
+  useEffect(() => {
+    // The progress row takes its focused Cancel button with it. Never move focus the user has placed elsewhere.
+    if (waiting.current && !progress && document.activeElement === document.body) scrollRef.current?.focus({preventScroll:true});
+    waiting.current = !!progress;
+  }, [progress]);
+
   function begin() {
     // Async children can retain callbacks from before a lock or replacement.
     if (renderedLifetime !== workspaceLifetime.current) return null;

@@ -79,6 +79,8 @@ button:disabled { cursor: not-allowed; }
 .soc-import-progress { display: flex; align-items: center; gap: 14px; padding: 10px 20px;
   background: var(--accent-soft); color: var(--ink); border-bottom: 1px solid var(--border); font-size: 13px; }
 .soc-import-progress progress { flex: 1; min-width: 40px; height: 10px; accent-color: var(--accent); }
+/* Hold the space so the row does not shift when a percentage arrives. */
+@media (prefers-reduced-motion: reduce) { .soc-import-progress progress:indeterminate { visibility: hidden; } }
 .soc-import-progress span[aria-hidden] { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 .soc-error { display: flex; align-items: center; gap: 10px; padding: 12px 20px; background: #fff0eb; color: #77352f; border-bottom: 1px solid #dfaca6; font-size: 12px; line-height: 1.5; }
 .soc-error > span { flex: 1; }
