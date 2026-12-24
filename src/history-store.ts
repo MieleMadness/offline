@@ -1,7 +1,7 @@
 import {validateRecoveredArchive} from "./backup";
 import { releaseScratch, seal, unseal, type Snapshot } from "./vault";
 import type {FamilyProfile} from "./profiles";
-import { protectRestore, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
+import { protectRestore, keepListedReceipt, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, VAULT_STORES, writeVault } from "./vault-db";
 import { MAX_HISTORY_RECEIPT_BYTES, validateHistoryReceipt, type HistoryReceipt } from "./history-receipt";
 
 export const MAX_HISTORY_PAGE_RECORDS = 500;
@@ -438,6 +438,7 @@ export class HistoryStore {
             try {
               tx.objectStore(SNAPSHOTS).add(snapshot, owner);
               tx.objectStore(HISTORY_HEADS).add(head, owner);
+              keepListedReceipt(tx, owner);
               enqueue(tx.objectStore(HISTORY_PAGES), reason => { failure = reason; abort(); });
             } catch (cause) { failure = cause; abort(); }
           };

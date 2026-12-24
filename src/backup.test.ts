@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBackup, recoveredProfileName, requireSessionPreviewConfirmation, serializeBackup, validateRecoveredArchive } from "./backup";
+import { openSavedArchive, parseBackup, recoveredProfileName, requireSessionPreviewConfirmation, serializeBackup, validateRecoveredArchive } from "./backup";
 import {toggleFavorite} from "./favorites";
 import { deriveKey, seal, unseal } from "./vault";
 import { PROFILE_COLORS, type FamilyProfile } from "./profiles";
@@ -112,6 +112,40 @@ describe("portable encrypted backup recovery", () => {
       .toThrow(/search index/);
     expect(() => validateRecoveredArchive({...sample, textIndex: {...valid, vectors: Array(20001).fill("fwA=")}}))
       .toThrow(/search index/);
+  });
+
+  it("opens a saved archive without its invalid search indexes, but still refuses other damage", () => {
+    const sourceSha256 = "a".repeat(64);
+    const textIndex = {version: 1 as const, modelRevision: "local-digest",
+      fingerprint: "a".repeat(64), dimensions: 2, vectors: ["fwA="]};
+    const textCheckpoint = {version: 1 as const, sourceSha256, total: 3, index: textIndex};
+    const good = {...structuredClone(archive), sourceSha256, textIndex, textCheckpoint};
+    expect(openSavedArchive(good)).toEqual({archive: good, indexDropped: false});
+    const badText = {...textIndex, vectors: ["!invalid!"]};
+    for (const [change, dropped] of [
+      [{imageIndex: {version: 1}}, ["imageIndex"]],
+      [{textIndex: badText}, ["textIndex"]],
+      [{textCheckpoint: {...textCheckpoint, total: 1}}, ["textCheckpoint"]],
+      [{imageIndex: null, textIndex: badText, textCheckpoint: {}}, ["imageIndex", "textIndex", "textCheckpoint"]],
+    ] as const) {
+      const saved = {...good, ...change};
+      const before = structuredClone(saved);
+      const opened = openSavedArchive(saved);
+      expect(opened.indexDropped).toBe(true);
+      const expected: Record<string, unknown> = {...saved};
+      for (const name of dropped) delete expected[name];
+      expect(opened.archive).toEqual(expected);
+      expect(saved).toEqual(before);
+      // Restore stays strict. The opened copy can be saved and restored.
+      expect(() => validateRecoveredArchive(saved)).toThrow();
+      expect(() => validateRecoveredArchive(opened.archive)).not.toThrow();
+      for (const damage of [
+        {social: {...good.social, posts: [{id: 1}]}},
+        {favorites: {sourceSha256, items: [{kind: "post"}]}},
+        {sourceSha256: "invalid"},
+        {faceReferences: [{}]},
+      ]) expect(() => openSavedArchive({...saved, ...damage})).toThrow();
+    }
   });
 
   it("validates inventory entries and sections before accepting a restored preview", () => {

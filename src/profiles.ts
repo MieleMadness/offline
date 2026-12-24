@@ -87,13 +87,22 @@ function existingCatalogIsValid(raw: string | null): boolean {
   } catch { return false; }
 }
 
+/** Tell a list that was never written, or was lost, from one that cannot be trusted. */
+export function catalogState(): "missing" | "valid" | "unusable" {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+    return raw === null ? "missing" : existingCatalogIsValid(raw) ? "valid" : "unusable";
+  } catch { return "unusable"; }
+}
+
+export function sameProfile(a: FamilyProfile, b: FamilyProfile): boolean {
+  return a.id === b.id && a.displayName === b.displayName &&
+    a.createdAt === b.createdAt && a.accent === b.accent;
+}
+
 function matchesCatalog(raw: string | null, expected: readonly FamilyProfile[]) {
   const saved = deserializeProfiles(raw);
-  return saved.length === expected.length && saved.every((p, i) => {
-    const other = expected[i]!;
-    return p.id === other.id && p.displayName === other.displayName &&
-      p.createdAt === other.createdAt && p.accent === other.accent;
-  });
+  return saved.length === expected.length && saved.every((p, i) => sameProfile(p, expected[i]!));
 }
 
 /**

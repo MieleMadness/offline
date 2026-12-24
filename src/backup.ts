@@ -169,8 +169,33 @@ function validateInventory(report: Record<string, unknown>): void {
   }
 }
 
-/** Validate decrypted JSON before saving a recovery or displaying a saved preview. */
+/** Validate decrypted JSON before saving a recovery. Unlock uses openSavedArchive. */
 export function validateRecoveredArchive(value: unknown): asserts value is ImportedArchive {
+  validateArchive(value, true);
+}
+
+/** Unlock only. Search indexes can be built again, so an invalid one must not
+ * block the archive. Everything else is checked exactly as for a restore. The
+ * caller keeps the stored ciphertext unchanged until the next save. */
+export function openSavedArchive(value: unknown): {archive: ImportedArchive; indexDropped: boolean} {
+  validateArchive(value, false);
+  const archive = {...value as ImportedArchive};
+  const valid = (check: () => void) => { try { check(); return true; } catch { return false; } };
+  let indexDropped = false;
+  if (archive.imageIndex !== undefined && !valid(() => validateImageIndex(archive.imageIndex, archive.sourceSha256))) {
+    delete archive.imageIndex;
+    indexDropped = true;
+  }
+  if (!valid(() => validateTextIndexes(archive.textIndex, archive.textCheckpoint, archive.sourceSha256))) {
+    indexDropped = true;
+    // Keep whichever of the two is still usable on its own.
+    if (!valid(() => validateTextIndexes(archive.textIndex, undefined, archive.sourceSha256))) delete archive.textIndex;
+    if (!valid(() => validateTextIndexes(archive.textIndex, archive.textCheckpoint, archive.sourceSha256))) delete archive.textCheckpoint;
+  }
+  return {archive, indexDropped};
+}
+
+function validateArchive(value: unknown, indexes: boolean): void {
   const root = record(value);
   if (root.sourceSha256 !== undefined && (typeof root.sourceSha256 !== "string" || !/^[a-f0-9]{64}$/.test(root.sourceSha256))) {
     throw new Error("The backup source fingerprint is malformed.");
@@ -188,8 +213,10 @@ export function validateRecoveredArchive(value: unknown): asserts value is Impor
   }
   if (root.favorites !== undefined) validateFavorites(root.favorites, value as ImportedArchive);
   // Older backups may omit the index and the media path lists.
-  if (root.imageIndex !== undefined) validateImageIndex(root.imageIndex, root.sourceSha256);
-  validateTextIndexes(root.textIndex, root.textCheckpoint, root.sourceSha256);
+  if (indexes) {
+    if (root.imageIndex !== undefined) validateImageIndex(root.imageIndex, root.sourceSha256);
+    validateTextIndexes(root.textIndex, root.textCheckpoint, root.sourceSha256);
+  }
   for (const post of social.posts) {
     const item = record(post);
     if (typeof item.id !== "string" || typeof item.text !== "string"

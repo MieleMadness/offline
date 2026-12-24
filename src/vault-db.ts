@@ -1,3 +1,5 @@
+import {safeLoadProfiles, sameProfile, type FamilyProfile} from "./profiles";
+
 // Keep the existing database name and snapshot store for legacy compatibility.
 export const VAULT_DATABASE = "offline.profile-vaults.v1";
 export const SNAPSHOTS = "snapshots";
@@ -6,6 +8,30 @@ export const HISTORY_PAGES = "history-pages";
 // Profile keys are strings. Reserve array keys for restore metadata only.
 export const RESTORE_MARK = [0, "offline.pending.v1"];
 export const restoreReceipt = (owner:string) => [0, "offline.restored.v1",owner];
+/** Plain-text repair row, one for each saved profile. It holds the same fields
+ * as the local profile list. Only streamed restores set runId. While a deletion
+ * runs, the row holds just the revision being deleted and no profile. */
+export interface ProfileReceipt { profile?: FamilyProfile; runId?: string; deleting?: string }
+
+/** Queue a repair row in the transaction that saves or repairs a snapshot. */
+export function keepReceipt(tx:IDBTransaction, profile:FamilyProfile) {
+  const saved=tx.objectStore(SNAPSHOTS).getKey(profile.id);
+  saved.onsuccess=()=>{
+    if(saved.result===undefined) return;
+    const heads=tx.objectStore(HISTORY_HEADS);
+    const row=heads.get(restoreReceipt(profile.id));
+    row.onsuccess=()=>{
+      const old=row.result as ProfileReceipt | undefined;
+      if(old?.profile && sameProfile(old.profile,profile)) return;
+      heads.put({profile,...(old?.runId ? {runId:old.runId} : {})},restoreReceipt(profile.id));
+    };
+  };
+}
+/** The profile list is always written before a first save or a restore. */
+export function keepListedReceipt(tx:IDBTransaction, owner:string) {
+  const profile=safeLoadProfiles().find(item=>item.id===owner);
+  if(profile) keepReceipt(tx,profile);
+}
 export function protectRestore(tx:IDBTransaction, owner:string) {
   const request=tx.objectStore(HISTORY_HEADS).get(RESTORE_MARK);
   request.onsuccess=()=>{if(request.result?.owner===owner) tx.abort()};

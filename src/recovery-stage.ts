@@ -1,14 +1,16 @@
 import type {HistoryBackup} from "./history-store";
-import type {Snapshot} from "./vault";
-import {HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, SNAPSHOTS, writeVault,
-  RESTORE_MARK, restoreReceipt} from "./vault-db";
-import {deserializeProfiles, persistProfileCatalog, safeActiveId, safeLoadProfiles, type FamilyProfile} from "./profiles";
+import {deleteSnapshot, loadSnapshot, type Snapshot} from "./vault";
+import {HISTORY_HEADS, HISTORY_PAGES, keepReceipt, openVaultDatabase, SNAPSHOTS, writeVault,
+  RESTORE_MARK, restoreReceipt, type ProfileReceipt} from "./vault-db";
+import {catalogState, deserializeProfiles, persistProfileCatalog, PROFILE_COLORS, safeActiveId, safeLoadProfiles,
+  sameProfile, type FamilyProfile} from "./profiles";
 import {recoveredProfileName} from "./backup";
 
 export type PublishRestore = (commit: () => Promise<void>) => Promise<void>;
 type Page = HistoryBackup["pages"][number];
 type Marker = {owner:string; runId:string; session:string};
 const lockName = "offline.history.restore.v6";
+const deleteLock = "offline.profile.delete.v1";
 const range = (prefix: IDBValidKey[]) => IDBKeyRange.bound(prefix, [...prefix, []], false, true);
 export class RestoreConflict extends Error {}
 const changed = () => new RestoreConflict("This workspace already has saved data or the restore changed. Nothing was replaced.");
@@ -109,40 +111,112 @@ export async function withStagedPages(profile:FamilyProfile, snapshot:Snapshot, 
   });
 }
 
-// Repair a lost localStorage catalog write only for a committed large restore.
-// A receipt is removed with its history. Never overwrite a later rename,
-// replace a malformed catalog or change a valid selected profile.
+// Replace the repair row before the profile list changes. If the app stops
+// before the deletion commits, startup finishes it instead of repairing the list.
+function markDeletion(owner:string, revision:string, undo?:{row?:ProfileReceipt}) {
+  return openVaultDatabase().then(db=>new Promise<ProfileReceipt|undefined>((resolve,reject)=>{
+    const tx=writeVault(db);
+    const heads=tx.objectStore(HISTORY_HEADS);
+    const key=restoreReceipt(owner);
+    let before:ProfileReceipt|undefined;
+    tx.oncomplete=()=>resolve(before);
+    tx.onabort=()=>reject(tx.error ?? new Error("Saved preview changed. Reopen family management before deleting."));
+    const saved=tx.objectStore(SNAPSHOTS).get(owner);
+    const row=heads.get(key);
+    row.onsuccess=()=>{
+      before=row.result;
+      if(!undo) {
+        if(saved.result?.revision!==revision) tx.abort();
+        else heads.put({deleting:revision},key);
+      } else if(before?.deleting===revision) {
+        if(saved.result && undo.row) heads.put(undo.row,key);
+        else heads.delete(key);
+      }
+    };
+  }).finally(()=>db.close()));
+}
+
+/** Delete one saved profile. The caller updates the profile list around the commit. */
+export async function deleteSavedProfile(owner:string, publish:PublishRestore) {
+  await navigator.locks.request(deleteLock,{},async()=>{
+    const revision=(await loadSnapshot(owner))?.revision ?? null;
+    const row=revision===null ? undefined : await markDeletion(owner,revision);
+    try { await publish(()=>deleteSnapshot(owner,revision)); }
+    catch(error) {
+      // Nothing was deleted. Startup also repairs the row of a listed profile.
+      if(revision!==null) await markDeletion(owner,revision,{row}).catch(()=>{});
+      throw error;
+    }
+  });
+}
+
+interface SavedRow {owner:string; receipt?:ProfileReceipt; runId?:string}
+function readSaved(db:IDBDatabase) {
+  return new Promise<SavedRow[]>((resolve,reject)=>{
+    const tx=db.transaction([HISTORY_HEADS,SNAPSHOTS]);
+    const rows:SavedRow[]=[];
+    tx.oncomplete=()=>resolve(rows);
+    tx.onabort=()=>reject(tx.error);
+    const heads=tx.objectStore(HISTORY_HEADS);
+    // Keys only. Never load every encrypted archive at startup.
+    const owners=tx.objectStore(SNAPSHOTS).getAllKeys();
+    owners.onsuccess=()=>{
+      for(const owner of owners.result) {
+        if(typeof owner!=="string") continue;
+        const row:SavedRow={owner};
+        rows.push(row);
+        const receipt=heads.get(restoreReceipt(owner));
+        receipt.onsuccess=()=>{row.receipt=receipt.result};
+        const head=heads.get(owner);
+        head.onsuccess=()=>{if(head.result?.owner===owner) row.runId=head.result.runId};
+      }
+    };
+  });
+}
+
+// Repair a lost localStorage catalog write for any saved profile. The repair row
+// is removed with its snapshot. Never overwrite a later rename, replace a
+// malformed catalog or change a valid selected profile.
 export async function recoverInterruptedRestores() {
   await navigator.locks.request(lockName,{ifAvailable:true},async lock=>{
     if(!lock) return;
-    const db=await openVaultDatabase();
-    try {
-      await clearInterrupted(db);
-      const before=safeLoadProfiles();
-      const next=[...before];
-      await new Promise<void>((resolve,reject)=>{
-        const tx=db.transaction([HISTORY_HEADS,SNAPSHOTS]);
-        tx.oncomplete=()=>resolve();
-        tx.onabort=()=>reject(tx.error);
-        const heads=tx.objectStore(HISTORY_HEADS);
-        const cursor=heads.openCursor(range([0,"offline.restored.v1"]));
-        cursor.onsuccess=()=>{
-          const row=cursor.result;
-          if(!row || next.length>=20) return;
-          const [profile]=deserializeProfiles(JSON.stringify([row.value?.profile]));
-          if(!profile || !Array.isArray(row.key) || row.key[2]!==profile.id || next.some(p=>p.id===profile.id)){
-            row.continue();return;
-          }
-          const saved=tx.objectStore(SNAPSHOTS).getKey(profile.id);
-          const head=heads.get(profile.id);
-          head.onsuccess=()=>{
-            if(saved.result===profile.id && head.result?.owner===profile.id && head.result.runId===row.value.runId)
-              next.push({...profile,displayName:recoveredProfileName(profile,next)});
-            row.continue();
-          };
-        };
-      });
-      if(next.length!==before.length) persistProfileCatalog(next,safeActiveId(before)||next[0]!.id,undefined,before);
-    } finally {db.close()}
+    await navigator.locks.request(deleteLock,{ifAvailable:true},async idle=>{
+      if(idle) await repairProfiles();
+    });
   });
+}
+
+async function repairProfiles() {
+  const db=await openVaultDatabase();
+  const unfinished:[string,string][]=[];
+  try {
+    await clearInterrupted(db);
+    const saved=await readSaved(db);
+    const state=catalogState();
+    const before=safeLoadProfiles();
+    const next=[...before];
+    const add=(value:unknown,owner:string)=>{
+      const [profile]=deserializeProfiles(JSON.stringify([value]));
+      if(profile?.id===owner && next.length<20) next.push({...profile,displayName:recoveredProfileName(profile,next)});
+    };
+    const hidden=saved.filter(({owner})=>!before.some(p=>p.id===owner));
+    for(const {owner,receipt,runId} of hidden) {
+      if(typeof receipt?.deleting==="string") unfinished.push([owner,receipt.deleting]);
+      else if(receipt && (receipt.runId===undefined || receipt.runId===runId)) add(receipt.profile,owner);
+    }
+    // Earlier versions saved no repair row. A list that exists but omits the
+    // profile can also mean an interrupted deletion, so leave that case alone.
+    if(state==="missing") for(const {owner,receipt} of hidden) {
+      if(!receipt) add({id:owner,displayName:"Recovered profile",createdAt:Date.now(),
+        accent:PROFILE_COLORS[next.length%PROFILE_COLORS.length]},owner);
+    }
+    if(next.length!==before.length) persistProfileCatalog(next,safeActiveId(next),undefined,before);
+    if(state==="unusable") return;
+    // Record listed profiles from earlier versions, and any later rename.
+    const stale=next.filter(p=>saved.some(({owner,receipt})=>owner===p.id &&
+      !(receipt?.profile && sameProfile(receipt.profile,p))));
+    if(stale.length) await write(db,tx=>{for(const profile of stale) keepReceipt(tx,profile)});
+  } finally {db.close()}
+  // The person already confirmed these. A newer revision is never deleted.
+  for(const [owner,revision] of unfinished) await deleteSnapshot(owner,revision).catch(()=>{});
 }

@@ -1,6 +1,6 @@
 import type { ImportedArchive } from "./social-model";
 import { MAX_CIPHER_BYTES, MAX_STREAM_BYTES, MAX_HISTORY_BACKUP_PAGES } from "./storage-limits";
-import { protectRestore, deleteOwnerHistory, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, writeVault } from "./vault-db";
+import { protectRestore, deleteOwnerHistory, keepListedReceipt, HISTORY_HEADS, HISTORY_PAGES, openVaultDatabase, VAULT_DATABASE, writeVault } from "./vault-db";
 
 // Preserve the legacy AAD namespace; new envelopes also authenticate their epoch.
 const DATABASE = VAULT_DATABASE;
@@ -82,6 +82,8 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
       if (signal?.aborted) { abort(); return; }
       const store = tx.objectStore(STORE);
       protectRestore(tx, owner);
+      // The repair row commits or rolls back with the snapshot itself.
+      const put = () => { store.put(next, owner); keepListedReceipt(tx, owner); };
       const existing = store.get(owner);
       existing.onsuccess = () => {
         if (signal?.aborted) return;
@@ -94,7 +96,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
         if (!existing.result || existing.result.epoch !== next.epoch) deleteOwnerHistory(tx, owner);
         const grows = existing.result?.epoch === next.epoch && existing.result &&
           next.ciphertext.byteLength > existing.result.ciphertext.byteLength;
-        if (!options?.indexWrite && !grows) { store.put(next, owner); return; }
+        if (!options?.indexWrite && !grows) { put(); return; }
         // Hold the same transaction across the size check and revision write.
         // Another window cannot append a history page between them.
         const tooLarge = () => {
@@ -107,7 +109,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
         if (bytes > MAX_CIPHER_BYTES) { tooLarge(); return; }
         const head = tx.objectStore(HISTORY_HEADS).get(owner);
         head.onsuccess = () => {
-          if (head.result === undefined) { store.put(next, owner); return; }
+          if (head.result === undefined) { put(); return; }
           const manifest = head.result.box?.ciphertext;
           if (!(manifest instanceof ArrayBuffer)) { tx.abort(); return; }
           bytes += manifest.byteLength;
@@ -116,7 +118,7 @@ export async function saveSnapshot(owner: string, next: Snapshot, previousRevisi
           const pages = tx.objectStore(HISTORY_PAGES).index("owner").openCursor(owner);
           pages.onsuccess = () => {
             const page = pages.result;
-            if (!page) { store.put(next, owner); return; }
+            if (!page) { put(); return; }
             const payload = page.value.box?.ciphertext;
             if (!(payload instanceof ArrayBuffer)) { tx.abort(); return; }
             bytes += payload.byteLength;

@@ -36,8 +36,9 @@ import QuickSearch from "./components/QuickSearch";
 import Photos from "./components/Photos";
 import { WorkspaceMedia, legacyMediaHelp, importStages, type ImportProgress } from "./workspace-media";
 import VaultForm from "./components/VaultForm";
-import { deleteSnapshot, deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
-import { recoveredProfileName, requireSessionPreviewConfirmation, validateRecoveredArchive } from "./backup";
+import { deriveKey, loadSnapshot, saveSnapshot, seal, unseal, type Snapshot } from "./vault";
+import { openSavedArchive, recoveredProfileName, requireSessionPreviewConfirmation } from "./backup";
+import { deleteSavedProfile } from "./recovery-stage";
 import RestoreBackup from "./components/RestoreBackup";
 import "./social.css";
 const ThirdPartyLicenses = lazy(() => import("./components/ThirdPartyLicenses"));
@@ -90,12 +91,10 @@ export default function SocialApp() {
 
   async function removeProfile(id: string): Promise<void> {
     const next = withoutFamilyProfile(profiles, id, activeProfileId);
-    const existing = await loadSnapshot(id);
     // Persist the desired catalog before deletion and restore it if the
     // revision-checked IndexedDB transaction does not commit.
-    await commitCatalogBackedChange(profiles, activeProfileId,
-      next.profiles, next.selectedId,
-      () => deleteSnapshot(id, existing?.revision ?? null));
+    await deleteSavedProfile(id, commit => commitCatalogBackedChange(profiles, activeProfileId,
+      next.profiles, next.selectedId, commit));
     setArchivesByProfile(current => {
       const owned = { ...current };
       delete owned[id];
@@ -169,7 +168,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
   const activeProfileId = activeProfile?.id ?? "";
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [ready, setReady] = useState(false);
-  const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive } | null>(null);
+  const [unlocked, setUnlocked] = useState<{ key: CryptoKey; archive: ImportedArchive; indexDropped?: boolean } | null>(null);
   const [enrolling, setEnrolling] = useState(false);
   const operations = useRef(new WorkspaceOperations()).current;
   const workspaceLifetime = useRef({});
@@ -290,8 +289,12 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
         operation.check();
         const decoded = await unseal(activeProfileId, snapshot, key);
         operation.check();
-        validateRecoveredArchive(decoded);
-        setUnlocked({ key, archive: decoded });
+        const opened = openSavedArchive(decoded);
+        setUnlocked({ key, ...opened });
+        if (opened.indexDropped) {
+          onDismissRestoreNotice();
+          setNotice("The saved search index is damaged, so Offline is not using it. Your other saved content is open. Build the index again in Search library.");
+        }
       } else {
         if (!archive || !safeLoadProfiles().some(p => p.id === activeProfileId)) {
           throw new Error("Profile preferences must be available before saving a preview.");
@@ -497,7 +500,19 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       transfer = backupTransfer.start("Preparing backup…");
       const {exportWorkspaceFile} = await import("./workspace-file");
       operation.check();
-      await exportWorkspaceFile(target, activeProfile, snapshot, unlocked.key,
+      let saved = snapshot;
+      if (unlocked.indexDropped) {
+        // Restore refuses a damaged index. Save the open copy without it first,
+        // or this backup could never be restored.
+        saved = {...await seal(activeProfileId, unlocked.archive, unlocked.key, snapshot.salt, snapshot.epoch),
+          credential: snapshot.credential};
+        operation.check();
+        await saveSnapshot(activeProfileId, saved, snapshot.revision, operation.signal);
+        operation.check();
+        setSnapshot(saved);
+        setUnlocked({key: unlocked.key, archive: unlocked.archive});
+      }
+      await exportWorkspaceFile(target, activeProfile, saved, unlocked.key,
         AbortSignal.any([operation.signal,transfer.signal]), transfer.report);
       if (!operation.signal.aborted) {
         setNotice("Encrypted backup created. Keep the file and its unlock secret in separate safe places.");
