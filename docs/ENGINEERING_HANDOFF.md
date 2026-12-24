@@ -60,10 +60,25 @@ One sample per condition shows that waiting a minute did not eliminate the delay
 ### Next review
 
 1. Make the pre-hash measurement reproducible in an opt-in synthetic harness. Start a monotonic timer after the ZIP writer closes. Create a fresh file for each age, and vary the delay before the first read-only open. Avoid metadata probes and hashing before that measurement. Keep the regular app verification sequence unchanged.
-2. Record elapsed age, open time, byte count, time after hashing and independent fingerprint agreement. Alternate run order and repeat each condition. A change with age would justify investigating post-creation work. A slow open at every age would weaken that explanation.
+2. Record elapsed age, open time, byte count, time after hashing and independent fingerprint agreement. Alternate run order and repeat each condition. A change with age would justify investigating post-creation work but would not prove it. A slow open at every age would not rule out background work that outlasts the tested ages.
 3. Compare the same generator on the mini PC and external storage when available. Change one factor at a time. Report the spread and all slow runs. Keep any system tracing local and scoped to the synthetic workload. A list of installed filters cannot establish causation.
 
 Do not disable scanning, add exclusions, relax sharing, skip integrity checks or change the original archive. Stop on a mismatch. No production workaround is justified by the current evidence.
+
+### First-open benchmark (implemented and run by Claude)
+
+Steps 1 and 2 above now exist as the opt-in `-FirstOpen` mode of the [generator](../scripts/verify-gallery-stress.ps1), with helpers in [first-open-benchmark.ps1](../scripts/first-open-benchmark.ps1). It launches no host and needs no build. Regular runs are unchanged, and `-Executable` remains mandatory without `-FirstOpen`. See the [procedure and results](ACCEPTANCE.md#first-open-benchmark).
+
+```powershell
+pwsh -NoProfile -File scripts/first-open-benchmark.test.ps1
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 200000 -UniquePaths -VariedPhotos -FirstOpenRepeats 3
+```
+
+Measured results: all five fresh 200,000-entry opens took 11.0 seconds, across both name encodings. At 60 seconds, one of three opens was slow. In each slow sample, the reopen after hashing also took about 11 seconds. Fingerprints always matched.
+
+Second run with `-FirstOpenWorkspace` (scratch on D:, default temp on C:): all four 200,000-entry opens took 11.0 seconds, including both at 60 seconds. On this machine the wait also occurred outside C: and system temp. A 50,000-entry run with `-FirstOpenResults` produced valid JSON whose summary matched its samples. It also showed that fixtures differ in bytes between samples because of entry timestamps. Next step: on a second machine, run `-FirstOpenRepeats 4 -FirstOpenAgesMs 0,60000,180000` on each volume. Report how often the wait occurs at each age. Age results are correlational. A wait that fades with age would be consistent with post-write processing but would not prove it. A wait that persists would not rule out background work that lasts longer than the tested ages or runs on its own schedule. Attributing the wait to a component needs local tracing scoped to the synthetic workload.
+
+The ignored `out/first-open-control.ps1` remains the one-sample reference. The new mode replaces its single age with a schedule, adds a second fingerprint path and stops on the first failure.
 
 ## Return to integration
 
