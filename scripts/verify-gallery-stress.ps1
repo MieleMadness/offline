@@ -12,6 +12,9 @@ param(
     [Parameter(ParameterSetName='FirstOpen')][string]$FirstOpenResults,
     # Scratch in a fresh folder under the checkout's ignored out folder instead of system temp.
     [Parameter(ParameterSetName='FirstOpen')][switch]$FirstOpenWorkspace,
+    # Content x extension factor: Zip (default, original procedure), ZipAsDat,
+    # FillerAsZip, FillerAsDat. Comma list like the ages; parsed below.
+    [Parameter(ParameterSetName='FirstOpen')][ValidateCount(1,4)][string[]]$FirstOpenVariants=@('Zip'),
     [ValidateSet(50000,100000,200000,250000)][int]$Count=100000,
     [ValidateRange(1,100)][int]$PathRepeats=12,
     [ValidateRange(1,30)][int]$Passes=3,
@@ -64,6 +67,9 @@ if ($FirstOpen) {
         if (!(Test-Path -LiteralPath (Split-Path -Parent $FirstOpenResults) -PathType Container)) { throw 'First-open results folder does not exist.' }
     }
     . (Join-Path $PSScriptRoot 'first-open-benchmark.ps1')
+    $firstOpenVariants=ConvertTo-FirstOpenVariants $FirstOpenVariants
+    # Built now so an oversized or invalid plan fails before any scratch exists.
+    $plan=@(Get-FirstOpenSchedule $firstOpenAges $FirstOpenRepeats $firstOpenVariants)
     $firstOpenOwned=@()
 }
 if (($ExtendedScroll -or $ReadDelayMs -or $HighDpi -or $RequireReady) -and ($Frames -eq 'Off' -or $StartupOnly)) { throw 'Frame checks require -Frames Auto or Software and a full run.' }
@@ -221,50 +227,98 @@ try {
     if ($FirstOpen) {
         # Fresh fixture per sample. The age clock starts when the writer closes.
         # No metadata query, hash or other open precedes the timed open.
-        $plan=@(Get-FirstOpenSchedule $firstOpenAges $FirstOpenRepeats)
-        $firstOpenOwned=@($plan | ForEach-Object { "first-open-$($_.Sample).zip" })
+        # Variants change only the measured file's content and extension.
+        $hasFiller=@($plan | Where-Object { (Get-FirstOpenVariantSpec $_.Variant).Content -eq 'Filler' }).Count -gt 0
+        $probeName='first-open-length-probe.zip'
+        $firstOpenOwned=@($plan | ForEach-Object { Get-FirstOpenFixtureName $_ })
+        if ($hasFiller) { $firstOpenOwned+=$probeName }
         $drives=Get-FirstOpenDriveReport $qa.FullName $temp
-        Write-Output "First-open scratch drive=$($drives.ScratchDrive) defaultTempDrive=$($drives.DefaultTempDrive) sameDrive=$($drives.SameDrive) workspace=$([bool]$FirstOpenWorkspace) freeGiB=$([Math]::Round($drives.FreeBytes/1GB,1))"
-        # One fixture exists at a time; keep a wide margin for the largest options.
+        Write-Output "First-open scratch drive=$($drives.ScratchDrive) defaultTempDrive=$($drives.DefaultTempDrive) sameDrive=$($drives.SameDrive) systemDrive=$($drives.IsSystemDrive) fs=$($drives.FileSystem) type=$($drives.DriveType) linked=$($drives.ScratchIsLinked) workspace=$([bool]$FirstOpenWorkspace) freeGiB=$([Math]::Round($drives.FreeBytes/1GB,1))"
+        # One fixture exists at a time (the length probe is deleted before the
+        # first sample); keep a wide margin for the largest options.
         $needBytes=4GB+[long]$PayloadGiB*1GB
         if ($drives.FreeBytes -lt $needBytes) { throw "First-open scratch drive needs at least $([Math]::Round($needBytes/1GB)) GiB free." }
         $samples=[Collections.Generic.List[object]]::new()
         $failure=$null
-        Write-Output "First-open benchmark $Count entries, $($plan.Count) fresh fixtures, agesMs=$($firstOpenAges -join ','), repeats=$FirstOpenRepeats"
+        $lengthProbe=$null
+        $step=$null
+        Write-Output "First-open benchmark $Count entries, $($plan.Count) fresh fixtures, agesMs=$($firstOpenAges -join ','), repeats=$FirstOpenRepeats, variants=$($firstOpenVariants -join ',')"
         try {
-            foreach ($step in $plan) {
-                $fixture=Join-Path $qa "first-open-$($step.Sample).zip"
+            if ($hasFiller) {
+                # Filler must match the ZIP length without touching a measured file
+                # early. Write one ZIP with the same generator before any sample,
+                # read its length on a handle (the open is timed for reference
+                # only), then delete it. ZIP-content samples must match this length.
+                $probe=Join-Path $qa $probeName
                 $random=[Random]::new(74)
                 $writer=[Diagnostics.Stopwatch]::StartNew()
-                New-GalleryZip $fixture
+                New-GalleryZip $probe
+                $probeWriteMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
+                try {
+                    $writer.Restart()
+                    $handle=Open-FirstOpenHandle $probe
+                    $probeOpenMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
+                    try { $probeBytes=[IO.RandomAccess]::GetLength($handle) } finally { $handle.Dispose() }
+                } finally { $probeDeleteMs=Remove-FirstOpenFixture $probe }
+                if ($probeBytes -le 0) { throw 'First-open length probe is empty.' }
+                $lengthProbe=[ordered]@{ bytes=$probeBytes; writeMs=$probeWriteMs; openMs=$probeOpenMs; deleteMs=$probeDeleteMs }
+                Write-Output "First-open length probe bytes=$probeBytes writeMs=$probeWriteMs openMs=$probeOpenMs deleteMs=$probeDeleteMs (reference only, not a sample)"
+            }
+            foreach ($step in $plan) {
+                $spec=Get-FirstOpenVariantSpec $step.Variant
+                $fixture=Join-Path $qa (Get-FirstOpenFixtureName $step)
+                $random=[Random]::new(74)
+                $writer=[Diagnostics.Stopwatch]::StartNew()
+                if ($spec.Content -eq 'Zip') { New-GalleryZip $fixture }
+                else { New-FirstOpenFiller $fixture $probeBytes (Get-FirstOpenFillerSeed $step.Sample) }
                 $age=[Diagnostics.Stopwatch]::StartNew()
                 $writeMs=[Math]::Round($writer.Elapsed.TotalMilliseconds,1)
-                try { $row=Measure-FirstOpenSample $fixture $age $step }
-                finally { $deleteMs=Remove-FirstOpenFixture $fixture }
+                $result=Invoke-FirstOpenStep { Measure-FirstOpenSample $fixture $age $step } { Remove-FirstOpenFixture $fixture }
+                $row=$result.Row
                 $row | Add-Member -NotePropertyName WriteMs -NotePropertyValue $writeMs
-                $row | Add-Member -NotePropertyName DeleteMs -NotePropertyValue $deleteMs
+                $row | Add-Member -NotePropertyName DeleteMs -NotePropertyValue $result.DeleteMs
+                # Checked after the timed open and full verification, never before.
+                # A wrong-length row is kept as evidence but rejected from the summary.
+                $wrongLength=[bool]($lengthProbe -and $row.Bytes -ne $probeBytes)
+                if ($wrongLength) { $row | Add-Member -NotePropertyName Rejected -NotePropertyValue 'length' }
                 $samples.Add($row)
                 Write-Output (Format-FirstOpenSample $row)
+                if ($wrongLength) {
+                    throw "First-open $($step.Variant) fixture is $($row.Bytes) bytes but the length probe was $probeBytes."
+                }
             }
         } catch {
             $failure=$_
-            Write-Output "First-open sample $($step.Sample) failed. Stopping."
+            $which=if ($step) { "sample $($step.Sample)" } else { 'length probe' }
+            Write-Output "First-open $which failed. Stopping."
         }
         $summary=@(Get-FirstOpenSummary $samples $FirstOpenSlowMs)
         foreach ($row in $summary) { Write-Output (Format-FirstOpenSummary $row $FirstOpenSlowMs) }
         if ($FirstOpenResults) {
             # Synthetic measurements only. Temporary paths are redacted.
             $message=if ($failure) { $failure.Exception.Message.Replace($qa.FullName,'<temp>') } else { $null }
+            # Format 1 keys the summary by age alone. Any non-default variant list
+            # keys it by (variant, age), which a format-1 reader would conflate,
+            # so those files are format 2. Zip-only runs stay format 1 with
+            # additive variant fields.
+            $format=if ($firstOpenVariants.Count -eq 1 -and $firstOpenVariants[0] -eq 'Zip') { 1 } else { 2 }
             [ordered]@{
-                benchmark='first-open'; format=1; status=if ($failure) { 'failed' } else { 'passed' }; failure=$message
+                benchmark='first-open'; format=$format; status=if ($failure) { 'failed' } else { 'passed' }; failure=$message
+                failedSample=if ($failure -and $step) { $step.Sample } else { $null }
+                failedVariant=if ($failure -and $step) { $step.Variant } else { $null }
+                failedPhase=if (!$failure) { $null } elseif ($step) { 'sample' } else { 'length probe' }
                 volume=[IO.Path]::GetPathRoot($qa.FullName); defaultTempVolume=[IO.Path]::GetPathRoot($temp)
+                # Same report object as the console line, so the two never disagree.
+                drive=$drives
                 workspace=[bool]$FirstOpenWorkspace
                 parameters=[ordered]@{
                     count=$Count; pathRepeats=$PathRepeats; uniquePaths=[bool]$UniquePaths; disjointPaths=[bool]$DisjointPaths
                     legacyNames=[bool]$LegacyNames; variedPhotos=[bool]$VariedPhotos; livePhotos=[bool]$LivePhotos
                     assetPhotos=[bool]$AssetPhotos; extraMovies=$ExtraMovies; payloadGiB=$PayloadGiB
                     agesMs=$firstOpenAges; repeats=$FirstOpenRepeats; slowMs=$FirstOpenSlowMs
+                    variants=$firstOpenVariants
                 }
+                lengthProbe=$lengthProbe
                 samples=$samples; summary=$summary
             } | ConvertTo-Json -Depth 5 | Out-File -LiteralPath $FirstOpenResults -NoClobber -Encoding utf8
             Write-Output 'First-open results written'
@@ -294,6 +348,7 @@ try {
     $env:OFFLINE_GALLERY_VERIFY_PASSES=[string]$VerifyPasses
     $env:OFFLINE_GALLERY_BYTES=[string](Get-Item -LiteralPath $path).Length
     $env:OFFLINE_GALLERY_SHA=$before
+    $hostFailure=$null
     $owned=Start-Process -FilePath $exe -ArgumentList workspace -WindowStyle Hidden -PassThru -RedirectStandardError $log
     try {
         $null=$owned.Handle
@@ -380,19 +435,31 @@ try {
         if ($owned.ExitCode -ne 0 -or !(Select-String -LiteralPath $log -SimpleMatch 'Gallery stress passed' -Quiet)) {
             throw "Gallery stress failed with host exit code $($owned.ExitCode)"
         }
+    } catch {
+        $hostFailure=$_
+        throw
     } finally {
         foreach ($counter in $engines) { $counter.Dispose() }
         if (!$owned.HasExited) { $owned.Kill(); $owned.WaitForExit() }
-        Get-Content -LiteralPath $log -Tail 60 | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
-        # Cross-check even if the driver exited before reporting success.
-        $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-        if ($after -ne $before) { throw 'Independent ZIP fingerprints differ before and after the test.' }
-        Write-Output 'Independent ZIP fingerprint unchanged'
+        Get-Content -LiteralPath $log -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { $_.Substring(0,[Math]::Min(300,$_.Length)) }
+        # Cross-check even if the driver exited before reporting success. A
+        # cross-check problem never replaces an earlier host/app failure.
+        try {
+            $after=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+            $fingerprintError=if ($after -ne $before) { 'Independent ZIP fingerprints differ before and after the test.' } else { $null }
+        } catch { $fingerprintError="Independent ZIP fingerprint check failed: $($_.Exception.Message)" }
+        if ($fingerprintError) {
+            if ($hostFailure) { Write-Warning $fingerprintError }
+            else { throw $fingerprintError }
+        } else { Write-Output 'Independent ZIP fingerprint unchanged' }
     }
 } finally {
     if ($FirstOpenWorkspace) {
         # Owned fixtures only, then the folder only if nothing else is inside.
-        if (!(Remove-FirstOpenWorkspace $qa $firstOpenOwned)) { Write-Warning 'First-open workspace kept because it holds files this run did not create.' }
+        # A cleanup error is a warning so it never replaces the run's own failure.
+        try {
+            if (!(Remove-FirstOpenWorkspace $qa $firstOpenOwned)) { Write-Warning 'First-open workspace kept because it holds files this run did not create.' }
+        } catch { Write-Warning "First-open workspace cleanup failed: $($_.Exception.Message)" }
     } elseif (($dir=Get-Item -LiteralPath $qa.FullName) -and $dir.Parent.FullName -eq $temp.TrimEnd('\') -and $dir.Name -match '^offline-native-history-[a-f0-9-]{36}$' -and !$dir.LinkType) {
         # WebView2 children may still be flushing their isolated profile.
         for ($retry=0; $retry -lt 20; $retry++) {

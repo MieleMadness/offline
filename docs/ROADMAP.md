@@ -65,7 +65,16 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] [Combine inventory and preview discovery](ACCEPTANCE.md#import-pass-comparison) while preserving full-directory validation, cancellation and history order. The paired 100,000-photo test cut median scan time from 673 to 218 ms.
 - [x] [Time the complete Windows import](ACCEPTANCE.md#windows-import-results). Separate file open, verification, ZIP parsing, inventory, preview and gallery work. Reproduce the intermittent 11-second wait outside Offline on both local volumes.
 - [x] Run the opt-in [first-open benchmark](ACCEPTANCE.md#first-open-benchmark) on fresh synthetic ZIPs at alternating ages, with repeats and fingerprint checks. All five fresh 200,000-entry opens waited 11.0 seconds. One of three waited at 60 seconds. The reopen after hashing waited too. With `-FirstOpenWorkspace` on D:, all four opens waited, including both at 60 seconds.
-- [ ] Investigate the Windows wait on a second machine and slower external storage with the [read-only control](ACCEPTANCE.md#independent-read-only-opens). The responsible Windows component is still unknown. Keep the read lock and full verification.
+- [x] Run the [content and extension variants](ENGINEERING_HANDOFF.md#content-and-extension-variants-measured-2026-12-24) of the first-open benchmark (`-FirstOpenVariants`). Eight samples (n=2 per variant, D:) showed the wait follows ZIP content, not the `.zip` extension. The 28 script tests pass.
+- [ ] Decide the search differences pinned by `src/language-search-parity.test.ts` and `src/search-field-parity.test.ts`, then fix the bugs they found:
+  - The preview excerpt can split an emoji.
+  - Text that changes length when lowercased (`İ`) can push the excerpt past the match.
+  - Message paths and data category IDs are searched only in saved history.
+  - Only the preview matches queries that span two fields.
+  - Only the preview limits queries to 200 characters.
+
+  The tests are not committed yet. The emoji and `İ` excerpt fixes are in progress.
+- [ ] Investigate the Windows wait on a second machine and slower external storage with the [read-only control](ACCEPTANCE.md#independent-read-only-opens). The responsible Windows component is still unknown. On 2026-12-24, the content/extension variants (n=2 each, D:) showed that the roughly 11 s wait follows ZIP content, not the `.zip` extension. Same-length filler opens in about 4 ms. This points to content scanning, which is not yet confirmed. Keep the read lock and full verification.
 - [ ] Reduce first-page variation after reconnect and deep-folder inventory cost. Repeat cold first-page and search tests separately from fresh import timing.
 - [ ] Exercise conflicting Unicode extra fields at scale and mixed legacy encodings beyond the translated-name budget. The original v0.75.0 mismatch lacked enough evidence for a definitive diagnosis.
 - [ ] Measure first displayed frames on real iPhone clips and identifier coverage with large compressed track tables. Check cold searches on slower drives with more than 32 MiB of translated names.

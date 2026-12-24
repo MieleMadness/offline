@@ -78,6 +78,44 @@ Measured results: all five fresh 200,000-entry opens took 11.0 seconds, across b
 
 Second run with `-FirstOpenWorkspace` (scratch on D:, default temp on C:): all four 200,000-entry opens took 11.0 seconds, including both at 60 seconds. On this machine the wait also occurred outside C: and system temp. A 50,000-entry run with `-FirstOpenResults` produced valid JSON whose summary matched its samples. It also showed that fixtures differ in bytes between samples because of entry timestamps. Next step: on a second machine, run `-FirstOpenRepeats 4 -FirstOpenAgesMs 0,60000,180000` on each volume. Report how often the wait occurs at each age. Age results are correlational. A wait that fades with age would be consistent with post-write processing but would not prove it. A wait that persists would not rule out background work that lasts longer than the tested ages or runs on its own schedule. Attributing the wait to a component needs local tracing scoped to the synthetic workload.
 
+#### Content and extension variants (measured 2026-12-24)
+
+`-FirstOpenVariants Zip,ZipAsDat,FillerAsZip,FillerAsDat` separates file content (real ZIP or same-length random filler) from extension (`.zip` or `.dat`). If the wait follows the extension, a scanner or filter keyed on file type is the most likely cause. If it follows the content, something that parses ZIPs is.
+
+Result: the tests passed, then one run of the commands below (all 28 cases, including later additions, pass as of 2026-12-24). Scratch was on D: (NTFS, fixed, not linked), 200,000 entries, 649,124,676 bytes in every sample, all fingerprints matched, 2 samples per variant at age 0:
+
+| Variant | open median ms | reopen median ms | hash ms |
+|---|---|---|---|
+| Zip | 11006.7 | 11003.4 | ~12200–13000 |
+| ZipAsDat | 11004.6 | 11011.4 | ~12200–12500 |
+| FillerAsZip | 4.0 | 1.2 | ~860–900 |
+| FillerAsDat | 3.7 | 0.8 | ~820–880 |
+
+The roughly 11 s wait **follows the content, not the extension**. Renaming a ZIP to `.dat` changes nothing. Same-length filler opens in about 4 ms. Reopening right after the hash waits again, so the result is not cached per file. Hashing ZIP content is also about 14 times slower. That points to something that inspects ZIP content on every open (most likely real-time antivirus archive scanning). This was not confirmed: no security settings were inspected or changed. With only n=2 per variant on one machine, treat this as a strong indication, not a proof.
+
+Follow-up fixes to the scripts, after this run, with tests rerun and passing: a sample whose length differs from the length probe is now flagged `Rejected='length'`. It stays in the raw samples but is left out of the summary. In regular (host) mode, a fingerprint cross-check failure no longer hides an earlier host or app exit failure. It is reported as a warning instead. The benchmark was not rerun after these fixes. Commands:
+
+```powershell
+pwsh -NoProfile -File scripts/first-open-benchmark.test.ps1
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 200000 -UniquePaths -VariedPhotos -FirstOpenAgesMs 0 -FirstOpenRepeats 2 -FirstOpenVariants Zip,ZipAsDat,FillerAsZip,FillerAsDat -FirstOpenWorkspace -FirstOpenResults out/first-open-variants.json
+```
+
+Review fixes from an independent read-only review:
+- A cleanup error no longer replaces the measurement failure. This covers the per-sample cleanup (`Invoke-FirstOpenStep`) and the workspace cleanup.
+- Fixture removal reports the file name, attempt count and last error.
+- Mismatch errors name the sample, the variant, and the expected and actual sizes or both hashes.
+- The JSON adds `failedSample`, `failedVariant` and `failedPhase`.
+- The drive report adds filesystem, drive type, a system-drive flag and a linked-scratch flag. The same object goes to the console line and to the JSON `drive` field.
+
+Still open:
+- The host-mode final cleanup can still mask the host exit-code failure.
+- The GPU-counter warnings drop the exception message.
+- Bus or media type and Defender state are not recorded.
+- A probe delete failure in `finally` can replace the probe's open error (`verify-gallery-stress.ps1`).
+- Cleanup warnings print raw exception messages, which can contain the full user-profile path (console only, not JSON).
+- ZIP-only variant runs (`Zip,ZipAsDat`) have no length probe to compare against.
+- Next TypeScript-only step: hold one history reader across pause/resume in `HistoryImportControls` so a resume no longer reopens and re-hashes the ZIP (about 23 s per resume). Keep the lock, full hash, cancellation and revocation. Needs a release control and an idle timeout.
+
 The ignored `out/first-open-control.ps1` remains the one-sample reference. The new mode replaces its single age with a schedule, adds a second fingerprint path and stops on the first failure.
 
 ## Return to integration

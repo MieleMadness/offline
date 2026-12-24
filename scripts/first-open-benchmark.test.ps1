@@ -39,6 +39,108 @@ try {
         Assert-Throws { Get-FirstOpenSchedule @(0) 0 } 'at least 1'
     }
 
+    Test-Case 'default variant list is just Zip and keeps the original schedule' {
+        $plan=@(Get-FirstOpenSchedule @(0,60000) 2)
+        Assert-Equal 'Zip Zip Zip Zip' ($plan.Variant -join ' ') 'default variants'
+        Assert-Equal '0 60000 60000 0' ($plan.TargetAgeMs -join ' ') 'default ages'
+        Assert-Equal 'first-open-3.zip' (Get-FirstOpenFixtureName $plan[2]) 'default name'
+        $param=(Get-Command $stress).ScriptBlock.Ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'FirstOpenVariants' }
+        Assert-Equal "@('Zip')" $param.DefaultValue.Extent.Text 'script default'
+    }
+
+    Test-Case 'schedule interleaves variants within ages and reverses whole rounds' {
+        $plan=@(Get-FirstOpenSchedule @(0,60000) 2 @('Zip','FillerAsDat'))
+        Assert-Equal 'Zip FillerAsDat Zip FillerAsDat FillerAsDat Zip FillerAsDat Zip' ($plan.Variant -join ' ') 'variants'
+        Assert-Equal '0 0 60000 60000 60000 60000 0 0' ($plan.TargetAgeMs -join ' ') 'ages'
+        Assert-Equal '1 1 1 1 2 2 2 2' ($plan.Round -join ' ') 'rounds'
+        Assert-Equal '1 2 3 4 5 6 7 8' ($plan.Sample -join ' ') 'samples'
+        # Each (variant, age) appears once per round, and ABBA pairs balance positions.
+        $four=@(Get-FirstOpenSchedule @(0) 4 @('Zip','ZipAsDat','FillerAsZip','FillerAsDat'))
+        foreach ($v in 'Zip','ZipAsDat','FillerAsZip','FillerAsDat') {
+            $positions=@($four | Where-Object Variant -eq $v | ForEach-Object { ($_.Sample-1)%4 })
+            Assert-Equal '6' (($positions | Measure-Object -Sum).Sum) "$v position sum"
+        }
+        Assert-Equal 'first-open-2.dat first-open-3.zip first-open-4.dat' (($four[1..3] | ForEach-Object { Get-FirstOpenFixtureName $_ }) -join ' ') 'names'
+    }
+
+    Test-Case 'variant parsing canonicalizes and rejects unknown, duplicate and empty' {
+        Assert-Equal 'Zip FillerAsDat' ((ConvertTo-FirstOpenVariants @('zip, filleRasdat')) -join ' ') 'canonical'
+        Assert-Equal 'ZipAsDat FillerAsZip' ((ConvertTo-FirstOpenVariants @('ZipAsDat','FillerAsZip')) -join ' ') 'array form'
+        Assert-Equal 'String[]' (ConvertTo-FirstOpenVariants 'Zip').GetType().Name 'single stays an array'
+        Assert-Throws { ConvertTo-FirstOpenVariants 'Zip,Rar' } "Unknown first-open variant 'Rar'"
+        Assert-Throws { ConvertTo-FirstOpenVariants 'Zip,zip' } 'distinct'
+        Assert-Throws { ConvertTo-FirstOpenVariants 'Zip,' } "Unknown first-open variant ''"
+        Assert-Throws { ConvertTo-FirstOpenVariants 'Zip*' } 'Unknown'
+        Assert-Throws { Get-FirstOpenSchedule @(0) 1 @('Zip','Bogus') } 'Unknown'
+        Assert-Throws { Get-FirstOpenSchedule @(0) 1 @('Zip','Zip') } 'distinct'
+        Assert-Throws { Get-FirstOpenSchedule @(0) 1 @() } 'at least one first-open variant'
+    }
+
+    Test-Case 'schedule caps total fresh fixtures at 60 without rejecting any former default-variant plan' {
+        Assert-Equal '60' @(Get-FirstOpenSchedule @(1,2,3,4,5,6) 10).Count 'largest Zip-only plan'
+        Assert-Equal '60' @(Get-FirstOpenSchedule @(1,2,3) 5 @('Zip','ZipAsDat','FillerAsZip','FillerAsDat')).Count 'at the cap'
+        Assert-Throws { Get-FirstOpenSchedule @(1,2,3,4,5,6) 3 @('Zip','ZipAsDat','FillerAsZip','FillerAsDat') } 'needs 72 fresh fixtures; the limit is 60'
+    }
+
+    Test-Case 'filler is deterministic, exact length, marked and free of ZIP signatures' {
+        $a=Join-Path $temp 'filler-a.dat'; $b=Join-Path $temp 'filler-b.zip'; $c=Join-Path $temp 'filler-c.dat'
+        $length=4MB+7
+        New-FirstOpenFiller $a $length 7401
+        New-FirstOpenFiller $b $length 7401
+        New-FirstOpenFiller $c $length 7402
+        $bytes=[IO.File]::ReadAllBytes($a)
+        Assert-Equal $length $bytes.Length 'length across a partial block'
+        Assert-Equal '-1' ([Array]::IndexOf($bytes,[byte]0x50)) 'no P byte, so no PK signature'
+        Assert-Equal 'OFFLINE FILLER' ([Text.Encoding]::ASCII.GetString($bytes,0,14)) 'marker'
+        if (@($bytes[16..4095] | Select-Object -Unique).Count -lt 200) { throw 'Filler is not high-entropy' }
+        Assert-Equal (Get-FileHash $a).Hash (Get-FileHash $b).Hash 'same seed same bytes'
+        if ((Get-FileHash $a).Hash -eq (Get-FileHash $c).Hash) { throw 'Different seeds gave the same bytes' }
+        if ((Get-FirstOpenFillerSeed 1) -eq (Get-FirstOpenFillerSeed 2)) { throw 'Seeds not distinct per sample' }
+        $tiny=Join-Path $temp 'filler-tiny.dat'
+        New-FirstOpenFiller $tiny 5 1
+        Assert-Equal 'OFFLI' ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($tiny))) 'tiny truncates marker'
+        Assert-Throws { New-FirstOpenFiller $a 10 1 } 'exists'
+        Assert-Equal $length (Get-Item -LiteralPath $a).Length 'existing file untouched'
+        Assert-Throws { New-FirstOpenFiller (Join-Path $temp 'zero.dat') 0 1 } 'positive'
+        $row=Measure-FirstOpenSample $c ([Diagnostics.Stopwatch]::StartNew()) ([pscustomobject]@{Sample=4;Round=1;TargetAgeMs=0;Variant='FillerAsDat'})
+        Assert-Equal "FillerAsDat $length" "$($row.Variant) $($row.Bytes)" 'filler sample'
+        if ((Format-FirstOpenSample $row) -notmatch 'fingerprints=matched variant=FillerAsDat$') { throw 'Variant not appended to sample line' }
+        foreach ($f in $a,$b,$c,$tiny) { Remove-Item -LiteralPath $f }
+    }
+
+    Test-Case 'summary groups by variant and age in first-appearance order' {
+        $rows=@(
+            [pscustomobject]@{Sample=1;TargetAgeMs=0;Variant='Zip';OpenMs=11000;ReopenMs=11000}
+            [pscustomobject]@{Sample=2;TargetAgeMs=0;Variant='FillerAsZip';OpenMs=1;ReopenMs=0.5}
+            [pscustomobject]@{Sample=3;TargetAgeMs=60000;Variant='Zip';OpenMs=2;ReopenMs=0.5}
+            [pscustomobject]@{Sample=4;TargetAgeMs=60000;Variant='FillerAsZip';OpenMs=3;ReopenMs=0.5}
+            [pscustomobject]@{Sample=5;TargetAgeMs=60000;Variant='FillerAsZip';OpenMs=5;ReopenMs=0.5}
+            [pscustomobject]@{Sample=6;TargetAgeMs=0;Variant='Zip';OpenMs=11002;ReopenMs=11000}
+        )
+        $summary=@(Get-FirstOpenSummary $rows 1000)
+        Assert-Equal 'Zip/0 FillerAsZip/0 Zip/60000 FillerAsZip/60000' (($summary | ForEach-Object { "$($_.Variant)/$($_.TargetAgeMs)" }) -join ' ') 'keys'
+        Assert-Equal '2 1 1 2' ($summary.Samples -join ' ') 'counts'
+        Assert-Equal '1,6' ($summary[0].SlowSamples -join ',') 'slow Zip at 0'
+        Assert-Equal '0' $summary[1].SlowOpens 'filler at 0 not slow'
+        Assert-Equal '4' $summary[3].MedianOpenMs 'filler median at 60000'
+        if ((Format-FirstOpenSummary $summary[1] 1000) -notmatch ' variant=FillerAsZip$') { throw 'Variant not appended to summary line' }
+        # Rows without a variant (older callers) count as Zip.
+        $legacy=@(Get-FirstOpenSummary @([pscustomobject]@{Sample=1;TargetAgeMs=0;OpenMs=1;ReopenMs=1},$rows[0]) 1000)
+        Assert-Equal '1' $legacy.Count 'missing variant grouped with Zip'
+    }
+
+    Test-Case 'summary excludes rejected wrong-length samples' {
+        $rows=@(
+            [pscustomobject]@{Sample=1;TargetAgeMs=0;OpenMs=2;ReopenMs=1;Variant='Zip'}
+            [pscustomobject]@{Sample=2;TargetAgeMs=0;OpenMs=99999;ReopenMs=99999;Variant='Zip';Rejected='length'}
+            [pscustomobject]@{Sample=3;TargetAgeMs=0;OpenMs=4;ReopenMs=1;Variant='FillerAsZip';Rejected='length'}
+        )
+        $summary=@(Get-FirstOpenSummary $rows 1000)
+        Assert-Equal '1' $summary.Count 'rejected-only group dropped'
+        Assert-Equal '1' $summary[0].Samples 'count'
+        Assert-Equal '2' $summary[0].MaxOpenMs 'rejected open ignored'
+        Assert-Equal '0' $summary[0].SlowOpens 'rejected not slow'
+    }
     Test-Case 'summary groups by age with medians and every slow sample' {
         $rows=@(
             [pscustomobject]@{Sample=1;TargetAgeMs=0;OpenMs=11005.2;ReopenMs=11001}
@@ -138,6 +240,20 @@ try {
         Assert-Equal 'True' (Remove-FirstOpenWorkspace $ws @()) 'idempotent'
     }
 
+    Test-Case 'workspace cleanup removes variant names and the probe but refuses near misses' {
+        $ws=New-FirstOpenWorkspace $root.FullName
+        $owned='first-open-1.dat','first-open-2.zip','first-open-length-probe.zip'
+        $foreign='first-open-3.exe','first-open-4.zip.lnk','first-open-x.dat','first-open-length-probe.dat','first-open-5.dat.txt','first-open-6.DAT'
+        foreach ($n in $owned+$foreign) { [IO.File]::WriteAllBytes((Join-Path $ws.FullName $n),[byte[]](7)) }
+        # Every foreign name is listed as owned too; the pattern must still refuse it.
+        # first-open-6.DAT is listed only in upper case, which is not a name this benchmark writes.
+        Assert-Equal 'False' (Remove-FirstOpenWorkspace $ws ($owned+$foreign+'FIRST-OPEN-6.DAT'+'..\first-open-7.dat')) 'kept'
+        $left=@(Get-ChildItem -LiteralPath $ws.FullName | ForEach-Object Name | Sort-Object)
+        Assert-Equal (($foreign | Sort-Object) -join ' ') ($left -join ' ') 'only foreign names survive'
+        foreach ($n in $foreign) { Remove-Item -LiteralPath (Join-Path $ws.FullName $n) }
+        Assert-Equal 'True' (Remove-FirstOpenWorkspace $ws @()) 'removed when empty'
+    }
+
     Test-Case 'workspace cleanup does not recurse into or follow links' {
         $ws=New-FirstOpenWorkspace $root.FullName
         $outside=New-Item -ItemType Directory -Path (Join-Path $temp 'outside')
@@ -158,6 +274,48 @@ try {
         foreach ($drive in $report.ScratchDrive,$report.DefaultTempDrive) { if ($drive -notmatch '^[A-Za-z]:$') { throw "Not a drive letter: $drive" } }
         Assert-Equal 'True' $report.SameDrive 'temp vs temp'
         if ($report.FreeBytes -le 0) { throw 'No free space reported' }
+        if (!$report.FileSystem) { throw 'No filesystem reported' }
+        if (!$report.DriveType) { throw 'No drive type reported' }
+        Assert-Equal ($report.ScratchDrive -eq $env:SystemDrive.TrimEnd('\')) $report.IsSystemDrive 'system drive flag'
+        Assert-Equal 'False' $report.ScratchIsLinked 'plain scratch'
+    }
+
+    Test-Case 'drive report flags a junction scratch folder' {
+        $target=New-Item -ItemType Directory -Path (Join-Path $temp 'junction-target')
+        $junction=Join-Path $temp 'junction-scratch'
+        $null=New-Item -ItemType Junction -Path $junction -Target $target.FullName
+        try { Assert-Equal 'True' (Get-FirstOpenDriveReport $junction ([IO.Path]::GetTempPath())).ScratchIsLinked 'linked' }
+        finally { [IO.Directory]::Delete($junction,$false) }
+    }
+
+    Test-Case 'cleanup failure never replaces a measurement failure' {
+        Assert-Throws {
+            Invoke-FirstOpenStep { throw 'Sample 3 Zip: independent first-open fingerprints differ (Get-FileHash A, handle B).' } { throw 'Could not remove' } 3>$null
+        } 'Sample 3 Zip: independent first-open fingerprints differ \(Get-FileHash A, handle B\)'
+        Assert-Throws { Invoke-FirstOpenStep { 'row' } { throw 'Could not remove x' } } 'Could not remove x'
+        $ok=Invoke-FirstOpenStep { 'row' } { 12.5 }
+        Assert-Equal 'row' $ok.Row 'row'
+        Assert-Equal '12.5' $ok.DeleteMs 'deleteMs'
+    }
+
+    Test-Case 'fixture removal reports the cause after its attempts' {
+        $held=Join-Path $temp 'first-open-9.zip'
+        [IO.File]::WriteAllBytes($held,[byte[]](1,2,3))
+        $lock=[IO.File]::Open($held,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+        try { Assert-Throws { Remove-FirstOpenFixture $held 2 } "first-open-9\.zip' after 2 attempts: .+" }
+        finally { $lock.Dispose() }
+        $null=Remove-FirstOpenFixture $held
+    }
+
+    Test-Case 'fingerprint mismatch names the sample and both hashes' {
+        $file=Join-Path $temp 'first-open-11.zip'
+        [IO.File]::WriteAllBytes($file,[byte[]](1..64))
+        function Get-FileHash { [pscustomobject]@{ Hash='00' } }
+        try {
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            $step=[pscustomobject]@{ Sample=11; Round=1; TargetAgeMs=0; Variant='ZipAsDat' }
+            Assert-Throws { Measure-FirstOpenSample $file $clock $step } 'Sample 11 ZipAsDat: independent first-open fingerprints differ \(Get-FileHash 00, handle [0-9A-F]{64}\)'
+        } finally { Remove-Item Function:\Get-FileHash }
     }
 
     Test-Case 'regular mode still requires -Executable and stays the default' {
@@ -167,10 +325,11 @@ try {
         $hostSet=$command.ParameterSets | Where-Object Name -eq 'Host'
         $exe=$hostSet.Parameters | Where-Object Name -eq 'Executable'
         Assert-Equal 'True' $exe.IsMandatory 'Executable mandatory'
-        foreach ($name in 'FirstOpen','FirstOpenWorkspace') {
+        foreach ($name in 'FirstOpen','FirstOpenWorkspace','FirstOpenVariants') {
             if ($hostSet.Parameters.Name -contains $name) { throw "$name leaked into the host set" }
         }
         Assert-Throws { & $stress -Executable 'x.exe' -FirstOpenWorkspace } 'parameter set'
+        Assert-Throws { & $stress -Executable 'x.exe' -FirstOpenVariants 'Zip' } 'parameter set'
     }
 
     Test-Case 'workspace mode rejects bad options before creating scratch' {
@@ -179,6 +338,10 @@ try {
         $before=& $count
         Assert-Throws { & $stress -FirstOpen -FirstOpenWorkspace -ProbeOpen } 'launches no host'
         Assert-Throws { & $stress -FirstOpen -FirstOpenWorkspace -FirstOpenAgesMs '0,0' } 'distinct'
+        Assert-Throws { & $stress -FirstOpen -FirstOpenWorkspace -FirstOpenVariants 'Zip,Bogus' } 'Unknown first-open variant'
+        Assert-Throws { & $stress -FirstOpen -FirstOpenWorkspace -FirstOpenVariants 'FillerAsZip,fillerasZIP' } 'distinct'
+        # 6 ages x 2 variants x 10 repeats = 120. Must exceed the cap, or this would run a real benchmark.
+        Assert-Throws { & $stress -FirstOpen -FirstOpenWorkspace -FirstOpenRepeats 10 -FirstOpenAgesMs '1,2,3,4,5,6' -FirstOpenVariants 'Zip,ZipAsDat' } 'needs 120 fresh fixtures; the limit is 60'
         Assert-Equal $before (& $count) 'no workspace created'
     }
 
@@ -199,6 +362,9 @@ try {
         Assert-Throws { & $stress -FirstOpen -FirstOpenAgesMs '0,x' } 'range'
         Assert-Throws { & $stress -FirstOpen -FirstOpenAgesMs '0,600001' } 'range'
         Assert-Throws { & $stress -FirstOpen -FirstOpenAgesMs '1,2,3,4,5,6,7' } '1 to 6'
+        Assert-Throws { & $stress -FirstOpen -FirstOpenVariants 'Zip,Tar' } "Unknown first-open variant 'Tar'"
+        Assert-Throws { & $stress -FirstOpen -FirstOpenVariants 'Zip','ZipAsDat','FillerAsZip','FillerAsDat','Zip' } "parameter 'FirstOpenVariants'"
+        Assert-Throws { & $stress -FirstOpen -FirstOpenRepeats 10 -FirstOpenAgesMs '0,1' -FirstOpenVariants 'Zip,ZipAsDat,FillerAsZip,FillerAsDat' } 'needs 80 fresh fixtures'
         $after=@(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 'offline-native-history-*' -Directory -ErrorAction SilentlyContinue).Count
         Assert-Equal $before $after 'no fixture directory created'
         Assert-Equal '{}' (Get-Content -LiteralPath $existing -Raw).Trim() 'existing results untouched'
