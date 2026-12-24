@@ -33,7 +33,11 @@ The native adapter now builds on Offline 0.79. The desktop check enforces commit
 | `peakPrivateMiB` | 400 | 334.1 | 335.2 | 331.6 |
 | `retainedPrivateMiB` | 64 | 20.9 | 20.8 | 21.6 |
 
-Each load ran once, one after another, with no Cargo build observed at the start or end. The release test worker had SHA-256 `786ACAAEAA7119B5EF829D072FB46CB4376CCA9F9FC4F12CFC647177090CEA59`. The reference was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`. Open Photo generated it on December 14 with an earlier version of the shared library. It has not been regenerated in Open Photo with 0.1.23.
+Each load ran once, one after another, with no Cargo build observed at the start or end. The release test worker had SHA-256 `786ACAAEAA7119B5EF829D072FB46CB4376CCA9F9FC4F12CFC647177090CEA59`. The reference was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`. 
+
+### Open Photo reference
+
+Open Photo generated the reference on December 14 with an earlier version of the shared library. We ran `full_batch_archive_reference` once more on December 23, from Open Photo `d4ddebc312dd78ebe578949d16f57800102cb158` with shared library 0.1.23, in a new output directory. It passed in 165 s. All eight generated photos and `reference.json` were byte for byte identical to the December 14 files. The three Offline runs above therefore also match the current Open Photo results, and no Offline run had to be repeated. The Windows debug test worker had SHA-256 `1979C8E2ADA934C2FD6ABF22AF5E9CC8281F17F717618B354B56C8FE47F497F3`. Its process working set peaked at 1,071 MiB. The generator uses one thread and Open Photo's standard loader, so its time and memory are not comparable with the Offline worker.
 
 ### Verification stalls
 
@@ -41,7 +45,7 @@ The cause of the 7.47, 21.10 and 30.02 s verifications is still unknown. None re
 
 - Across 289 retained logs, verification had a median of 0.51 s and a 95th percentile of 0.96 s. Fifteen took more than 1 s.
 - Generated files of the same sizes, read uncached beside ten hashing tasks, took 0.92–1.58 s. All the added time was in reads. This can explain delays of around a second, not the longest ones.
-- Opening a large ZIP can block for 11 s on this PC, as described in [Windows file opens](ACCEPTANCE.md#import-timing-and-windows-file-opens). A generated 596 MB ZIP with 200,000 entries took 11.00–11.01 s on each of four consecutive opens. New copies of the model files opened in at most 6.9 ms. That delay therefore does not explain the model stalls. We have not identified the component that delays the ZIP.
+- Opening a large ZIP can block for 11 s on this PC, as described in [Windows file opens](ACCEPTANCE.md#import-timing-and-windows-file-opens). A generated 596 MB ZIP with 200,000 entries took 11.00–11.01 s on each of four consecutive opens. New copies of the model files opened in at most 6.9 ms. That delay therefore does not explain the model stalls. [Further ZIP measurements](ACCEPTANCE.md#what-affects-the-delay) show that it depends on the number of entries.
 
 ### Checks and remaining work
 

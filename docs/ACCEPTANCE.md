@@ -30,6 +30,21 @@ The native timer records the read-only open, full fingerprint, ZIP parse, invent
 
 The delay reproduced without the app running. Moving the synthetic test to D: and requesting sequential access did not reliably shorten it. The measurements do not establish a file-size threshold, identify the Windows component responsible or describe external-drive behavior. They do not justify changing the production sharing mode or verification. For the D: control only, the test process used the checkout's ignored output directory for TEMP and TMP.
 
+### What affects the delay
+
+`scripts/probe-zip-open.ps1` times opens of one generated ZIP and deletes it afterwards. The table comes from the same generator before we made it a script, one file per case on C: on December 23. The script then repeated 11,012 and 11,005 ms for 200,000 small entries. Every open used read access and read-only sharing.
+
+| Entries | File | Opens (ms) |
+| --- | ---: | ---: |
+| 1,000 | 572 MB | 17 / <1 / <1 |
+| 50,000 | 149 MB | 456 / 1 / <1 |
+| 100,000 | 298 MB | 3,868 / <1 / <1 |
+| 200,000 | 43 MB | 11,007 / 11,012 / 11,000 |
+| 200,000 | 596 MB | 11,010 / 11,004 / 11,010 |
+| 200,000, named `.bin` | 596 MB | 11,007 / 11,012 / 11,010 |
+
+The delay follows the number of entries, not the file size or extension. Smaller archives wait once. At 200,000 entries every open waits about 11 seconds. This is consistent with software that inspects archive contents when a file opens, gives up at a fixed time and only remembers completed checks. That explanation is unconfirmed. Paths and names also matter, since some 100,000-entry archives above opened at once and others took 11 seconds.
+
 ### Import pass comparison
 
 Run `cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --lib compare_inventory_and_preview_passes -- --ignored --nocapture`. The test alternates the two implementations on 100,000 synthetic photo paths and two JSON documents, six samples each. It compares the serialized report and social preview on every run. With ZIP opening, hashing and directory parsing outside the timer, local medians were 673 ms for separate passes and 218 ms for a combined pass. This isolates the duplicate directory walk. Both modes use the current inventory code.
