@@ -269,6 +269,8 @@ GitHub runs lightweight frontend checks on pull requests. The full Windows compi
 
 ## Project guide
 
+- [Engineering handoff and current investigation](docs/ENGINEERING_HANDOFF.md)
+- [Claude Code instructions](CLAUDE.md)
 - [Brand, fonts, palette and interface style](docs/BRAND_GUIDE.md)
 - [Complete phased roadmap](docs/ROADMAP.md)
 - [Family architecture and protection requirements](docs/FAMILY_ARCHITECTURE.md)

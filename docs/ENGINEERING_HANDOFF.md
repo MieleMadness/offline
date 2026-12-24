@@ -1,0 +1,70 @@
+# Offline engineering handoff
+
+## Current assignment for Claude
+
+**Roadmap item 06, Windows ZIP opening.** Determine why a read-only open sometimes takes about 11 seconds before hashing starts. Claude owns the independent diagnosis. Codex owns integration, testing and the roadmap. Start with a written review. Coordinate before changing production code or launching parallel benchmarks.
+
+The reference build is [0.79.0 at 0b6080d](https://github.com/MieleMadness/offline/commit/0b6080d410653b5b532b09a160ad885ffe10069c) on [draft PR #89](https://github.com/MieleMadness/offline/pull/89). Its [Windows and frontend checks passed](https://github.com/MieleMadness/offline/actions/runs/51405702628). This is an unreleased engineering baseline. Check the current branch before using these numbers. The older preview clone example in the README targets a different revision.
+
+Use the existing project on D: in this workspace. The older C: Documents entry points to the same working tree. Keep one source checkout, with GitHub for source history and review. Keep build caches, local diagnostics and generated files under ignored `out/` or the harness's isolated temporary folder. Never commit real export data, raw diagnostic traces, machine identifiers or access tokens. See [AGENTS.md](../AGENTS.md), [privacy](PRIVACY.md) and [verified media](VERIFIED_MEDIA.md).
+
+## Trace the request
+
+| Component | What to check |
+| --- | --- |
+| [Workspace media](../src/workspace-media.ts) | New import calls `read_profile_archive`. Reconnect calls `open_media_source`. Report which path was measured. |
+| [Native source](../src-tauri/src/faces.rs) | `open_locked` opens read-only with Windows `FILE_SHARE_READ`. The timer includes path checks and the open call. Full SHA-256 verification uses explicit offsets, checks length and EOF, and rewinds the same handle. |
+| [Inventory](../src-tauri/src/archive.rs) and [preview](../src-tauri/src/social.rs) | Inventory collects validated document positions. Preview reads content after directory validation. Preserve saved full-history cursor order and text budgets. |
+| [Gallery](../src-tauri/src/media.rs) | Eligible Windows imports prepare an index from the parsed directory. Reuse is capped at 8 MiB and bound to the locked source. Measure first page and visible thumbnails separately. |
+| [PowerShell generator](../scripts/verify-gallery-stress.ps1) and [driver](../scripts/check-gallery-stress.mjs) | The generator owns the temporary ZIP. The driver checks repeated imports, original fingerprints, lock lifetime, revocation and gallery results. |
+
+## What the evidence supports
+
+- The [standalone control](ACCEPTANCE.md#independent-read-only-opens) reproduced the long wait on C: and D: before launching the app. Both default and sequential access saw it. That isolates an operating-system open delay without identifying the component responsible.
+- [Repeated imports on PR #89](https://github.com/MieleMadness/offline/pull/89) measured **11,010, 0 and 1 ms** for the same 649 MB file. The corresponding import times were 12,297, 1,215 and 1,189 ms. A 50,000-photo fixture with an extra 1 GiB of stored payload opened in 4 ms or less in all four standalone probes. File size alone is insufficient to predict the wait.
+- The [paired inventory comparison](ACCEPTANCE.md#import-pass-comparison) improved from 673 to 218 ms. That test excludes opening and hashing. Keep it separate from end-to-end measurements.
+
+## Reproduce on Windows
+
+Use PowerShell 7, the [Windows Rust toolchain](RUST_TOOLCHAIN.md) and the project dependencies. The following commands assume the standard Cargo output location unless `CARGO_TARGET_DIR` is set. Use one host at a time.
+
+```powershell
+git status -sb
+git log -1 --oneline
+npm run build
+cargo build --locked --release --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --example workspace_qa
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'src-tauri/target' }
+$exe = Join-Path $target 'release/examples/workspace_qa.exe'
+$case = @('-NoProfile','-File','scripts/verify-gallery-stress.ps1','-Executable',$exe,'-StartupOnly','-TimeReopen','-VariedPhotos','-Frames','Auto','-ImportFirst','-Count','200000','-UniquePaths')
+pwsh @case -VerifyPasses 3
+pwsh @case -ProbeOpen
+```
+
+Each command generates a different fixture. Passes within one command share a file. The probe command opens the ZIP several times before the host runs, so its subsequent import is a separate condition. See [full acceptance procedure](ACCEPTANCE.md#import-timing-and-windows-file-opens) for the remaining layouts.
+
+## Claude's first review and next experiment
+
+Claude Code reviewed published source excerpts and synthetic measurements with tools disabled. The review identified an important timing gap. The existing `-ProbeOpen` runs **after** `Get-FileHash` has already read the ZIP. It cannot measure the first open after creation. A wait involving a filesystem filter, another process holding a handle, or a Windows opportunistic lock remains a hypothesis. No component has been identified.
+
+### First follow-up by Codex
+
+After Claude's review, a temporary standalone copy of the generator used the 200,000-photo settings above. Each fresh ZIP was 649,124,676 bytes. The control started a stopwatch at ZIP writer disposal, waited for the selected interval, then timed only `File.OpenHandle` with read access, read-only sharing and no access hint. It ran before the generator's first file-size query or hash. After closing the handle it hashed the ZIP, repeated the open and hashed again. Both post-open hashes matched within each run. No app ran in this control.
+
+| Time since writer closed | First open | Open after hashing |
+| ---: | ---: | ---: |
+| 1 ms | 11,005 ms | 11,001 ms |
+| 60,005 ms | 11,015 ms | 11,012 ms |
+
+One sample per condition shows that waiting a minute did not eliminate the delay here. It cannot distinguish work triggered by opening the file from a filesystem or handle wait. Do not add a sleep to the importer. The temporary control is separate from the committed `-ProbeOpen` command.
+
+### Next review
+
+1. Make the pre-hash measurement reproducible in an opt-in synthetic harness. Start a monotonic timer after the ZIP writer closes. Create a fresh file for each age, and vary the delay before the first read-only open. Avoid metadata probes and hashing before that measurement. Keep the regular app verification sequence unchanged.
+2. Record elapsed age, open time, byte count, time after hashing and independent fingerprint agreement. Alternate run order and repeat each condition. A change with age would justify investigating post-creation work. A slow open at every age would weaken that explanation.
+3. Compare the same generator on the mini PC and external storage when available. Change one factor at a time. Report the spread and all slow runs. Keep any system tracing local and scoped to the synthetic workload. A list of installed filters cannot establish causation.
+
+Do not disable scanning, add exclusions, relax sharing, skip integrity checks or change the original archive. Stop on a mismatch. No production workaround is justified by the current evidence.
+
+## Return to integration
+
+Report the tested revision, command, fixture, pass count, per-stage timings, integrity results, competing explanations and a falsifiable next step. Identify which observations were measured directly. Use [the roadmap](ROADMAP.md) for remaining work and [release discipline](RELEASE.md) for code changes. Run `npm test`, `npm run build` and `cargo test --locked --manifest-path src-tauri/Cargo.toml` for implementation changes. Report Windows installer results separately.
