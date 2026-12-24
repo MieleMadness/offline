@@ -216,10 +216,11 @@ pub async fn read_profile_archive(
     Ok(ConnectedImport { archive, token: sources.register_media(file, directory, gallery_index, generation)? })
 }
 
-#[derive(Default)]
+// Clones share both revocation and generation with the optional photo worker.
+#[derive(Clone, Default)]
 pub struct MediaSources {
-    generation: AtomicUsize,
-    active: Mutex<HashMap<String, Arc<VerifiedSource>>>,
+    generation: Arc<AtomicUsize>,
+    active: Arc<Mutex<HashMap<String, Arc<VerifiedSource>>>>,
 }
 
 pub(crate) struct VerifiedSource {
@@ -431,6 +432,11 @@ impl VerifiedSource {
 }
 
 impl MediaSources {
+    #[cfg(feature = "native-ai-host")]
+    pub(crate) fn native_registry_poisoned(&self) -> bool {
+        self.active.is_poisoned()
+    }
+
     pub(crate) fn generation(&self) -> usize {
         self.generation.load(Ordering::Acquire)
     }
@@ -446,7 +452,7 @@ impl MediaSources {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "native-ai-host"))]
     pub(crate) fn register(&self, file: File, generation: usize) -> Result<String, String> {
         self.register_media(file, None, None, generation)
     }
@@ -482,7 +488,7 @@ impl MediaSources {
             .ok_or_else(|| "The verified ZIP connection is closed. Connect the original ZIP again.".into())
     }
 
-    fn close(&self, token: &str) {
+    pub(crate) fn close(&self, token: &str) {
         if let Ok(mut active) = self.active.lock() {
             if let Some(source) = active.remove(token) {
                 source.closed.store(true, Ordering::Release);
@@ -511,8 +517,9 @@ pub async fn open_media_source(
 }
 
 #[tauri::command]
-pub fn close_media_source(token: String, sources: State<'_, MediaSources>) {
+pub fn close_media_source(app: tauri::AppHandle, token: String, sources: State<'_, MediaSources>) {
     sources.close(&token);
+    crate::desktop_photos::clear(&app, Some(&token));
 }
 
 fn directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -718,6 +725,63 @@ mod tests {
         zip.finish().unwrap();
         path
     }
+    #[cfg(feature = "native-ai-host")]
+    #[test]
+    fn native_load_guard_checks_revocation_without_waiting_on_registry() {
+        let path = fixture("synthetic");
+        let sources = MediaSources::default();
+        for reset in [false, true] {
+            let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+            let guard = sources.native_load_guard(&token).unwrap();
+            let source = sources.source(&token).unwrap();
+            let weak = Arc::downgrade(&source);
+
+            let (send, recv) = std::sync::mpsc::channel();
+            let result = std::thread::scope(|scope| {
+                let lock = sources.active.lock().unwrap();
+                scope.spawn(|| send.send(guard()).unwrap());
+                let result = recv.recv_timeout(std::time::Duration::from_secs(5));
+                // Release before joining even if the poll blocked on this lock.
+                drop(lock);
+                result
+            });
+            result.unwrap().unwrap();
+
+            if reset {
+                sources.reset();
+            } else {
+                sources.close(&token);
+            }
+            // Revocation must work even while another read owns the source.
+            assert!(guard().is_err());
+            drop(source);
+            assert!(weak.upgrade().is_none());
+            assert!(guard().is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(feature = "native-ai-host")]
+    #[test]
+    fn native_load_guard_fails_closed_on_registry_poisoning() {
+        let path = fixture("synthetic");
+        {
+            let sources = MediaSources::default();
+            let token = sources.register(File::open(&path).unwrap(), sources.generation()).unwrap();
+            let guard = sources.native_load_guard(&token).unwrap();
+            std::thread::scope(|scope| {
+                let poison = scope.spawn(|| {
+                    let _lock = sources.active.lock().unwrap();
+                    panic!("simulate a failed registry update");
+                });
+                assert!(poison.join().is_err());
+            });
+            assert!(guard().is_err());
+            assert!(sources.native_load_guard(&token).is_err());
+        }
+        fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn directory_budget_skips_large_metadata_without_rejecting_reads() {
         assert!(reusable_directory(32_768, 10, 10 + 4 * 1024 * 1024));
@@ -803,7 +867,9 @@ mod tests {
         let sources = MediaSources::default();
         let generation = sources.generation();
         let token = sources.register(File::open(&path).unwrap(), generation).unwrap();
+        let provider_registry = sources.clone();
         sources.reset();
+        assert!(provider_registry.source(&token).is_err());
         assert!(sources.source(&token).is_err());
         assert!(sources.register(File::open(&path).unwrap(), generation).is_err());
         fs::remove_file(path).unwrap();

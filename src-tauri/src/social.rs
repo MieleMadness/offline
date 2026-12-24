@@ -459,7 +459,7 @@ fn category_for(path: &str) -> (&'static str, &'static str) {
 
 fn friendly_file_name(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);
-    name.trim_end_matches(".json").trim_end_matches(".html").trim_end_matches(".htm").replace('_', " ").replace('-', " ")
+    name.trim_end_matches(".json").trim_end_matches(".html").trim_end_matches(".htm").replace(['_', '-'], " ")
 }
 
 fn collect_data(
@@ -702,7 +702,7 @@ fn read_documents<R: Read + Seek>(
     let mut data_categories: Vec<DataCategory> = categories.into_values().collect();
     data_categories.sort_by(|a, b| b.file_count.cmp(&a.file_count).then_with(|| a.label.cmp(&b.label)));
     for item in &mut data_categories {
-        item.records.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+        item.records.sort_by_key(|record| std::cmp::Reverse(record.timestamp));
     }
     if posts.len() >= MAX_POSTS {
         warnings.push(format!("Showing at most {MAX_POSTS} posts in this preview."));

@@ -68,7 +68,7 @@ export default function OfflineModelPack() {
       </div>
     </div>}
     <p className="soc-model-pack-warning"><ShieldAlert size={15} aria-hidden="true"/>
-      A pack can pass its own checksums and still be malicious. Until Offline pins
-      publisher-verified model/runtime files, <strong>packs cannot be activated</strong>.</p>
+      <span>A pack can pass its own checksums and still be malicious. Until Offline pins
+      publisher-verified model/runtime files, <strong>packs cannot be activated</strong>.</span></p>
   </section>;
 }

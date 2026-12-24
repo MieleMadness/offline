@@ -140,6 +140,179 @@ Work continues from the [verified 0.36.4 integration build](https://github.com/M
 
 [0.36.3](https://github.com/MieleMadness/offline/actions/runs/49019087201) rejected the hosted runner's short path before the workspace checks began. Compare resolved paths and require a direct temporary child with the generated fixture name.
 
+## December 23, 2026 · [Native photo search on Offline 0.79](NATIVE_PHOTO_ADAPTER.md)
+
+The optional native worker now runs on Offline 0.79. The Windows check enforces committed limits for time, CPU use and memory, and passed with zero, eight and ten competing tasks. The verification stall did not recur and its cause is still unknown. Cross-device and installed acceptance remain open.
+
+## December 23, 2026 · [Reusing completed photo recognition](NATIVE_PHOTO_ADAPTER.md)
+
+With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition.
+
+## December 23, 2026 · [CPU use during active image recognition](NATIVE_PHOTO_ADAPTER.md)
+
+The Windows worker keeps its existing four vision threads and three text threads. Tests of a smaller pool and fewer preferred helpers lowered the CPU percentage by slowing recognition. Disabling Windows dynamic priority boosts did not reduce CPU use. Model, memory policy, cache keys and search behavior are unchanged. The desktop report now measures active CPU use and competing task throughput.
+
+## December 23, 2026 · [Less waiting in CPU matrix multiplication and attention](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Windows desktop worker temporarily raises the priority of its three existing vision helpers during explicit recognition. In two starts per build with ten competing tasks, eight photos took 54.03 s to search, down from 62.71 s. With eight tasks the mean fell from 48.70 to 46.61 s. Both comparisons used less total CPU time, with slightly higher utilization while active. Peak working set stayed near 590 MiB. These results cover one Windows PC.
+
+## December 23, 2026 · [Per-image recognition under CPU contention](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Windows CPU worker now gives its dedicated thread a short priority increase for the final calculation of an uncached photo in a desktop search. Vision keeps its previous scheduling. In two starts per setting the final calculation averaged 124 ms less per photo with eight competing tasks and 166 ms less with ten. First searches averaged 75.83 versus 75.68 s and 88.64 versus 83.65 s respectively. A 14.02 s individual recognition still occurred. The desktop report can check each photo without exposing names.
+
+## December 22, 2026 · [Reuse verified graph inputs](NATIVE_PHOTO_ADAPTER.md)
+
+The streamed CPU loader now reuses the verified graphs and constants. Each load avoids four file opens and 1,324,284 bytes of repeat reads. Across 32 fresh starts, mean text setup fell by 54 ms at eight competing tasks and 130 ms at ten. Total loading time was mixed and peak working set rose about 1.5 MiB. All 21 updated desktop restarts and 24 search passes succeeded. Under ten competing tasks both complete first searches were slower than the control. No 30-second verification delay recurred. The test report can now flag a stall during any model load, including restarts.
+
+## December 21, 2026 · [Model verification under contention](NATIVE_PHOTO_ADAPTER.md)
+
+Offline now checks the admitted ZIP source without taking the registry mutex around each 64 KiB model read. The verified source can still be revoked during loading. The guard passed a test with the registry locked by another thread. The original 30-second delay did not recur in 30 updated loads or 12 controls. Its cause remains unconfirmed. Isolated verification was similar at eight competing tasks and averaged 100 ms longer on the updated diagnostic worker at ten. All 14 consecutive restarts and 16 search passes succeeded. The new timing breakdown separates host callbacks from file checks and open delays.
+
+## December 21, 2026 · [Repeated restarts under CPU load](NATIVE_PHOTO_ADAPTER.md)
+
+A new Windows CPU check runs synthetic ZIP cancellation, source switching, seven consecutive restarts and full desktop vector comparisons. Across three loaded runs all 21 consecutive restarts recovered and all 24 search passes matched the Open Photo reference. The slowest repeated interruption took 159.51 ms and the slowest return to image processing took 1.11 s. One verification took 30.02 s, including 29.38 s outside the timed reads and hash updates. The cause remains open. These are measurements on one PC with the same worker. Cross-device and installed acceptance remain open.
+
+## December 21, 2026 · [Stop during ZIP member reads](NATIVE_PHOTO_ADAPTER.md)
+
+Offline now checks Stop while reading a selected ZIP member, including while decompressing it. In 12 trials on a generated 60,008-entry ZIP, interrupted reads returned within 12.8 ms and a replacement scan produced a ticket within 106 ms. In the two tests with eight and ten competing tasks, active inference stopped in 24.9 and 25.2 ms. The replacement image calculations began in 458 and 435 ms. Seven separate restarts on one archive took 6.6–75.4 ms to interrupt and 404–609 ms to resume image calculations. All eight full searches and 56 repeat queries matched the reference within 1.2 × 10⁻⁷. First-search times were mixed and CPU time was slightly higher. The earlier 7.47 s verification delay did not recur. Shared library 0.1.20 adds diagnostic timings to help investigate future stalls. Cross-device and installed acceptance remain open.
+
+## December 20, 2026 · [CPU tokenizer initialization](NATIVE_PHOTO_ADAPTER.md)
+
+The shared tokenizer now reads the pinned merge pairs directly from the bytes checked during model verification. Across 48 fresh starts on one Windows PC, mean tokenizer setup fell 28% with eight competing tasks and 30% with ten. Mean model load fell 18% and 17%. Startup CPU time fell 9–11% and peak working set at readiness fell 36%. Utilization during the shorter load rose by less than one percentage point. In 16 full searches, mean first search time was 0.2–0.7% longer. CPU time was slightly lower and peak working set was within 1 MiB of the previous build. One 7.47 s verification delay remains unexplained. Cross-device and installed acceptance remain open.
+
+## December 20, 2026 · [CPU vision graph initialization](NATIVE_PHOTO_ADAPTER.md)
+
+The streamed CPU vision model now reads 65 constants together and shares one external range across 113 projections. Across 32 isolated starts on one Windows PC with eight and ten competing tasks, mean vision initialization fell 79% and 84%. Total model load fell 13% and 21%, and startup CPU time fell 24% and 27%. Peak working set at readiness rose about 1 MiB. Across 16 full searches, mean first search time changed by less than 0.5%, CPU utilization held near the previous level and peak working set fell 2–4 MiB. The slowest complete searches took longer. Cross-device and installed acceptance remain open.
+
+## December 20, 2026 · [CPU text graph initialization](NATIVE_PHOTO_ADAPTER.md)
+
+The shared CPU text graph now reads its small constants together and shares one external range for the 146 projection matrices. In 32 fresh model starts on one Windows PC, mean text initialization fell 83% at both eight and ten competing tasks. Total model load fell 15–16%, startup CPU time fell 26% and peak working set at readiness stayed near 236 MiB. In 12 full desktop searches, CPU time per search was similar and peak working set stayed within about 2 MiB of the previous build. Average CPU utilization during the shorter first searches rose by 1.8 and 0.3 percentage points respectively. Cross-device timing and installed acceptance remain open.
+
+## December 20, 2026 · [CPU model startup](NATIVE_PHOTO_ADAPTER.md)
+
+The shared engine now loads the verified BPE tokenizer directly. Across 32 isolated starts on one PC, startup sample standard deviation fell from 285 to 232 ms with eight competing tasks and from 802 to 258 ms with ten. Startup CPU time fell about 20% and peak working set fell about 153 MiB. In 12 complete desktop searches the model also started more consistently, with lower CPU utilization during startup. Mean first searches were faster, but total search times varied more and mean CPU utilization over the whole search rose by about half a percentage point. Cross-device timing and installed acceptance remain open.
+
+## December 20, 2026 · [CPU vision scheduling](NATIVE_PHOTO_ADAPTER.md)
+
+Keep the existing CPU scheduling policy. Across 16 fresh CPU searches on one PC, larger vision work blocks reduced mean first-search time from 77.37 to 72.51 s with eight competing tasks and from 85.18 to 83.80 s with ten. First-search sample standard deviation rose from 4.88 to 8.93 s and from 0.77 to 5.24 s respectively. Average CPU utilization rose slightly and mean peak working set stayed near 600 MiB. Offline exposes the alternative only in tests. Cross-device and installed checks remain open.
+
+## December 20, 2026 · [First CPU search timing variation](NATIVE_PHOTO_ADAPTER.md)
+
+The nine-group CPU vision experiment used 2.9% less recognition CPU time with eight new background tasks. Mean recognition fell from 53.59 to 52.01 s, but sample standard deviation rose from 2.10 to 4.79 s and the slowest run took 56.59 versus 55.23 s. The same photos varied more between starts. Mean recognition utilization changed from 23.3% to 23.5% and peak working set from 598.7 to 602.0 MiB. A separate ten-task check also saved CPU time with wider variation. Keep the existing launcher behavior. The new allocator is available only in Offline tests. Cross-device timing and installed acceptance remain open.
+
+## December 20, 2026 · [First CPU search under load](NATIVE_PHOTO_ADAPTER.md)
+
+For eligible foreground CPU searches, the optional Offline worker now prepares the two graphs and tokenizer together after verification. Across eight matched runs with eight newly started competing tasks each, model load fell from 10.89 to 6.55 s and repeat queries from 294 to 172 ms. First searches averaged 92.49 s before and 90.35 s after, with nearly unchanged medians. First-search CPU time fell 1.2%, average utilization rose from 14.7% to 14.9% and peak working set rose 3.2 MiB to 599.7 MiB. Timing consistency, other hardware and installed acceptance remain open.
+
+## December 17, 2026 · [CPU-only recognition memory](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Offline CPU worker now processes feed-forward rows in three groups. With six continuous background tasks, peak working set fell from 652 to 592 MiB and the first search improved from 51.97 to 49.26 s with nearly unchanged active CPU use. With eight freshly started tasks, recognition utilization fell 8.4% and peak private commit fell from 467 to 348 MiB, but first searches averaged 59.89 s versus 56.95 s. A separate pair with eight continuous tasks was faster. Keep latency under variable load, other hardware and installed responsiveness open.
+
+## December 17, 2026 · [CPU use during photo searches](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Offline search worker decodes compressed model weights as needed. Under eight competing tasks, the Windows GPU test used 16% less CPU during recognition and averaged 20.86 s for the first search and 235 ms for repeats, down from 22.16 s and 461 ms. Peak working set stayed near 660 MiB and retained private commit near 49 MiB. The regular CPU-only path under six competing tasks finished 12% sooner with 10% less CPU time but first-search utilization rose from 24.05% to 24.63% and peak working set rose from 632 to 652 MiB. These are small synthetic samples on one PC. Installed responsiveness and other hardware remain open.
+
+## December 17, 2026 · [Search under CPU contention](NATIVE_PHOTO_ADAPTER.md)
+
+Under eight competing tasks, the GPU diagnostic completed first searches in 18.7–20.6 s. Both controls stalled for much longer. A separate trial averaged 28.3 s before and 19.8 s after. The normal CPU-only pair with six competing tasks took 55.5 and 50.9 s. Total CPU time and retained memory were similar, with higher CPU utilization while running. Keep installed responsiveness and other devices open.
+
+## December 17, 2026 · [Memory after model unload](NATIVE_PHOTO_ADAPTER.md)
+
+The optional Windows adapter requests memory back once the model unloads. In eight matched GPU tests, private commit five seconds later averaged 49.2 MiB, down from 54.0 MiB. Most of the earlier 295 MiB reading cleared within three seconds even without a change. First search averaged 15.51 s versus 15.28 s and recognition used 0.313 versus 0.323 logical processors. Both apps keep CPU recognition by default. Installed budgets, other devices and timing under heavy load remain open.
+
+## December 16, 2026 · [Image recognition transfers](NATIVE_PHOTO_ADAPTER.md)
+
+The Windows test kept the full-width vision activation on the GPU. Compared with 0.1.7, average first-search time fell from 18.85 to 16.99 seconds and active recognition CPU use fell 48%. Peak dedicated graphics memory stayed near 573 MiB. Keep slower repeat queries under load, cancellation variability and higher private commit after release open for review. Both applications still run Gemma on CPU.
+
+## December 16, 2026 · Image recognition memory
+
+[GPU memory tests](NATIVE_PHOTO_ADAPTER.md) reduced sampled peak dedicated graphics memory from 1,208 to 572 MiB with unchanged recognition CPU utilization. First searches took 4.5% longer at the median and 12% longer on average than in the earlier GPU test. Keep speed and hardware acceptance open. Both applications still use CPU for Gemma.
+
+## December 16, 2026 · [Windows vision experiment](NATIVE_PHOTO_ADAPTER.md)
+
+The Windows diagnostic moved the image calculation to DirectML. Across four eight-photo batches per setting, recognition used 0.62 active logical processors on average compared with 3.01 on CPU. With two other CPU tasks, first searches averaged 17.08 s compared with 50.34 s. Repeat queries under that load averaged 366 ms compared with 334 ms. Rankings matched. GPU memory, private commit and restart delays need further assessment. Both applications continue using CPU for Gemma.
+
+## December 16, 2026 · Active CPU use
+
+[Local scheduling and result collection tests](NATIVE_PHOTO_ADAPTER.md) measured lower active CPU use during text calculations with similar overall first-search times. Repeat queries took longer inside the worker. An earlier result check targets that delay. Keep installed responsiveness and representative CPU budgets open.
+
+## December 16, 2026 · CPU work per photo
+
+[The opt-in worker skips empty vision patches](NATIVE_PHOTO_ADAPTER.md) with shared library 0.1.4. Rankings and vector parity passed locally. Overall CPU work fell in both loaded comparisons. Active utilization varied. Keep installed testing and representative resource limits open.
+
+## December 16, 2026 · Distinct photo inference
+
+[Local tests with eight distinct photos](NATIVE_PHOTO_ADAPTER.md) measured 36.6% less time for the first search on a plugged-in Windows PC with 12 logical processors. Process CPU time rose 15.3%. Verify installed responsiveness and resource limits on representative machines and archives before acceptance.
+
+## December 16, 2026 · Cancelling a search during ZIP selection
+
+[Scan cancellation and sustained tests](NATIVE_PHOTO_ADAPTER.md) passed. The optional desktop search issues an ID before the ZIP scan, skips unrelated file readers and rejects cancelled scans before model handoff. All 129 synthetic searches matched the reference. Keep installed testing and representative resource limits open.
+
+## December 16, 2026 · First search CPU use
+
+[Photo reuse and ZIP read tests](NATIVE_PHOTO_ADAPTER.md) passed. On a synthetic archive with four originals and four metadata-only copies, the worker returned all eight results with four image inferences. Buffered directory reads also reduced CPU time on a 25,000-entry archive. Distinct photos still require separate calculations. Installed acceptance and representative resource limits remain open.
+
+## December 16, 2026 · Lower memory use and faster searches
+
+The optional photo worker [uses one or two inference threads](NATIVE_PHOTO_ADAPTER.md) based on available processors. It releases full-size photos earlier and retains less memory between searches. Synthetic parity, cancellation, source switches and idle release passed. Representative workloads and installed acceptance remain open.
+
+## December 16, 2026 · Faster search restarts
+
+The optional desktop worker can [interrupt an active model calculation](NATIVE_PHOTO_ADAPTER.md) and reuse its session for the next search. The loaded and unloaded CPU trials, repeated restarts and eight-photo reference comparison passed. Installed responsiveness, representative archives and resource acceptance remain open.
+
+## December 15, 2026 · Cancellation under load
+
+[Stop and retry tests](NATIVE_PHOTO_ADAPTER.md) passed under concurrent CPU work. Stop can interrupt a pending poll. A running model call can still delay a retry. Keep installed responsiveness and representative use open.
+
+## December 14, 2026 · Optimized CPU comparison
+
+The [one-, two- and four-thread comparison](NATIVE_PHOTO_ADAPTER.md) passed with matching results. Two threads reduced elapsed time by 46% with 4% more CPU time. Verify performance under competing loads and cancellation before changing the one-thread default.
+
+## December 14, 2026 · Uncached archive switching
+
+The [four-pass CPU test](NATIVE_PHOTO_ADAPTER.md) verified fresh image calculations across repeated archive changes and release on closure. Measure optimized builds and installed resource use before enabling the worker by default.
+
+## December 14, 2026 · Sustained worker verification
+
+The [129-search CPU test](NATIVE_PHOTO_ADAPTER.md) passed with the normal five-minute idle period. Check sustained inference on changing photos and installed resource use before enabling the optional worker by default.
+
+## December 14, 2026 · Desktop worker verification
+
+The [eight-photo comparison](NATIVE_PHOTO_ADAPTER.md) passed against the shared Open Photo CPU reference, including the 25 MP limit and idle memory measurements. Keep installed performance and sustained resource acceptance open. The ordinary launcher and stored indexes are unchanged.
+
+## December 13, 2026 · Desktop model lifetime
+
+The optional worker now releases inactive model sessions and suspends its idle checks until new work arrives. The [generated model reload check](NATIVE_PHOTO_ADAPTER.md) passed. Installed acceptance and sustained resource validation remain open.
+
+## December 13, 2026 · Desktop worker progress
+
+The optional launcher now uses [one worker request per comparison](NATIVE_PHOTO_ADAPTER.md). Installed acceptance and sustained resource checks remain open.
+
+## December 13, 2026 · Repeat desktop searches
+
+The optional desktop worker passed the generated 24 MP repeat-search and archive-switch test. Keep installed integration, sustained memory and broader collection checks open. See [native photo adapter](NATIVE_PHOTO_ADAPTER.md).
+
+## December 13, 2026 · Opt-in desktop integration
+
+Open Photo #128 now has a [desktop launcher and command](NATIVE_PHOTO_ADAPTER.md) for verified ZIP photo comparisons. The worker test passed twice while a generated 4K video played. The standard backend is unchanged. Installed WebView2 interaction, representative archives, sustained resource measurements and the decision to enable by default remain open.
+
+## December 13, 2026 · Photo processing overhead
+
+Open Photo #128 remains in progress. The [native worker](NATIVE_PHOTO_ADAPTER.md) takes validated compressed bytes directly from the archive reader. Desktop activation, representative archive tests and installed resource measurements remain open.
+
+## December 13, 2026 · Shared AI verification
+
+Open Photo #128 remains in progress. The [verified archive comparison](NATIVE_PHOTO_ADAPTER.md) passed for generated JPEGs with EXIF rotation and mirroring and a PNG with alpha. Keep the worker opt-in pending desktop ownership, representative archive workloads and installed resource measurements.
+
+## Shared native photo engine · local integration
+
+- [x] Build a [pinned CPU adapter](NATIVE_PHOTO_ADAPTER.md) against the verified ZIP reader and compare generated image and query results with Open Photo.
+- [x] Test a source-scoped background worker, bounded queue, cancellation and idle session release with a synthetic archive.
+- [x] Check 24 MP parity, bounded source switching during model load and invalidation of old tickets.
+- [x] Exercise foreground queue priority and repeat warm photo/query comparisons while Open Photo plays synthetic UHD media.
+- [x] Check one mid-photo search handoff per background item and measure early query delivery under concurrent 4K startup load.
+- [ ] Review desktop ownership and representative memory budgets before enabling product use. Keep encrypted migration and rollback independent from synthetic parity.
+
 ## v0.36.3 · Isolated WebView2 test host
 
 The [0.36.2 retry](https://github.com/MieleMadness/offline/actions/runs/49017749481) started WebView2 but the local test connection was refused on the hosted runner. Use the WebView2 controller on a separate test build with a fresh fictional profile. Run the same workspace assertions as the local harness and test the packaged release independently.

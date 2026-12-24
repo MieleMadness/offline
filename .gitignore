@@ -43,3 +43,6 @@ public/face-runtime/
 *.onnx
 *.litertlm
 *.offlineai
+
+# Immutable generated Open Photo engine inputs
+/crates/.open-photo/
