@@ -33,7 +33,7 @@ The native adapter now builds on Offline 0.79. The desktop check enforces commit
 | `peakPrivateMiB` | 400 | 334.1 | 335.2 | 331.6 |
 | `retainedPrivateMiB` | 64 | 20.9 | 20.8 | 21.6 |
 
-Each load ran once, one after another, with no Cargo build observed at the start or end. The release test worker had SHA-256 `786ACAAEAA7119B5EF829D072FB46CB4376CCA9F9FC4F12CFC647177090CEA59`. The reference was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`. 
+Each load ran once, one after another, with no Cargo build observed at the start or end. The release test worker had SHA-256 `786ACAAEAA7119B5EF829D072FB46CB4376CCA9F9FC4F12CFC647177090CEA59`. The reference was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`.
 
 ### Open Photo reference
 
