@@ -140,6 +140,10 @@ Work continues from the [verified 0.36.4 integration build](https://github.com/M
 
 [0.36.3](https://github.com/MieleMadness/offline/actions/runs/49019087201) rejected the hosted runner's short path before the workspace checks began. Compare resolved paths and require a direct temporary child with the generated fixture name.
 
+## December 23, 2026 · [Native photo search on Offline 0.79](NATIVE_PHOTO_ADAPTER.md)
+
+The optional native worker now runs on Offline 0.79. The Windows check enforces committed limits for time, CPU use and memory, and passed with zero, eight and ten competing tasks. The verification stall did not recur and its cause is still unknown. Cross-device and installed acceptance remain open.
+
 ## December 23, 2026 · [Reusing completed photo recognition](NATIVE_PHOTO_ADAPTER.md)
 
 With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition.

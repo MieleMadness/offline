@@ -1,5 +1,52 @@
 # Offline native photo search adapter
 
+## December 23, 2026 · Offline 0.79 and desktop resource limits
+
+The native adapter now builds on Offline 0.79. The desktop check enforces committed resource limits by default. It passed with zero, eight and ten competing tasks on one Windows PC. All 24 search passes matched the Open Photo reference within 1.2 × 10⁻⁷.
+
+### Integration
+
+- The adapter keeps private library 0.1.23 at `73e7568c46cba50aaa857bbd4430a036d2b05915`. Both shared source trees are identical to those at Open Photo `d4ddebc`.
+- Gallery previews and native inference share the same member identity, size and dimension checks. HEIC files stay out of AI search.
+- The packaged model keeps its saved photo index with pause and resume. The native worker shows its own progress and a Stop control. A failed save while pausing is still reported.
+- The report and comparison tests now run with `npm test`.
+
+### Resource limits
+
+`scripts/native-desktop-limits.json` holds the ceilings. We set them from earlier results with headroom and committed them before these runs. They are engineering limits for a PC with 12 logical processors, not a promise about other hardware. `-Limits` replaces individual values.
+
+| Metric | Limit | 0 tasks | 8 tasks | 10 tasks |
+| --- | ---: | ---: | ---: | ---: |
+| `ticketMs` | 500 | 42.0 | 60.0 | 76.7 |
+| `stopMs` | 500 | 18.6 | 24.9 | 73.2 |
+| `retryMs` | 2,500 | 311 | 391 | 610 |
+| `pollMaxMs` | 50 | 0.05 | 0.20 | 0.63 |
+| `verifyMs` | 5,000 | 501 | 481 | 484 |
+| `verifyOtherMs` | 1,000 | 65.2 | 75.5 | 81.2 |
+| `recognitionMs` | 15,000 | 5,272 | 6,107 | 7,091 |
+| `batchRecognitionMs` | 85,000 | 39,373 | 45,177 | 52,415 |
+| `batchRecognitionCpuPercent` | 40 | 27.7 | 26.7 | 23.5 |
+| `firstMs` | 90,000 | 40,962 | 47,194 | 54,520 |
+| `cpuMs` | 200,000 | 132,813 | 146,766 | 149,984 |
+| `cpuPercent` | 40 | 27.0 | 25.9 | 22.9 |
+| `peakWorkingMiB` | 650 | 588.7 | 591.8 | 587.7 |
+| `peakPrivateMiB` | 400 | 334.1 | 335.2 | 331.6 |
+| `retainedPrivateMiB` | 64 | 20.9 | 20.8 | 21.6 |
+
+Each load ran once, one after another, with no Cargo build observed at the start or end. The release test worker had SHA-256 `786ACAAEAA7119B5EF829D072FB46CB4376CCA9F9FC4F12CFC647177090CEA59`. The reference was `B832CE3BBFEA2E36A2F5C2B8F297EDA4B6BABCAF711FE70DDA796D54538B33C1`. Open Photo generated it on December 14 with an earlier version of the shared library. It has not been regenerated in Open Photo with 0.1.23.
+
+### Verification stalls
+
+The cause of the 7.47, 21.10 and 30.02 s verifications is still unknown. None recurred in the nine model loads here. If one does, `verifyOtherMs` or `verifyMs` now fails the check.
+
+- Across 289 retained logs, verification had a median of 0.51 s and a 95th percentile of 0.96 s. Fifteen took more than 1 s.
+- Generated files of the same sizes, read uncached beside ten hashing tasks, took 0.92–1.58 s. All the added time was in reads. This can explain delays of around a second, not the longest ones.
+- Opening a large ZIP can block for 11 s on this PC, as described in [Windows file opens](ACCEPTANCE.md#import-timing-and-windows-file-opens). A generated 596 MB ZIP with 200,000 entries took 11.00–11.01 s on each of four consecutive opens. New copies of the model files opened in at most 6.9 ms. That delay therefore does not explain the model stalls. We have not identified the component that delays the ZIP.
+
+### Checks and remaining work
+
+Passed 398 frontend and script tests, the TypeScript check and production build, 162 desktop Rust tests, 164 with the native host enabled, 27 adapter tests, warnings-denied Clippy on the adapter, formatting and the unbundled release launcher build. A browser check with generated data covered native search, Stop, switching archives, saved photo index pause and resume, a failed save and a 375-pixel window. The installed app and other hardware were not tested.
+
 ## December 23, 2026 · Reusing completed photo recognition
 
 With ten competing tasks, searching three already processed photos took 97 ms on average, down from 12.80 s. The mixed workload used 48.8% fewer CPU-seconds and finished 51.4% sooner. Its average CPU utilization rose from 17.08% to 18.00%. These savings depend on reuse. New photos still need full recognition.
@@ -580,7 +627,7 @@ Each invocation runs four fresh processes with the same background task count. A
 
 The JSON report contains hashes of the test executable and the reference, CPU counts, timings, memory observations and maximum vector difference. It excludes raw logs, media names, model paths and machine identifiers. The hashes help compare inputs. They do not attest to the origin of a supplied executable. Check the revision separately.
 
-Optional `-Limits` accepts a PowerShell hashtable of positive numeric ceilings named exactly as in `metrics`. For example, `-Limits @{ stopMs = $approvedStopMs; retainedPrivateMiB = $approvedPrivateMiB }` applies two local thresholds. The command prints the measured report and fails if any limit is exceeded. Without supplied limits, `exceeded` is empty and no resource budget has been certified. Failed worker assertions, mixed policies, missing timings and invalid measurements fail the check. Test the reader with `npx vitest run scripts/native-desktop-report.test.mjs`.
+The command applies the ceilings in `scripts/native-desktop-limits.json`. Optional `-Limits` accepts a PowerShell hashtable of positive numeric ceilings named exactly as in `metrics` and replaces those values. For example, `-Limits @{ stopMs = 250 }` tightens one threshold. The command prints the measured report and fails if any limit is exceeded. Failed worker assertions, mixed policies, missing timings and invalid measurements fail the check. Test the reader with `npx vitest run scripts/native-desktop-report.test.mjs`.
 
 ## December 21, 2026 · Stop during ZIP member reads and measure model verification
 
@@ -837,7 +884,7 @@ foreach ($mode in 'startup', 'full') {
 }
 ```
 
-The reader checks worker count, inference threads, test mode and image order. It reports mean, median, sample standard deviation and slowest tokenizer setup separately from model load and recognition. Run `npx vitest run scripts/compare-native-recognition.test.mjs` for synthetic statistics and invalid-input checks.
+The reader checks worker count, inference threads, test mode and image order. It reports mean, median, sample standard deviation and slowest tokenizer setup separately from model load and recognition. For each group it also reports the median and slowest verification and identifies the slowest verification run by position. Measurements missing from older logs stay null. Run `npx vitest run scripts/compare-native-recognition.test.mjs` for synthetic statistics and invalid-input checks.
 
 ## December 20, 2026 · CPU vision graph initialization under load
 

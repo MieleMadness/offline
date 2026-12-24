@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased · Native photo search on Offline 0.79
+
+- Combine the optional native photo worker with the current gallery, import and saved photo index. Show Stop for native searches and Pause for the packaged model.
+- Enforce [resource limits](docs/NATIVE_PHOTO_ADAPTER.md#resource-limits) in the Windows desktop check, including a ceiling that flags a model verification stall.
+
 ## Unreleased · Native photo search
 
 - Reuse verified results across desktop, individual and background requests for the same archive. Keep recently matched photos when a batch changes.
