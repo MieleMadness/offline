@@ -209,6 +209,23 @@ describe("a deliberately deleted profile", () => {
     expect(safeLoadProfiles()).toEqual([]);
   });
 
+  it("leaves no name behind when an earlier version removed only the encrypted copy", async () => {
+    await firstSave();
+    const db = await openVaultDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(SNAPSHOTS, "readwrite");
+      tx.objectStore(SNAPSHOTS).delete(owner);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    db.close();
+    lose(other);
+    expect(await receipt()).toBeDefined();
+    await recoverInterruptedRestores();
+    expect(await receipt()).toBeUndefined();
+    expect(safeLoadProfiles()).toEqual([other]);
+  });
+
   it("keeps a profile that is still listed, and data saved after the deletion was confirmed", async () => {
     const {key, snapshot} = await firstSave();
     await expect(deleteSavedProfile(owner, async () => {

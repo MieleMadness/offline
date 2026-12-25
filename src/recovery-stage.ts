@@ -174,6 +174,21 @@ function readSaved(db:IDBDatabase) {
   });
 }
 
+// Versions before 0.51 delete a saved profile but not its repair row, which
+// holds the name in plain text. Check for a snapshot again before each removal.
+function removeStrayRows(db:IDBDatabase) {
+  return write(db,tx=>{
+    const heads=tx.objectStore(HISTORY_HEADS);
+    const rows=heads.getAllKeys(range([0,"offline.restored.v1"]));
+    rows.onsuccess=()=>{
+      for(const key of rows.result) {
+        const saved=tx.objectStore(SNAPSHOTS).getKey((key as IDBValidKey[])[2]!);
+        saved.onsuccess=()=>{if(saved.result===undefined) heads.delete(key)};
+      }
+    };
+  });
+}
+
 // Repair a lost localStorage catalog write for any saved profile. The repair row
 // is removed with its snapshot. Never overwrite a later rename, replace a
 // malformed catalog or change a valid selected profile.
@@ -191,6 +206,7 @@ async function repairProfiles() {
   const unfinished:[string,string][]=[];
   try {
     await clearInterrupted(db);
+    await removeStrayRows(db);
     const saved=await readSaved(db);
     const state=catalogState();
     const before=safeLoadProfiles();
