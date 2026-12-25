@@ -32,9 +32,12 @@ impl Fixture {
         Self::from_bytes(bytes)
     }
     pub(super) fn from_bytes(bytes: Vec<u8>) -> Self {
+        // Parallel tests can read the same clock value.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "offline-native-{}-{}.zip",
+            "offline-native-{}-{}-{}.zip",
             std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

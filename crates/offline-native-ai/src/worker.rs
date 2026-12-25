@@ -1144,7 +1144,15 @@ mod tests {
         use offline_lib::desktop_photos::{PhotoProvider, Reply, Request as Ask};
         // Two people who own the same ZIP hold separate connections.
         let fixture = Fixture::create();
-        for change in ["none", "switch", "lock", "close", "cancel", "search again"] {
+        for change in [
+            "none",
+            "switch",
+            "lock",
+            "clear",
+            "close",
+            "cancel",
+            "search again",
+        ] {
             let sources = MediaSources::default();
             let a = fixture.connect(&sources);
             let b = fixture.connect(&sources);
@@ -1161,6 +1169,8 @@ mod tests {
                     sources.close_native(&a);
                     host.photos.clear(Some(&a));
                 }
+                // The provider also drops its results without the registry.
+                "clear" => host.photos.clear(Some(&a)),
                 // The registry closes first. Until the provider follows, only
                 // the source check stands between the result and the screen.
                 "close" => sources.close_native(&a),
