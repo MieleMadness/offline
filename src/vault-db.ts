@@ -10,8 +10,9 @@ export const RESTORE_MARK = [0, "offline.pending.v1"];
 export const restoreReceipt = (owner:string) => [0, "offline.restored.v1",owner];
 /** Plain-text repair row, one for each saved profile. It holds the same fields
  * as the local profile list. Only streamed restores set runId. While a deletion
- * runs, the row holds just the revision being deleted and no profile. */
-export interface ProfileReceipt { profile?: FamilyProfile; runId?: string; deleting?: string }
+ * runs, the row holds no profile: only the revision being deleted and the IDs
+ * that the profile list keeps afterwards. */
+export interface ProfileReceipt { profile?: FamilyProfile; runId?: string; deleting?: string; left?: string[] }
 
 /** Queue a repair row in the transaction that saves or repairs a snapshot. */
 export function keepReceipt(tx:IDBTransaction, profile:FamilyProfile) {

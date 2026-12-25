@@ -112,8 +112,10 @@ export async function withStagedPages(profile:FamilyProfile, snapshot:Snapshot, 
 }
 
 // Replace the repair row before the profile list changes. If the app stops
-// before the deletion commits, startup finishes it instead of repairing the list.
+// before the deletion commits, startup finishes it instead of repairing the list,
+// but only while the list is exactly the one this deletion leaves behind.
 function markDeletion(owner:string, revision:string, undo?:{row?:ProfileReceipt}) {
+  const left=catalogState()==="valid" ? safeLoadProfiles().filter(p=>p.id!==owner).map(p=>p.id) : undefined;
   return openVaultDatabase().then(db=>new Promise<ProfileReceipt|undefined>((resolve,reject)=>{
     const tx=writeVault(db);
     const heads=tx.objectStore(HISTORY_HEADS);
@@ -127,7 +129,7 @@ function markDeletion(owner:string, revision:string, undo?:{row?:ProfileReceipt}
       before=row.result;
       if(!undo) {
         if(saved.result?.revision!==revision) tx.abort();
-        else heads.put({deleting:revision},key);
+        else heads.put({deleting:revision,...(left ? {left} : {})},key);
       } else if(before?.deleting===revision) {
         if(saved.result && undo.row) heads.put(undo.row,key);
         else heads.delete(key);
@@ -201,6 +203,13 @@ export async function recoverInterruptedRestores() {
   });
 }
 
+/** The saved list is the one the marked deletion wrote. A lost list, or one started
+ * again after a loss, does not show that the deletion got past its mark. */
+function listShortened({left}:ProfileReceipt, listed:readonly FamilyProfile[]) {
+  return catalogState()==="valid" && Array.isArray(left) &&
+    left.length===listed.length && listed.every((p,i)=>p.id===left[i]);
+}
+
 async function repairProfiles() {
   const db=await openVaultDatabase();
   const unfinished:[string,string][]=[];
@@ -215,17 +224,25 @@ async function repairProfiles() {
       const [profile]=deserializeProfiles(JSON.stringify([value]));
       if(profile?.id===owner && next.length<20) next.push({...profile,displayName:recoveredProfileName(profile,next)});
     };
+    const addUnnamed=(owner:string)=>add({id:owner,displayName:"Recovered profile",createdAt:Date.now(),
+      accent:PROFILE_COLORS[next.length%PROFILE_COLORS.length]},owner);
     const hidden=saved.filter(({owner})=>!before.some(p=>p.id===owner));
+    const unclear:string[]=[];
     for(const {owner,receipt,runId} of hidden) {
-      if(typeof receipt?.deleting==="string") unfinished.push([owner,receipt.deleting]);
-      else if(receipt && (receipt.runId===undefined || receipt.runId===runId)) add(receipt.profile,owner);
+      if(typeof receipt?.deleting==="string") {
+        if(listShortened(receipt,before)) unfinished.push([owner,receipt.deleting]);
+        else unclear.push(owner);
+      } else if(receipt && (receipt.runId===undefined || receipt.runId===runId)) add(receipt.profile,owner);
     }
     // Earlier versions saved no repair row. A list that exists but omits the
     // profile can also mean an interrupted deletion, so leave that case alone.
     if(state==="missing") for(const {owner,receipt} of hidden) {
-      if(!receipt) add({id:owner,displayName:"Recovered profile",createdAt:Date.now(),
-        accent:PROFILE_COLORS[next.length%PROFILE_COLORS.length]},owner);
+      if(!receipt) addUnnamed(owner);
     }
+    // Keep the data of an unclear deletion and list it without its old name. Listing
+    // replaces the mark below, so only a new confirmation can delete it. If the list
+    // cannot be written or is full, the mark stays and the next start tries again.
+    if(state!=="unusable") for(const owner of unclear) addUnnamed(owner);
     if(next.length!==before.length) persistProfileCatalog(next,safeActiveId(next),undefined,before);
     if(state==="unusable") return;
     // Record listed profiles from earlier versions, and any later rename.
@@ -233,6 +250,6 @@ async function repairProfiles() {
       !(receipt?.profile && sameProfile(receipt.profile,p))));
     if(stale.length) await write(db,tx=>{for(const profile of stale) keepReceipt(tx,profile)});
   } finally {db.close()}
-  // The person already confirmed these. A newer revision is never deleted.
+  // The person confirmed these and the list shows it. A newer revision is never deleted.
   for(const [owner,revision] of unfinished) await deleteSnapshot(owner,revision).catch(()=>{});
 }

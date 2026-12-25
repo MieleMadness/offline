@@ -46,3 +46,18 @@ Local profile selection and a PIN *without encryption* are not reliable protecti
 ## Local profile management (development preview)
 
 Renaming a local profile changes only its display name, preserving the immutable owner ID so the encrypted snapshot remains decryptable. Deletion requires explicit typed-name confirmation and an acknowledgement that it deletes the stored encrypted preview, in-memory imported preview and local profile metadata. IndexedDB deletion compares the saved revision before removing the entry. The original Facebook ZIP and any portable encrypted backup remain outside the app's deletion scope. This is a data management confirmation, **not** authorization against another person with access to the same Windows account.
+
+### Interrupted deletion
+
+Before the profile list changes, the vault replaces the profile's repair row with a mark. The mark holds the revision being deleted and the random IDs of the profiles that stay listed. It holds no name. At startup:
+
+| Saved profile list | Result |
+| --- | --- |
+| Holds exactly the IDs in the mark | The deletion is finished. A newer revision is never deleted |
+| Still holds the profile | The profile stays and the mark is replaced |
+| Missing, or holds other IDs | The encrypted copy stays. The profile is listed as "Recovered profile" and the mark is replaced |
+| Damaged, blocked, full or not writable | Nothing is deleted. The mark stays for the next start |
+
+A mark alone does not prove that the deletion went further. An earlier version can keep using the profile without clearing the mark, and the list can be lost later. Deleting a recovered profile needs a new typed confirmation.
+
+The cost is that a confirmed deletion can return under a neutral name if the app stops midway and the list is then lost or changed by an earlier version. The data stays encrypted and needs the original PIN or passphrase. Until the profile is deleted again, its encrypted copy remains on this PC. The person may need to unlock it to see whose it is.

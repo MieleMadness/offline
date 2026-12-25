@@ -64,6 +64,12 @@ async function receipt(id = owner, change?: (heads: IDBObjectStore) => void) {
 }
 /** Versions up to 0.79.0 kept no repair row for these saves. */
 const removeReceipt = () => receipt(owner, heads => { heads.delete(restoreReceipt(owner)); });
+/** Leave the mark of a deletion that stopped before the profile list changed. */
+async function mark(row?: object) {
+  let marked: unknown;
+  await expect(deleteSavedProfile(owner, async () => { marked = await receipt(); throw Error("stopped"); })).rejects.toThrow("stopped");
+  await receipt(owner, heads => { heads.put(row ?? marked, restoreReceipt(owner)); });
+}
 const lose = (left?: FamilyProfile) => {
   values.clear();
   if (left) persistProfileCatalog([left], left.id);
@@ -193,13 +199,14 @@ describe("a deliberately deleted profile", () => {
     }
   });
 
-  it.each(["list kept", "list lost"])("finishes at startup when the app stops before the deletion commits, %s", async kind => {
+  it.each([[[other]], [[]]])("finishes at startup when the app stops after the list changed, before the deletion commits (%#)", async (left: FamilyProfile[]) => {
     await firstSave();
+    if (left.length) persistProfileCatalog([profile, other], owner);
     // Startup runs here in place of the commit, as after a sudden exit.
     await expect(deleteSavedProfile(owner, async () => {
-      lose(kind === "list kept" ? other : undefined);
+      persistProfileCatalog(left, left[0]?.id ?? "");
       await recoverInterruptedRestores();
-      expect(safeLoadProfiles()).toEqual(kind === "list kept" ? [other] : []);
+      expect(safeLoadProfiles()).toEqual(left);
       expect(await loadSnapshot(owner)).toBeNull();
       throw Error("stopped");
     })).rejects.toThrow("stopped");
@@ -207,6 +214,95 @@ describe("a deliberately deleted profile", () => {
     lose();
     await recoverInterruptedRestores();
     expect(safeLoadProfiles()).toEqual([]);
+  });
+
+  it("finishes after another profile was renamed", async () => {
+    await firstSave();
+    persistProfileCatalog([profile, other], owner);
+    await mark();
+    persistProfileCatalog([{...other, displayName: "Fictional Renamed"}], other.id);
+    await recoverInterruptedRestores();
+    expect(await loadSnapshot(owner)).toBeNull();
+    expect(safeLoadProfiles()).toEqual([{...other, displayName: "Fictional Renamed"}]);
+  });
+
+  // Each list below fails to show that the deletion got past its mark.
+  it.each(["lost", "started again", "mark without a list"] as const)("keeps the data under a neutral name when the list is unclear: %s", async kind => {
+    const {key, snapshot} = await firstSave();
+    await mark(kind === "mark without a list" ? {deleting: snapshot.revision} : undefined);
+    expect(JSON.stringify(await receipt())).not.toContain(profile.displayName);
+    if (kind === "mark without a list") values.set(PROFILE_STORAGE_KEY, "[]");
+    else lose(kind === "started again" ? other : undefined);
+    await recoverInterruptedRestores();
+    const kept = kind === "started again" ? [other] : [];
+    const listed = safeLoadProfiles();
+    expect(listed).toHaveLength(kept.length + 1);
+    expect(listed).toMatchObject([...kept, {id: owner, displayName: "Recovered profile"}]);
+    expect(await loadSnapshot(owner)).toEqual(snapshot);
+    expect(await unseal(owner, (await loadSnapshot(owner))!, key)).toEqual(archive);
+    // The old confirmation is gone, even if the list is lost again.
+    expect(await receipt()).toEqual({profile: listed.at(-1)});
+    lose();
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()).toEqual([listed.at(-1)]);
+    expect(await loadSnapshot(owner)).toEqual(snapshot);
+    // A new confirmation deletes it as usual.
+    await remove(safeLoadProfiles(), []);
+    expect(await loadSnapshot(owner)).toBeNull();
+    expect(await receipt()).toBeUndefined();
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()).toEqual([]);
+  });
+
+  it("keeps the data and its mark while the list is damaged, blocked, full or cannot be written", async () => {
+    const {snapshot} = await firstSave();
+    await mark();
+    const marked = await receipt();
+    const unchanged = async () => {
+      expect(await loadSnapshot(owner)).toEqual(snapshot);
+      expect(await receipt()).toEqual(marked);
+    };
+    for (const raw of ["{corrupt", "", "{}", JSON.stringify([other, {id: owner}])]) {
+      values.set(PROFILE_STORAGE_KEY, raw);
+      await recoverInterruptedRestores();
+      expect(values.get(PROFILE_STORAGE_KEY)).toBe(raw);
+      await unchanged();
+    }
+    const local = window.localStorage;
+    vi.spyOn(local, "getItem").mockImplementation(() => { throw new DOMException("Fictional block", "SecurityError"); });
+    await recoverInterruptedRestores();
+    vi.mocked(local.getItem).mockRestore();
+    await unchanged();
+    values.clear();
+    vi.spyOn(local, "setItem").mockImplementation(() => { throw new DOMException("Fictional full device", "QuotaExceededError"); });
+    await expect(recoverInterruptedRestores()).rejects.toThrow();
+    vi.mocked(local.setItem).mockRestore();
+    await unchanged();
+    const full = Array.from({length: 20}, (_, i) => ({...other, id: "fictional-full-" + i, displayName: "Fictional " + i}));
+    persistProfileCatalog(full, full[0]!.id);
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()).toEqual(full);
+    await unchanged();
+    // It is listed once there is room.
+    persistProfileCatalog(full.slice(1), full[1]!.id);
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles().at(-1)).toMatchObject({id: owner, displayName: "Recovered profile"});
+    expect(await loadSnapshot(owner)).toEqual(snapshot);
+  });
+
+  it("leaves another owner's rows and name alone when the list is lost", async () => {
+    const {snapshot} = await firstSave();
+    persistProfileCatalog([profile, other], owner);
+    const second = await sealed(other.id);
+    await saveSnapshot(other.id, second.snapshot, null);
+    await mark();
+    lose();
+    await recoverInterruptedRestores();
+    expect(safeLoadProfiles()).toMatchObject([other, {id: owner, displayName: "Recovered profile"}]);
+    expect(await loadSnapshot(owner)).toEqual(snapshot);
+    expect(await loadSnapshot(other.id)).toEqual(second.snapshot);
+    expect(await receipt(other.id)).toEqual({profile: other});
+    await expect(unseal(owner, (await loadSnapshot(owner))!, second.key)).rejects.toThrow();
   });
 
   it("leaves no name behind when an earlier version removed only the encrypted copy", async () => {

@@ -217,6 +217,37 @@ describe.skipIf(!folder)("a profile shared with an earlier version", () => {
     await sameVectors(current, (await open(current, saved)).archive, saved.archive);
   }, 30_000);
 
+  it.each([
+    ["0.79.0", "lost"], ["0.79.0", "started again"], ["0.37.0", "lost"], ["0.37.0", "started again"],
+  ])("keeps a profile whose deletion stopped at its mark, was opened in %s, and whose list was then %s", async (version, list) => {
+    const old = await earlier(version, version === "0.79.0" ? files : all);
+    const saved = await save(current);
+    // The app stops right after the mark: nothing else is written until the next start.
+    storage.install();
+    try {
+      storage.stopAt(1, "crash");
+      await expect(current.recovery.deleteSavedProfile(robin.id, commit =>
+        current.profiles.commitCatalogBackedChange([robin], robin.id, [], "", commit))).rejects.toThrow();
+      expect(storage.failed).toBe(true);
+    } finally { storage.restart(); storage.uninstall(); }
+    const marked = await dump();
+    expect(JSON.stringify(marked.rows)).toContain('"deleting"');
+    // The earlier version still lists and opens the profile, and never clears the mark.
+    if (old.recovery) await old.recovery.recoverInterruptedRestores();
+    expect(old.profiles.safeLoadProfiles()).toStrictEqual([robin]);
+    await sameVectors(old, (await open(old, saved)).archive, saved.archive);
+    expect(await dump()).toStrictEqual(marked);
+    storage.values.clear();
+    if (list === "started again") old.profiles.persistProfileCatalog([sam], sam.id);
+
+    await current.recovery.recoverInterruptedRestores();
+    expect(storage.names()).toStrictEqual([...(list === "lost" ? [] : ["Fictional Sam"]), "Recovered profile"]);
+    await sameVectors(current, (await open(current, saved)).archive, saved.archive);
+    const snapshots = (rows: Record<string, unknown>) => Object.entries(rows).filter(([name]) => !name.includes("offline.restored"));
+    expect(snapshots((await dump()).rows)).toStrictEqual(snapshots(marked.rows));
+    expect(JSON.stringify((await dump()).rows)).not.toContain('"deleting"');
+  }, 30_000);
+
   it.each([["0.79.0", files], ["0.37.0", all]] as const)("keeps no name of a profile that %s deleted", async (version, modules) => {
     const old = await earlier(version, modules);
     const {snapshot} = await save(current);
