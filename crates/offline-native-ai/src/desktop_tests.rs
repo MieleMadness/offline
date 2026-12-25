@@ -288,6 +288,101 @@ fn desktop_scopes_requests_to_the_active_source_and_job() {
     sources.close_native(&b);
 }
 
+/// Closes the archive inside the host's own call, at the last moment before it
+/// could publish. Real locking has the same effect from another thread.
+#[derive(Default)]
+struct ClosingProvider {
+    scans: offline_lib::desktop_photos::PhotoScans,
+    calls: std::sync::atomic::AtomicUsize,
+    started: std::sync::atomic::AtomicUsize,
+    close_at_scan: Option<usize>,
+    sources: MediaSources,
+    token: String,
+}
+
+impl PhotoProvider for ClosingProvider {
+    fn scans(&self) -> &offline_lib::desktop_photos::PhotoScans {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.close_at_scan == Some(self.calls.fetch_add(1, Relaxed)) {
+            self.sources.close_native(&self.token);
+        }
+        &self.scans
+    }
+    fn start(
+        &self,
+        _: String,
+        id: String,
+        _: &str,
+        members: Vec<(String, usize)>,
+    ) -> Result<Reply, String> {
+        self.started
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(Reply::Pending {
+            id,
+            done: 0,
+            total: members.len(),
+        })
+    }
+    fn poll(&self, _: &str, _: &str) -> Result<Reply, String> {
+        if self.close_at_scan.is_none() {
+            self.sources.close_native(&self.token);
+        }
+        Ok(Reply::Complete {
+            matches: vec![],
+            skipped: 0,
+        })
+    }
+    fn cancel(&self, _: &str, _: &str) {}
+    fn clear(&self, _: Option<&str>) {}
+}
+
+#[test]
+fn host_discards_a_scan_or_result_that_finishes_after_the_archive_closed() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let fixture = Fixture::create();
+    // Reserve, claim and publish each ask for the scan slot once, in this order.
+    for close_at_scan in [Some(2), None, Some(usize::MAX)] {
+        let sources = MediaSources::default();
+        let token = fixture.connect(&sources);
+        let provider = ClosingProvider {
+            close_at_scan,
+            sources: sources.clone(),
+            token: token.clone(),
+            ..Default::default()
+        };
+        let call =
+            |request| tauri::async_runtime::block_on(dispatch(&sources, Some(&provider), request));
+        let Reply::Reserved { id } = call(Request::Reserve {
+            token: token.clone(),
+        })
+        .unwrap() else {
+            panic!("missing scan reservation")
+        };
+        let begun = call(Request::Start {
+            token: token.clone(),
+            id: id.clone(),
+            query: "green".into(),
+        });
+        if close_at_scan == Some(2) {
+            assert!(begun.unwrap_err().contains("closed"));
+            assert_eq!(provider.started.load(Relaxed), 0);
+            continue;
+        }
+        assert!(matches!(begun, Ok(Reply::Pending { total: 3, .. })));
+        let reply = call(Request::Poll {
+            token: token.clone(),
+            id,
+        });
+        if close_at_scan.is_none() {
+            assert!(reply.unwrap_err().contains("closed"));
+        } else {
+            // The same result is delivered while the archive is still open.
+            assert!(matches!(reply, Ok(Reply::Complete { .. })));
+            sources.close_native(&token);
+        }
+    }
+}
+
 #[test]
 #[ignore = "generated 24 MP ZIP and verified local CPU model"]
 fn desktop_large_photo_search() {

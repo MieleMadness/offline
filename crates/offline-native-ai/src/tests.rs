@@ -101,6 +101,22 @@ fn incompatible_vectors_and_oversized_inputs_are_rejected() {
 }
 
 #[test]
+fn native_space_is_labelled_apart_from_every_saved_index() {
+    let vector = NativeVector::new(vec![0.5; 512]).unwrap();
+    assert_eq!(vector.values().len(), 512);
+    // Saved indexes carry a "mediapipe:" label or a bare Ollama digest. A new
+    // engine or preprocessing needs a deliberate new label here.
+    assert_eq!(
+        vector.space(),
+        "offline:archive-photo-v1:embeddinggemma2-daa72c51243991dfcaf9f9137d2c573d8f7790c0-q8-affine64-v1-512:oriented-v2"
+    );
+    // Never cut a longer vector down or pad a shorter one.
+    for size in [0, 1, 511, 513, 768, 1024] {
+        assert!(NativeVector::new(vec![0.5; size]).is_err(), "{size}");
+    }
+}
+
+#[test]
 fn png_side_limit_is_inclusive_on_both_axes() {
     // Stay well below the pixel limit so each case isolates one side.
     for (w, h) in [(20_000, 1), (1, 20_000), (20_001, 1), (1, 20_001)] {

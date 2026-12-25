@@ -1050,6 +1050,205 @@ mod tests {
         assert!(read().unwrap_err().contains("closed"));
     }
 
+    /// A desktop provider whose worker never runs. The test plays the worker, so
+    /// it decides exactly when each native result arrives.
+    struct Manual {
+        sources: MediaSources,
+        photos: crate::DesktopPhotos,
+        slot: Slot,
+        _inbox: mpsc::Receiver<()>,
+    }
+
+    impl Manual {
+        fn new(sources: &MediaSources, token: &str) -> Self {
+            let shared = Arc::new(sources.clone());
+            let owner = Arc::new(Owner {
+                sources: shared.clone(),
+                token: token.into(),
+                stopped: AtomicBool::new(false),
+                active: Mutex::new(None),
+            });
+            let (wake, _inbox) = mpsc::sync_channel(1);
+            let slot = mailbox(&owner);
+            let worker = PhotoWorker {
+                owner,
+                slot: slot.clone(),
+                wake,
+            };
+            Self {
+                sources: sources.clone(),
+                photos: crate::DesktopPhotos::with_worker(
+                    shared,
+                    PathBuf::from("missing-test-model"),
+                    token.into(),
+                    worker,
+                ),
+                slot,
+                _inbox,
+            }
+        }
+
+        fn send(
+            &self,
+            request: offline_lib::desktop_photos::Request,
+        ) -> Result<offline_lib::desktop_photos::Reply, String> {
+            tauri::async_runtime::block_on(offline_lib::desktop_photos::dispatch(
+                &self.sources,
+                Some(&self.photos),
+                request,
+            ))
+        }
+
+        /// Start a search and take its job, as the worker thread would.
+        fn search(&self, token: &str) -> (String, Request) {
+            use offline_lib::desktop_photos::{Reply, Request as Ask};
+            let token = token.to_owned();
+            let Ok(Reply::Reserved { id }) = self.send(Ask::Reserve {
+                token: token.clone(),
+            }) else {
+                panic!("missing scan reservation")
+            };
+            let reply = self.send(Ask::Start {
+                token,
+                id: id.clone(),
+                query: "green".into(),
+            });
+            assert!(matches!(reply, Ok(Reply::Pending { done: 0, .. })));
+            let job = self.slot.lock().unwrap().pending.take().unwrap();
+            (id, job)
+        }
+
+        fn poll(
+            &self,
+            token: &str,
+            id: &str,
+        ) -> Result<offline_lib::desktop_photos::Reply, String> {
+            self.send(offline_lib::desktop_photos::Request::Poll {
+                token: token.into(),
+                id: id.into(),
+            })
+        }
+    }
+
+    /// The query and all three photos, finished by the worker.
+    fn complete(job: &Request) -> bool {
+        (0..4).all(|n| {
+            job.reply
+                .send(NativeVector::new(vec![1. + n as f32; 512]))
+                .is_ok()
+        })
+    }
+
+    #[test]
+    fn finished_native_results_never_outlive_their_archive_or_search() {
+        use offline_lib::desktop_photos::{PhotoProvider, Reply, Request as Ask};
+        // Two people who own the same ZIP hold separate connections.
+        let fixture = Fixture::create();
+        for change in ["none", "switch", "lock", "close", "cancel", "search again"] {
+            let sources = MediaSources::default();
+            let a = fixture.connect(&sources);
+            let b = fixture.connect(&sources);
+            assert_ne!(a, b);
+            let host = Manual::new(&sources, &a);
+            let (id, job) = host.search(&a);
+            assert!(complete(&job));
+            // Every result now waits in the ticket and nobody has polled yet.
+            let mut next = None;
+            match change {
+                "none" => {}
+                "switch" => next = Some((b.clone(), host.search(&b))),
+                "lock" => {
+                    sources.close_native(&a);
+                    host.photos.clear(Some(&a));
+                }
+                // The registry closes first. Until the provider follows, only
+                // the source check stands between the result and the screen.
+                "close" => sources.close_native(&a),
+                "cancel" => {
+                    let reply = host.send(Ask::Cancel {
+                        token: a.clone(),
+                        id: id.clone(),
+                    });
+                    assert!(matches!(reply, Ok(Reply::Cancelled)));
+                }
+                _ => next = Some((a.clone(), host.search(&a))),
+            }
+            if change == "none" {
+                let Ok(Reply::Complete { matches, skipped }) = host.poll(&a, &id) else {
+                    panic!("missing result")
+                };
+                assert_eq!((matches.len(), skipped), (3, 0));
+                assert!(host.poll(&a, &id).is_err(), "delivered twice");
+            } else {
+                assert!(host.poll(&a, &id).is_err(), "{change}");
+                // Also refused below the host's own check.
+                assert!(host.photos.poll(&a, &id).is_err(), "{change}");
+                assert!(job.owner.check(&job.cancelled).is_err(), "{change}");
+                if change != "close" {
+                    assert!(!complete(&job), "{change} kept the ticket open");
+                }
+            }
+            if let Some((token, (id, _job))) = next {
+                // The new search starts empty and does not inherit any result.
+                assert!(matches!(
+                    host.poll(&token, &id),
+                    Ok(Reply::Pending {
+                        done: 0,
+                        total: 3,
+                        ..
+                    })
+                ));
+            }
+            if change != "search again" && change != "none" && change != "cancel" {
+                assert!(host.sources.check_native(&b).is_ok());
+            }
+            drop(host);
+            sources.close_native(&a);
+            // Closing one owner's connection leaves the other's untouched.
+            assert!(sources.native_photo(&a, "photos/0.png", 0).is_err());
+            assert!(sources.native_photo(&b, "photos/0.png", 0).is_ok());
+            sources.close_native(&b);
+        }
+    }
+
+    #[test]
+    fn host_admits_only_the_first_photos_of_the_connected_zip() {
+        use std::io::{Cursor, Write};
+        use zip::{write::SimpleFileOptions, ZipWriter};
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut add = |name: String| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"fictional").unwrap();
+        };
+        for name in ["notes.txt", "photos/a.heic", "photos/a.gif", "photos/a.mp4"] {
+            add(name.into());
+        }
+        for n in 0..12 {
+            add(format!(
+                "photos/{n}.{}",
+                if n % 2 == 0 { "jpg" } else { "png" }
+            ));
+        }
+        let fixture = Fixture::from_bytes(zip.finish().unwrap().into_inner());
+        let sources = MediaSources::default();
+        let token = fixture.connect(&sources);
+        let host = Manual::new(&sources, &token);
+        let (_, job) = host.search(&token);
+        let Input::DesktopSearch(query, members) = &job.input else {
+            panic!("missing desktop search")
+        };
+        assert_eq!(query, "green");
+        let expected: Vec<_> = (0..offline_lib::desktop_photos::LIMIT)
+            .map(|n| {
+                let kind = if n % 2 == 0 { "jpg" } else { "png" };
+                (format!("photos/{n}.{kind}"), n + 4)
+            })
+            .collect();
+        assert_eq!(members[..], expected[..]);
+        drop(host);
+        sources.close_native(&token);
+    }
+
     #[test]
     fn bounded_queue_cancellation_and_stale_delivery() {
         let f = Fixture::create();
