@@ -12,6 +12,7 @@ export interface HistoryWorkspace {
 
 interface Run extends HistoryWorkspace {
   path: string;
+  mediaToken?: string;
   signal: AbortSignal;
   pause: () => boolean;
   progress: (manifest: HistoryManifest) => void;
@@ -21,8 +22,8 @@ interface Run extends HistoryWorkspace {
 /** Each step commits a complete page, its receipt and its continuation atomically.
  * Pause drains a step. Cancellation interrupts it. Always retire the source.
  */
-export async function importHistory({owner, snapshot, workspaceKey, path, signal, pause, progress,
-  reader = createNativeHistoryReader(signal)}: Run) {
+export async function importHistory({owner, snapshot, workspaceKey, path, mediaToken, signal, pause, progress,
+  reader = createNativeHistoryReader(signal, undefined, mediaToken)}: Run) {
   try {
     const session = await HistoryImportSession.open(owner, snapshot, workspaceKey, signal, reader);
     for (;;) {

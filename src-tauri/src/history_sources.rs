@@ -5,7 +5,18 @@ use std::{collections::HashMap, io, sync::Mutex};
 type Registry = Arc<Mutex<HashMap<String, Arc<Source>>>>;
 #[derive(Clone, Default)]
 pub struct HistorySources(Registry);
-struct Bound { archive: ZipArchive<CheckedFile>, order: Vec<usize> }
+type Connection = std::sync::Weak<crate::faces::VerifiedSource>;
+struct Bound {
+    archive: ZipArchive<crate::faces::zip_input::ZipInput<CheckedFile>>,
+    order: Vec<usize>,
+    connection: Option<Connection>,
+}
+
+fn active(connection: &Connection) -> Result<Arc<crate::faces::VerifiedSource>, String> {
+    let source = connection.upgrade().ok_or("The verified ZIP connection is closed.")?;
+    source.check()?;
+    Ok(source)
+}
 struct Source {
     scope: Cursor,
     stop: Arc<AtomicBool>,
@@ -13,33 +24,50 @@ struct Source {
     busy: AtomicBool,
     bound: Mutex<Option<Bound>>,
 }
-struct CheckedFile { file: File, stop: Arc<AtomicBool> }
+// A history session never extends a media connection's lifetime. All shared
+// reads use an explicit offset under the same lock as video and gallery reads.
+enum Input {
+    Original(File),
+    Connected { source: Connection, offset: u64, length: u64 },
+}
+struct CheckedFile { file: Input, stop: Arc<AtomicBool> }
 impl Read for CheckedFile {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         // Interrupted would be retried by Read helpers, so cancellation is a terminal I/O error.
         check_stop(Some(&self.stop)).map_err(io::Error::other)?;
-        self.file.read(bytes)
+        match &mut self.file {
+            Input::Original(file) => file.read(bytes),
+            Input::Connected { source, offset, .. } => {
+                let file = active(source).map_err(io::Error::other)?;
+                let n = file.read_at(*offset, bytes)?;
+                *offset += n as u64;
+                Ok(n)
+            }
+        }
     }
 }
 impl Seek for CheckedFile {
     fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
         check_stop(Some(&self.stop)).map_err(io::Error::other)?;
-        self.file.seek(position)
+        match &mut self.file {
+            Input::Original(file) => file.seek(position),
+            Input::Connected { offset, length, .. } => {
+                *offset = match position {
+                    io::SeekFrom::Start(n) => Some(n),
+                    io::SeekFrom::Current(n) => offset.checked_add_signed(n),
+                    io::SeekFrom::End(n) => length.checked_add_signed(n),
+                }.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid history seek"))?;
+                Ok(*offset)
+            }
+        }
     }
 }
 
-fn verify_hash<R: Read + Seek>(reader: &mut R, expected: &str, stop: &AtomicBool) -> Result<(), String> {
+fn verify_hash<R: Read + Seek>(reader: &mut R, length: u64, expected: &str, stop: &AtomicBool) -> Result<(), String> {
     reader.seek(io::SeekFrom::Start(0)).map_err(|_| "Could not seek the history source.")?;
-    let mut digest = Sha256::new();
-    let mut bytes = vec![0_u8; 1024 * 1024];
-    loop {
-        check_stop(Some(stop))?;
-        let count = reader.read(&mut bytes).map_err(|_| "Could not hash the history source.")?;
-        check_stop(Some(stop))?;
-        if count == 0 { break; }
-        digest.update(&bytes[..count]);
-    }
-    if format!("{:x}", digest.finalize()) != expected { return Err("This ZIP does not match the workspace's verified original.".into()); }
+    let actual = crate::faces::hash_reader(reader, length, |_, _| check_stop(Some(stop)))?;
+    check_stop(Some(stop))?;
+    if actual != expected { return Err("This ZIP does not match the workspace's verified original.".into()); }
     reader.seek(io::SeekFrom::Start(0)).map_err(|_| "Could not rewind the history source.")?;
     Ok(())
 }
@@ -96,7 +124,7 @@ impl HistorySources {
     }
 }
 impl Lease {
-    fn open(self, path: &str) -> Result<(), String> {
+    fn open(self, path: &str, connection: Option<Connection>) -> Result<(), String> {
         #[cfg(not(windows))]
         let result = { let _ = path; Err("Verified history source sessions currently require Windows locking.".into()) };
         #[cfg(windows)]
@@ -104,15 +132,25 @@ impl Lease {
             check_stop(Some(&self.source.stop))?;
             let mut bound = self.source.bound.lock().map_err(|_| "The history source is unavailable.")?;
             if bound.is_some() { return Err("This history source is already open.".into()); }
-            let file = crate::faces::open_locked(path)?;
-            if !file.metadata().map_err(|_| "Could not inspect the source ZIP.")?.is_file() { return Err("Choose a regular ZIP file.".into()); }
+            let (file, length) = if let Some(source) = &connection {
+                if !path.is_empty() { return Err("Choose only one history source.".into()); }
+                let length = active(source)?.source_length()?;
+                (Input::Connected {source: source.clone(), offset: 0, length}, length)
+            } else {
+                let file = crate::faces::open_locked(path)?;
+                let meta = file.metadata().map_err(|_| "Could not inspect the source ZIP.")?;
+                if !meta.is_file() { return Err("Choose a regular ZIP file.".into()); }
+                (Input::Original(file), meta.len())
+            };
             let mut reader = CheckedFile {file, stop: self.source.stop.clone()};
-            verify_hash(&mut reader, &self.source.scope.source_sha256, &self.source.stop)?;
-            let mut archive = ZipArchive::new(reader).map_err(|_| "The original ZIP is damaged.")?;
+            verify_hash(&mut reader, length, &self.source.scope.source_sha256, &self.source.stop)?;
+            let input = crate::faces::zip_input::ZipInput::new(reader, length);
+            let mut archive = ZipArchive::new(input).map_err(|_| "The original ZIP is damaged.")?;
             if archive.len() > MAX_ENTRIES { return Err("This ZIP exceeds the 250,000-entry safety limit.".into()); }
             let order = balanced_text_order_checked(&mut archive, || check_stop(Some(&self.source.stop)))?;
             check_stop(Some(&self.source.stop))?;
-            *bound = Some(Bound {archive, order});
+            if let Some(source) = &connection { active(source)?; }
+            *bound = Some(Bound {archive, order, connection});
             Ok(())
         })();
         if result.is_err() { self.source.retire.store(true, Ordering::SeqCst); }
@@ -122,9 +160,12 @@ impl Lease {
         let result = (|| {
             check_stop(Some(&self.source.stop))?;
             let mut guard = self.source.bound.lock().map_err(|_| "The history source is unavailable.")?;
-            let Bound {archive, order} = guard.as_mut().ok_or("Open and verify this source before reading it.")?;
+            let Bound {archive, order, connection} = guard.as_mut().ok_or("Open and verify this source before reading it.")?;
+            // Even a page served entirely from read-ahead must honor revocation.
+            if let Some(source) = &connection { active(source)?; }
             let page = read_window(archive, order, cursor, Some(self.source.stop.clone()))?;
             check_stop(Some(&self.source.stop))?;
+            if let Some(source) = &connection { active(source)?; }
             if page.next_cursor.is_none() { self.source.retire.store(true, Ordering::SeqCst); }
             Ok(page)
         })();
@@ -139,9 +180,11 @@ pub fn reserve_history_source(owner: String, epoch: String, expected: String, so
 }
 #[tauri::command]
 pub async fn open_history_source(token: String, path: String, owner: String, epoch: String, expected: String,
+    media_token: Option<String>, media: tauri::State<'_, crate::faces::MediaSources>,
     sources: tauri::State<'_, HistorySources>) -> Result<(), String> {
+    let connection = media_token.map(|id| media.source(&id).map(|source| Arc::downgrade(&source))).transpose()?;
     let lease = sources.lookup(&token, &owner, &epoch, &expected)?;
-    tauri::async_runtime::spawn_blocking(move || lease.open(&path)).await.map_err(|_| "History source verification was interrupted.")?
+    tauri::async_runtime::spawn_blocking(move || lease.open(&path, connection)).await.map_err(|_| "History source verification was interrupted.")?
 }
 #[tauri::command]
 pub async fn read_history_source(token: String, owner: String, epoch: String, expected: String, cursor: Option<String>,
@@ -208,7 +251,7 @@ mod tests {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let mut reader = CancellingReader {inner: Memory::new(vec![0; 4 * 1024 * 1024]), stop: stop.clone(), reads: 0};
-        assert!(verify_hash(&mut reader, &"0".repeat(64), &stop).unwrap_err().contains("cancelled"));
+        assert!(verify_hash(&mut reader, 4 * 1024 * 1024, &"0".repeat(64), &stop).unwrap_err().contains("cancelled"));
         assert_eq!(reader.reads, 2);
     }
     #[test]
@@ -226,13 +269,99 @@ mod tests {
     }
     #[cfg(windows)]
     #[test]
+    #[ignore = "manual Windows comparison, creates a 640 MB synthetic ZIP"]
+    fn compare_connected_history_open() {
+        use std::time::Instant;
+        struct Fixture(std::path::PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+        }
+        let name = std::env::temp_dir().join(format!("offline-timing-{}.zip", uuid::Uuid::new_v4()));
+        let out = File::create_new(&name).unwrap();
+        let path = Fixture(name);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut zip = zip::ZipWriter::new(io::BufWriter::new(out));
+        zip.start_file("posts/one.json", options).unwrap();
+        zip.write_all(br#"[{"text":"Fictional timing entry"}]"#).unwrap();
+        for i in 0..200_000 {
+            zip.start_file(format!("photos/{i}/photo.jpg"), options).unwrap();
+            zip.write_all(&[42; 3072]).unwrap();
+        }
+        zip.finish().unwrap().flush().unwrap();
+        let original = path.0.to_str().unwrap();
+        let mut file = crate::faces::open_locked(original).unwrap();
+        let size = file.metadata().unwrap().len();
+        let expected = crate::faces::hash_reader(&mut file, size, |_, _| Ok(())).unwrap();
+        let media = crate::faces::MediaSources::default();
+        let id = media.register(file, media.generation()).unwrap();
+        let sources = HistorySources::default();
+        for connected in [true, false, false, true] {
+            let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
+            let lease = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap();
+            let start = Instant::now();
+            if connected {
+                lease.open("", Some(Arc::downgrade(&media.source(&id).unwrap()))).unwrap();
+            } else {
+                lease.open(original, None).unwrap();
+            }
+            let elapsed = start.elapsed().as_millis();
+            let page = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap()
+                .read(context(OWNER, EPOCH, &expected, None).unwrap()).unwrap();
+            assert_eq!(page.records.len(), 1);
+            sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+            eprintln!("History prepare bytes={size} connected={connected} ms={elapsed}");
+        }
+    }
+    #[cfg(windows)]
+    #[test]
+    fn connected_history_rechecks_hash_and_respects_media_revocation() {
+        let bytes = fixture("posts/one.json", 501);
+        let expected = format!("{:x}", Sha256::digest(&bytes));
+        let path = std::env::temp_dir().join(format!("offline-connected-{}.zip", uuid::Uuid::new_v4()));
+        std::fs::write(&path, &bytes).unwrap();
+        let media = crate::faces::MediaSources::default();
+        let file = crate::faces::open_locked(path.to_str().unwrap()).unwrap();
+        let id = media.register(file, media.generation()).unwrap();
+        let connection = Arc::downgrade(&media.source(&id).unwrap());
+        let sources = HistorySources::default();
+        let start = |hash: &str| {
+            let token = sources.reserve(OWNER, EPOCH, hash).unwrap();
+            let lease = sources.lookup(&token, OWNER, EPOCH, hash).unwrap();
+            lease.open("", Some(connection.clone())).map(|_| token)
+        };
+        assert!(start(&"0".repeat(64)).unwrap_err().contains("does not match"));
+        let token = start(&expected).unwrap();
+        let first = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap()
+            .read(context(OWNER, EPOCH, &expected, None).unwrap()).unwrap();
+        assert_eq!(first.records.len(), 500);
+        let next = context(OWNER, EPOCH, &expected, first.next_cursor.as_deref()).unwrap();
+        sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
+        // Resume on the same handle after an unrelated media seek.
+        let token = start(&expected).unwrap();
+        let mut header = [0; 2];
+        media.source(&id).unwrap().read_at(0, &mut header).unwrap();
+        assert_eq!(&header, b"PK");
+        let last = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().read(next).unwrap();
+        assert_eq!(last.records.len(), 1);
+        let token = start(&expected).unwrap();
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
+        media.reset();
+        assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok());
+        assert!(sources.lookup(&token, OWNER, EPOCH, &expected).unwrap()
+            .read(context(OWNER, EPOCH, &expected, None).unwrap()).is_err());
+        assert!(sources.0.lock().unwrap().is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[cfg(windows)]
+    #[test]
     fn windows_verified_session_reuses_locked_source_and_retires_at_eof() {
         let bytes = fixture("posts/one.json", 501);
         let path = std::env::temp_dir().join(format!("offline-session-fictional-{}.zip", uuid::Uuid::new_v4()));
         std::fs::write(&path, &bytes).unwrap();
         let expected = format!("{:x}", Sha256::digest(&bytes)); let sources = HistorySources::default();
         let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-        sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).unwrap();
+        sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), None).unwrap();
         assert!(std::fs::OpenOptions::new().write(true).open(&path).is_err());
         let first = sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().read(context(OWNER, EPOCH, &expected, None).unwrap()).unwrap();
         assert_eq!(first.records.len(), 500); assert_eq!(sources.0.lock().unwrap().len(), 1);
@@ -251,7 +380,7 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let expected = format!("{:x}", Sha256::digest(&bytes)); let sources = HistorySources::default();
             let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-            sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).unwrap();
+            sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), None).unwrap();
             let lease = busy.then(|| sources.lookup(&token, OWNER, EPOCH, &expected).unwrap());
             sources.cancel(&token, OWNER, EPOCH, &expected).unwrap();
             if let Some(lease) = lease {
@@ -272,7 +401,7 @@ mod tests {
             std::fs::write(&path, &bytes).unwrap();
             let expected = if unsafe_path {format!("{:x}", Sha256::digest(&bytes))} else {"0".repeat(64)};
             let sources = HistorySources::default(); let token = sources.reserve(OWNER, EPOCH, &expected).unwrap();
-            assert!(sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap()).is_err());
+            assert!(sources.lookup(&token, OWNER, EPOCH, &expected).unwrap().open(path.to_str().unwrap(), None).is_err());
             assert_eq!(sources.0.lock().unwrap().len(), 0);
             assert!(std::fs::OpenOptions::new().write(true).open(&path).is_ok()); std::fs::remove_file(path).unwrap();
         }

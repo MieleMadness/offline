@@ -30,6 +30,51 @@ The native timer records the read-only open, full fingerprint, ZIP parse, invent
 
 The delay reproduced without the app running. Moving the synthetic test to D: and requesting sequential access did not reliably shorten it. The measurements do not establish a file-size threshold, identify the Windows component responsible or describe external-drive behavior. They do not justify changing the production sharing mode or verification. For the D: control only, the test process used the checkout's ignored output directory for TEMP and TMP.
 
+### First-open benchmark
+
+`-FirstOpen` times the first read-only open of a newly written ZIP. It builds no app and launches no host. Each sample writes a fresh fixture with the same generator options and seed. Fixtures have the same length but are not byte-identical, because ZIP entries keep the current write time. Fingerprints are therefore compared within a sample, not across samples. A monotonic clock starts when the ZIP writer closes. The script sleeps until the target age, then times `File.OpenHandle` with read access, read-only sharing and no access hint. No metadata query, hash or other open comes first. Ages alternate in ABBA order across rounds.
+
+After the timed open, each sample hashes with `Get-FileHash`, times a second open, then hashes again on that handle with positional reads. That second pass checks length and EOF. The handle length, the listing and both fingerprints must agree. Any mismatch or open failure stops the run. The fixture is deleted after each sample, and the temporary folder is removed at the end.
+
+```powershell
+pwsh -NoProfile -File scripts/first-open-benchmark.test.ps1
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 50000 -FirstOpenRepeats 1 -FirstOpenAgesMs 0
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 200000 -UniquePaths -VariedPhotos -FirstOpenRepeats 3
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 200000 -LegacyNames -VariedPhotos -FirstOpenRepeats 2 -FirstOpenAgesMs 0
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 50000 -FirstOpenAgesMs 0,10 -FirstOpenRepeats 1 -FirstOpenResults out/first-open-claude-check.json
+pwsh -NoProfile -File scripts/verify-gallery-stress.ps1 -FirstOpen -Count 200000 -UniquePaths -VariedPhotos -FirstOpenAgesMs 0,60000 -FirstOpenRepeats 2 -FirstOpenWorkspace
+```
+
+The default ages are 0 and 60000 ms. Under `pwsh -File`, a list such as `-FirstOpenAgesMs 0,60000` arrives as one string. The script splits it on commas and checks each value. Each sample line reports target and actual age, open, hash, reopen, write and delete times and the byte count. The summary for each age lists the minimum, median and maximum open, slow opens at or above `-FirstOpenSlowMs` (default 1000 ms) and the slow sample numbers. The optional `-FirstOpenResults <new>.json` file holds the same data plus generator parameters and the volume root. It redacts temporary paths and refuses to overwrite an existing file. It also records the default temp volume and whether `-FirstOpenWorkspace` was used.
+
+`-FirstOpenWorkspace` puts the scratch folder in a new `out/first-open-scratch-<guid>` folder inside the checkout instead of system temp. It leaves TEMP and TMP unchanged. The script refuses a linked `out` folder. Cleanup deletes only that run's `first-open-<n>.zip` or `.dat` files and `first-open-length-probe.zip`, never recurses or follows links, and removes the folder only if it is empty. Otherwise it keeps the folder and prints a warning. Both modes print only the scratch and default temp drive letters and the free space, and stop before generating fixtures if less than 4 GiB plus any payload is free. The first sample can overshoot age 0 by about 30 ms of first-call overhead, so ages below about 50 ms are not distinct. Host-only options such as `-ProbeOpen`, `-StartupOnly` and `-Frames` are rejected. Six ages and ten repeats are the maximum. A 200,000-photo sample writes about 649 MB with `-UniquePaths` and 468 MB with `-LegacyNames`.
+
+`-FirstOpenVariants` (1 to 4 of `Zip`, `ZipAsDat`, `FillerAsZip`, `FillerAsDat`) is for separating content from extension. Filler is seeded random data of the same length as the ZIP, with no `0x50` byte, so it cannot contain a ZIP signature. The length is taken from a probe ZIP that is deleted before the first sample. A sample whose length differs from the probe is kept in `samples` with `Rejected: "length"`, left out of `summary`, and fails the run. First measured run (2026-12-24, D:, n=2 per variant): Zip and ZipAsDat opened in a median of about 11,005 ms, while FillerAsZip and FillerAsDat opened in about 4 ms. The wait follows the content, not the extension. Runs that use variants other than `Zip` write format 2 JSON. The JSON also records `failedSample`, `failedVariant`, `failedPhase` and a `drive` object (letter, filesystem, drive type, system drive, linked scratch), the same object the console line prints. See the [handoff](ENGINEERING_HANDOFF.md#content-and-extension-variants-measured-2026-12-24) for the commands and full results.
+
+#### First-open results (2026-12-24, local Windows 11 machine, default temp volume, one run each)
+
+| Fixture | Target age | Samples | Open ms (min / median / max) | Slow opens (sample) | Reopen ms median |
+| --- | --- | --- | --- | --- | --- |
+| 50,000, 111 MB | 0 | 1 | 729 / 729 / 729 | 0 | 1.4 |
+| 200,000 `-UniquePaths -VariedPhotos`, 649 MB | 0 | 3 | 11002 / 11010 / 11010 | 3 (1, 4, 5) | 11005 |
+| same | 60000 | 3 | 1.1 / 1.1 / 11001 | 1 (2) | 1.6 |
+| 200,000 `-LegacyNames -VariedPhotos`, 468 MB | 0 | 2 | 11004 / 11013 / 11022 | 2 (1, 2) | 11003 |
+
+All fingerprints matched. Every slow open took 11.0 seconds (11000 to 11022 ms). In each slow sample, the second open after `Get-FileHash` also took about 11 seconds, and the hash took 12 to 16 seconds instead of about 1 second. Fast samples had opens near 1 ms and hashes near 1 second. Five of five fresh 200,000-entry opens were slow. At 60 seconds, the round-1 sample was slow, and the two later samples were fast. The 111 MB fixture opened in 729 ms, below the threshold but well above 1 ms.
+
+The wait reproduced without the app and with both name encodings. It recurred on the second open after hashing and occurred at least once 60 seconds after writing. These observations do not identify the Windows component responsible or establish a cause. Age is not isolated from other activity on the machine, so background or post-write work is not ruled out by any result here. With so few samples, the runs do not establish a size threshold or a reliable age cutoff. They were all on one volume of one machine.
+
+#### Second volume and results file (2026-12-24, same machine, one run each)
+
+| Fixture | Scratch | Target age | Samples | Open ms (min / median / max) | Slow opens (sample) | Reopen ms median |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50,000, 111 MB, `-FirstOpenResults` | C: (temp) | 0 | 1 | 3165 | 1 (1) | 3.5 |
+| same | C: (temp) | 10 (actual 38) | 1 | 2667 | 1 (2) | 1.8 |
+| 200,000 `-UniquePaths -VariedPhotos`, 649 MB | D: (`-FirstOpenWorkspace`) | 0 | 2 | 11002 / 11006 / 11010 | 2 (1, 4) | 11008 |
+| same | D: (`-FirstOpenWorkspace`) | 60000 | 2 | 11001 / 11013 / 11026 | 2 (2, 3) | 5502 |
+
+The JSON file was valid, and its summary matched its samples. All fingerprints matched. On D:, all four opens took 11.0 seconds, including both at 60 seconds. Three of the four reopens after hashing also waited about 11 seconds, and their hashes took 12.7 to 13.3 seconds. Sample 2 reopened in 1.2 ms and hashed in 0.8 seconds. The 111 MB opens took 2.7 and 3.2 seconds this time, compared with 729 ms earlier, but their reopens were fast. The scratch folder was removed. On this machine the 11-second wait occurred both in C: temp and in the D: workspace. These were single runs on one machine, so they do not show whether a per-volume or machine-wide component is involved. They neither establish a cause nor rule out background work.
+
 ### Import pass comparison
 
 Run `cargo test --release --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol,gallery-qa --lib compare_inventory_and_preview_passes -- --ignored --nocapture`. The test alternates the two implementations on 100,000 synthetic photo paths and two JSON documents, six samples each. It compares the serialized report and social preview on every run. With ZIP opening, hashing and directory parsing outside the timer, local medians were 673 ms for separate passes and 218 ms for a combined pass. This isolates the duplicate directory walk. Both modes use the current inventory code.

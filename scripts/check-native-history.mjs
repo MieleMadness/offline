@@ -133,6 +133,20 @@ async function run() {
   const wrong=await invoke('reserve_history_source',{...scope,expected:'0'.repeat(64)});
   await assert.rejects(invoke('open_history_source',{...scope,expected:'0'.repeat(64),token:wrong,path:fixture}),/does not match/);
   assert.equal(await writable(),true);checks.push('Wrong SHA is rejected and releases the native source');
+  const connected=await invoke('open_media_source',{path:fixture,expected});
+  const history=await invoke('reserve_history_source',scope);
+  try {
+    await invoke('open_history_source',{...scope,token:history,path:'',mediaToken:connected});
+    const page=await invoke('read_history_source',{...scope,token:history,cursor:null});
+    assert.equal(page.records.length,500);
+    await invoke('close_media_source',{token:connected});
+    await assert.rejects(invoke('read_history_source',{...scope,token:history,cursor:page.nextCursor}),/closed/);
+  } finally {
+    await invoke('cancel_history_source',{...scope,token:history});
+    await invoke('close_media_source',{token:connected});
+  }
+  assert.equal(await writable(),true);
+  checks.push('History reads a connected ZIP without a path and refuses a second page after disconnect');
   await evaluate(bundle.outputFiles[0].text+'\n;true');
   const result=await evaluate(`(async()=>{
     const q=OfflineNativeHistoryQA,sourcePath=${JSON.stringify(fixture)},sourceSha=${JSON.stringify(expected)};
@@ -176,7 +190,7 @@ async function run() {
   for(const token of tokens)await invoke('cancel_history_source',{...scope,token});
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
-  assert.equal(checks.length,9);
+  assert.equal(checks.length,10);
   const cancelled=await evaluate(`(async()=>{
     const {invoke,Channel}=OfflineNativeHistoryQA, jobId=await invoke("reserve_import");
     let cancellation;

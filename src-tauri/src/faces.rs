@@ -1,6 +1,6 @@
 //! Opt-in public-model downloads and SHA-bound, read-locked original ZIPs.
 #[path = "zip_input.rs"]
-mod zip_input;
+pub(crate) mod zip_input;
 #[path = "source_hash.rs"]
 mod source_hash;
 use crate::media::library::stream::VideoStream;
@@ -69,8 +69,7 @@ fn hash_checked(file: &mut File, check: impl FnMut(u64, u64) -> Result<(), Strin
 
 const SIZE_CHANGED: &str = "The local source size changed or the read was incomplete. Retry verification.";
 
-#[cfg(test)]
-fn hash_reader(
+pub(crate) fn hash_reader(
     reader: &mut impl Read, total: u64, check: impl FnMut(u64, u64) -> Result<(), String>,
 ) -> Result<String, String> {
     hash_ranges(total, |_, buffer| reader.read(buffer), check)
@@ -351,9 +350,15 @@ impl VerifiedSource {
         Ok(())
     }
 
+    pub(crate) fn source_length(&self) -> Result<u64, String> {
+        let file = self.file.lock().map_err(|_| "Source unavailable.")?;
+        self.check()?;
+        file.file.metadata().map(|m| m.len()).map_err(|_| "Could not inspect the source ZIP.".into())
+    }
+
     // The ZIP reader and this handle share a cursor. Keep individual disk
     // reads short and release the lock before inflating or returning a range.
-    pub(crate) fn read_video_at(&self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+    pub(crate) fn read_at(&self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
         let mut file = self.file.lock().map_err(|_| std::io::Error::other("Source unavailable"))?;
         self.check().map_err(std::io::Error::other)?;
         file.file.seek(SeekFrom::Start(offset))?;

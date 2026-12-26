@@ -379,7 +379,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       operation.check();
       if (!selected || typeof selected !== "string") return;
       setNotice("");
-      setProgress({ stage: "verify", percent: 0 });
+      setProgress({ stage: "opening", percent: 0 });
       const { archive: imported, health } = await media.stage(selected, operation, setProgress);
       operation.check();
       if (archive) {
@@ -669,8 +669,8 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
       {progress && <div className="soc-import-progress">
         <span role="status">{importStages[progress.stage]}</span>
         <progress aria-label={importStages[progress.stage]} max={100}
-          value={progress.stage === "organize" ? undefined : progress.percent}/>
-        <span aria-hidden="true">{progress.stage === "organize" ? "" : progress.percent + "%"}</span>
+          value={progress.stage === "organize" || progress.stage === "opening" ? undefined : progress.percent}/>
+        <span aria-hidden="true">{progress.stage === "organize" || progress.stage === "opening" ? "" : progress.percent + "%"}</span>
         <button type="button" className="soc-vault-action" onClick={cancelImport}>Cancel import</button>
       </div>}
       {error && <div className="soc-error" role="alert"><Info size={19} aria-hidden="true"/>
@@ -753,6 +753,7 @@ function Library({ profiles, activeProfile, sessionArchive, onSessionArchive, on
               onHistory:position=>navigate("history",position),
             } : undefined}/>}
           {view === "history" && snapshot && unlocked && <HistoryBrowser key={snapshot.revision}
+            mediaToken={sourceZip ?? undefined}
             owner={activeProfileId} snapshot={snapshot} workspaceKey={unlocked.key} sourceSha256={archive.sourceSha256}
             begin={begin} finish={finish} initialRow={historyTarget} fromMessage={!!messageTarget} fromSearch={!!searchTarget}
             onSearch={() => { navigate("search",searchTarget); setSavedSearch(true); }}

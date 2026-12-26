@@ -1,10 +1,21 @@
 # Changelog
 
+## v0.80.1 · Windows acceptance count (unreleased)
+
+- Count all ten native history checks, including the new connected ZIP and revocation test. The earlier run passed that test and then failed its outdated total.
+
+## v0.80.0 · Connected history and consistent search (unreleased)
+
+- Reuse the connected ZIP for a history import or resume. Recheck the full file using the same SHA-256 provider as the initial import. Respect cancellation and disconnection even for buffered pages. A fresh import shows an opening stage before verification.
+- Match complete phrases within individual fields. Exclude internal message paths and account category IDs from keyword results. Preserve source information and account detail privacy.
+- Keep Unicode excerpts intact, add Windows timing controls and reduce the cost of the synthetic reference budget test.
+
 ## v0.79.0 · Import time and Windows file opening (unreleased)
 
 - Collect preview document positions during inventory and reuse normalized names. Keep directory validation, cancellation, preview limits and saved history order intact.
 - Add [repeatable import and Windows file-open comparisons](docs/ACCEPTANCE.md#import-timing-and-windows-file-opens). Opt-in native timings separate opening, hashing, parsing, inventory, preview and gallery preparation.
 - Keep read-only sharing and full-file verification. Independent Windows opens reproduced intermittent waits with both default and sequential access.
+- Keep keyword excerpts on the match in the preview and saved history when lowercasing changes text length (Turkish `İ`, Lithuanian dots). Excerpts no longer split emoji, skin tones, ZWJ sequences or flags. Add language parity and field parity tests. Field differences are addressed in v0.80.0.
 
 ## v0.78.0 · Fresh gallery searches and import indexing (unreleased)
 

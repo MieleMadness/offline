@@ -49,9 +49,11 @@ describe("local face candidates and encrypted user references", () => {
     const references: FaceReference[] = [];
     const encoder = new TextEncoder();
     const budget = 2 * 1024 * 1024;
+    let bytes = 2; // array brackets plus each serialized record and its separator
     for (let index = 0; ; index++) {
       const candidate = {...reference, id: `budget-example-${index}`, member: "p".repeat(4096)};
-      if (encoder.encode(JSON.stringify([...references, candidate])).byteLength > budget) break;
+      bytes += encoder.encode(JSON.stringify(candidate)).byteLength + (index ? 1 : 0);
+      if (bytes > budget) break;
       references.push(candidate);
     }
     expect(references.length).toBeGreaterThan(100);

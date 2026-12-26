@@ -4,6 +4,7 @@ import type { WorkspaceOperation } from "./workspace-operations";
 import { requireUsableImport } from "./import-health";
 
 export const importStages = {
+  opening: "Opening ZIP…",
   verify: "Verifying ZIP",
   inventory: "Checking archive entries",
   organize: "Organizing documents",
