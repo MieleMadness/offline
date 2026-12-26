@@ -73,7 +73,8 @@ describe("saved library keyword search",()=>{
     expect(hits[1]?.detail?.title).toBe("Weekend plans");
     expect(JSON.stringify(hits)).not.toMatch(/irrelevant|private chat/);
     expect(searchRows(index,"message","2018",false)).toMatchObject([{batch:0,row:0,summary:true}]);
-    for (const term of ["ZoË","message_2.html","Jules"]) {
+    expect((await scan(store,"message_2.html"))?.matches).toHaveLength(0);
+    for (const term of ["ZoË","Jules"]) {
       const matching=(await scan(store,term))!;
       expect(searchRows(matching,"message","all",false)).toHaveLength(term==="Jules"?4:2);
     }
@@ -89,7 +90,8 @@ describe("saved library keyword search",()=>{
       expect(hit.detail?.excerpt).toContain("needle after preview");
       expect(hit.detail!.excerpt.length).toBeLessThan(300);
     }
-    for (const term of ["renée","trip.json","profile","private title","private/file.json","legacy"]) {
+    expect((await scan(store,"legacy"))?.matches).toHaveLength(0);
+    for (const term of ["renée","trip.json","profile","private title","private/file.json"]) {
       expect((await scan(store,term))?.matches).toHaveLength(1);
     }
   });

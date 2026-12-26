@@ -1,6 +1,6 @@
 # Offline — Product Roadmap
 
-## Current plan · December 17, 2026
+## Current plan · December 25, 2026
 
 Work from the [verified 0.57.0 build](https://github.com/MieleMadness/offline/actions/runs/49968000802). The numbered priorities below supersede older phase ordering. Earlier version sections record progress at the time.
 
@@ -28,7 +28,7 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] In v0.54.0, add section and list card fallbacks, day-first English and machine dates, and warnings for unreadable post and message files. Prevent account preview limits from hiding alternate layouts.
 - [ ] Add more language-specific fixtures and field-level coverage reports. Separate ZIP reconciliation stays in 10.
 
-### 06 · Photos and videos · v0.54.0 through v0.79.0 (unreleased)
+### 06 · Photos and videos · v0.54.0 through v0.80.0 (unreleased)
 
 - [x] Filter exactly by an exported folder across paged results. Check both the cached directory and the fallback scan. Offer manual slideshow playback at 3, 5, 10 or 20 seconds.
 - [x] Reuse bounded ZIP metadata for indexed photo reads. Verify the [10,012-photo directory and decode comparison](ACCEPTANCE.md#indexed-photo-reads), exact folder paging and source revocation.
@@ -68,12 +68,10 @@ Use fictional fixtures throughout. Recheck [ZIP safety and scale](https://github
 - [x] Run the [content and extension variants](ENGINEERING_HANDOFF.md#content-and-extension-variants-measured-2026-12-24) of the first-open benchmark (`-FirstOpenVariants`). Eight samples (n=2 per variant, D:) showed the wait follows ZIP content, not the `.zip` extension. The 28 script tests pass.
 - [x] Fix the excerpt bugs found by `src/language-search-parity.test.ts`. Excerpts in both views now map lowercased matches back to the original text (`İ`, tr/az `I\u0307`, lt dots). They never split surrogate pairs, ZWJ or skin-tone emoji, or flag pairs (`src/search-text.ts`). Unicode tests cover large synthetic texts and pass in any host locale.
 - [x] Stop lowercasing a saved-history hit a second time for its excerpt. Make benchmark cleanup errors keep the primary error and redact temporary and profile paths ([handoff](ENGINEERING_HANDOFF.md#search-and-benchmark-diagnostics-polish-2026-12-24)).
-- [ ] Name the slow frontend tests from per-test durations, and shorten PBKDF2 test setup without changing the production iteration count.
-- [ ] Decide the three remaining differences pinned by `src/search-field-parity.test.ts`. These are recommendations only and none is implemented:
-  - Saved history also searches message source paths and data category IDs. Recommendation: stop, because `inbox` or `messages` matches every thread.
-  - Only the preview matches a query spanning two joined fields. Recommendation: match each field separately, as saved history does, and leave cross-field search to multi-word search.
-  - Only the preview truncates queries to 200 characters, while the input allows 250. Recommendation: remove the truncation.
-- [ ] Search excerpts still lowercase the text twice: once to match the record and once to map the excerpt. A very long run without ASCII that contains `İ` is mapped one code point at a time.
+- [x] v0.80.0 uses the profile’s connected read-only ZIP for history start and resume. The [Windows comparison](ENGINEERING_HANDOFF.md#connected-history-timing) measures opening, full verification and directory preparation. A disconnected profile still needs the original ZIP.
+- [x] Match each field and participant separately in preview and saved search, honor the complete query, and exclude internal message paths and category IDs. Post and account source paths remain searchable.
+- [x] Measure slow tests and build the synthetic reference budget in linear time. Keep the production key derivation settings in all existing tests.
+- [ ] Preview excerpts still lowercase the text twice: once to match the record and once to map the excerpt. A very long run without ASCII that contains `İ` is mapped one code point at a time.
 - [ ] Investigate the Windows wait on a second machine and slower external storage with the [read-only control](ACCEPTANCE.md#independent-read-only-opens). The responsible Windows component is still unknown. On 2026-12-24, the content/extension variants (n=2 each, D:) showed that the roughly 11 s wait follows ZIP content, not the `.zip` extension. Same-length filler opens in about 4 ms. This points to content scanning, which is not yet confirmed. Keep the read lock and full verification.
 - [ ] Reduce first-page variation after reconnect and deep-folder inventory cost. Repeat cold first-page and search tests separately from fresh import timing.
 - [ ] Exercise conflicting Unicode extra fields at scale and mixed legacy encodings beyond the translated-name budget. The original v0.75.0 mismatch lacked enough evidence for a definitive diagnosis.

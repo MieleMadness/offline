@@ -3,9 +3,9 @@
 ## Using Saved history
 
 1. Import a ZIP and save an encrypted copy. Unlock that profile and open **Saved history**.
-2. Choose **Start history import** for a continuous scan or **Import one batch** for a single step. Select the original export. Offline verifies the ZIP contents even if the filename changed.
+2. Choose **Start history import** for a continuous scan or **Import one batch** for a single step. Offline uses the connected ZIP if available. Otherwise select the original export. Offline verifies the ZIP contents even if the filename changed.
 3. **Pause import** finishes the current batch. **Cancel import**, locking or leaving Saved history interrupt pending work and keep committed batches. A write that finishes just before cancellation is visible when the view reopens.
-4. Open the same profile and choose **Resume import**. Select the original ZIP again. Offline authenticates the checkpoint before reading further. If another window changed the workspace, lock and reopen the profile.
+4. Open the same profile and choose **Resume import**. Select the original ZIP if prompted. Offline authenticates the checkpoint before reading further. If another window changed the workspace, lock and reopen the profile.
 5. Use the batch number and record buttons to browse saved results in source order. Each page of the view shows up to 25 records. Choose **View saved timeline** or **View saved conversations** for chronological browsing. Choose **Search saved library** to search across the committed batches. The separate Your data view still uses the preview.
 
 Each encrypted batch contains up to 500 recognized records or 1 MiB of encoded records. A batch can contain only a diagnostic. Skipped files include oversized text and malformed JSON. Unsupported files include unsupported HTML encodings and files with no recognized records. These are file counts. The number of lost records in a file that could not be read is unknown. Scan completion means every candidate file was visited. Unsupported layouts, clipped fields and absent source material remain possible.
@@ -49,7 +49,7 @@ Open **Messages → Saved messages** in an unlocked profile. **Preview** switche
 
 In an unlocked profile choose **Search library → Saved library**. Press **Ctrl K** and enter a name, phrase or source file name. **Preview** retains the original sample and optional local AI tools. Saved library uses local keyword matching without a model. It works without reconnecting the ZIP.
 
-- **Everything** searches saved post text and authors, message text and senders, conversation titles and participants, account titles, categories and details, and saved source paths. A conversation name or participant match shows one summary per folder when no individual message in that thread matches the selected year. Separate folders with identical titles stay separate.
+- **Everything** searches saved post text and authors, message text and senders, conversation titles and participants, account titles, categories and details, and post and account source paths. Message folder names and internal account category IDs are excluded. Each phrase must occur in a single field. A conversation name or participant match shows one summary per folder when no individual message in that thread matches the selected year. Separate folders with identical titles stay separate.
 - Choose **Posts**, **Messages** or **Your data**, pick a local year or **Undated**, and switch the date order. Equal timestamps keep batch and row order. Undated results come last. Use a page number or **Previous** and **Next** to browse all matches in groups of 25.
 - Account titles, excerpts, dates and source paths are hidden by default. **Reveal details** opens one verified record. **Hide details**, another reveal, changing the query, filter, order or page, leaving the view or locking clears the disclosure. Matching counts and year filters can still indicate that a record exists.
 - **View source** opens the record in Saved history, where account content requires a separate reveal. **Back to search results** restores the query, filters, page and keyboard focus with account details hidden.

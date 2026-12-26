@@ -2,9 +2,7 @@
 // fields the preview archive (searchPreview) and saved encrypted history
 // (scanSearch + searchRows) actually search. All names and text are fictional.
 //
-// Fields both views search are asserted as parity. Fields or query shapes
-// where the two views currently disagree are pinned as KNOWN DIVERGENCE so a
-// future change in either view is noticed; they are reported, not fixed here.
+// Phrases must match within a single visible field.
 import "fake-indexeddb/auto";
 import {IDBFactory} from "fake-indexeddb";
 import {beforeEach, describe, expect, it, vi} from "vitest";
@@ -110,39 +108,26 @@ describe("field-level keyword search coverage in preview and saved history", () 
     }
   });
 
-  it("KNOWN DIVERGENCE: only saved history searches message source paths and data category IDs", async () => {
+  it("ignores internal identifiers and does not form phrases across fields", async () => {
     const archive = previewArchive(fixture);
     const store = await savedStore(savedRecords(fixture));
-    // Preview messages search sender + text, and thread summaries search title + participants;
-    // the saved view also checks the message file path (as a thread summary).
-    expect(await tally(archive, store, "harborclub_123/message_1.json"))
-      .toEqual({preview: t(0, 0, 0, 0), saved: t(0, 0, 1, 0)});
-    // Preview data search joins label, title, detail and path, but not the category ID.
-    expect(await tally(archive, store, "places_visited"))
-      .toEqual({preview: t(0, 0, 0, 0), saved: t(0, 0, 0, 1)});
+    const none = t(0, 0, 0, 0);
+    for (const query of ["inbox", "harborclub_123/message_1.json", "places_visited",
+      "Morgan Fictive Lantern", "Sasha Example Bring", "Places Riverside", "Example Morgan",
+      "Example, Morgan", "Club Sasha"]) {
+      expect(await tally(archive, store, query), query).toEqual({preview:none, saved:none});
+    }
   });
 
-  it("KNOWN DIVERGENCE: only the preview matches a query spanning two fields", async () => {
-    const archive = previewArchive(fixture);
-    const store = await savedStore(savedRecords(fixture));
-    // Preview joins fields with a space before matching; saved history checks each field separately.
-    expect(await tally(archive, store, "Morgan Fictive Lantern"))
-      .toEqual({preview: t(1, 0, 0, 0), saved: t(0, 0, 0, 0)});
-    expect(await tally(archive, store, "Sasha Example Bring"))
-      .toEqual({preview: t(0, 1, 0, 0), saved: t(0, 0, 0, 0)});
-    expect(await tally(archive, store, "Places Riverside"))
-      .toEqual({preview: t(0, 0, 0, 1), saved: t(0, 0, 0, 0)});
-  });
-
-  it("KNOWN DIVERGENCE: the preview truncates queries to 200 characters but saved history does not", async () => {
+  it("matches the entire query beyond 200 characters in both views", async () => {
     const long: Fixture = {...fixture, post: {...fixture.post, text: "z".repeat(250)}};
     const archive = previewArchive(long);
     const store = await savedStore(savedRecords(long));
     const exact = "z".repeat(200);
     expect(await tally(archive, store, exact)).toEqual({preview: t(1, 0, 0, 0), saved: t(1, 0, 0, 0)});
-    // The 201st character onward is ignored by the preview only.
+    expect(await tally(archive, store, long.post.text)).toEqual({preview: t(1, 0, 0, 0), saved: t(1, 0, 0, 0)});
     expect(await tally(archive, store, exact + "MISSING"))
-      .toEqual({preview: t(1, 0, 0, 0), saved: t(0, 0, 0, 0)});
+      .toEqual({preview: t(0, 0, 0, 0), saved: t(0, 0, 0, 0)});
   });
 
   it("trims surrounding whitespace in both views and returns nothing for blank queries", async () => {

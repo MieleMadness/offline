@@ -38,14 +38,14 @@ function fields(record: HistoryRecord) {
     const message = object(value.message);
     const participants = Array.isArray(value.participants) ? value.participants.map(string).filter(Boolean) : [];
     return {title:string(message.sender), body:string(message.text), label:string(value.title),
-      extra:participants.join(", "), source:string(value.sourcePath), timestamp:savedTimestamp(message.timestamp)};
+      participants, source:string(value.sourcePath), timestamp:savedTimestamp(message.timestamp)};
   }
   if (record.kind === "data") {
     const item = object(value.record);
     return {title:string(item.title), body:string(item.detail), label:string(value.categoryLabel),
-      extra:string(value.categoryId), source:string(item.sourcePath), timestamp:savedTimestamp(item.timestamp)};
+      participants:[], source:string(item.sourcePath), timestamp:savedTimestamp(item.timestamp)};
   }
-  return {title:string(value.author), body:string(value.text), label:"", extra:"",
+  return {title:string(value.author), body:string(value.text), label:"", participants:[],
     source:string(value.sourcePath), timestamp:savedTimestamp(value.timestamp)};
 }
 
@@ -60,10 +60,11 @@ export async function scanSearch(store: SavedReader, source: string | undefined,
   const folders = new Map<string,number>();
   let nextThread = 0;
   const head = await scanSaved(store,source,signal,progress,(record,batch,row)=>{
-    const {title,body,label,extra,source:path,timestamp} = fields(record);
+    const {title,body,label,participants,source:path,timestamp} = fields(record);
     years.add(yearOf(timestamp));
     const direct = includes(body,needle) || includes(title,needle);
-    if (!direct && !includes(label,needle) && !includes(extra,needle) && !includes(path,needle)) return;
+    if (!direct && !includes(label,needle) && !(record.kind === "message"
+      ? participants.some(name => includes(name,needle)) : includes(path,needle))) return;
     const ref: SearchRef = {batch,row,timestamp,kind:record.kind,media:false};
     if (record.kind === "message") {
       // Only merge metadata matches when the export confirms the same folder.
@@ -112,12 +113,13 @@ function excerpt(text: string, needle: string, limit = 260, folded?: string) {
 
 function describe(record: HistoryRecord, ref: SearchRef, query: string): SearchDetail {
   const needle = query.trim().toLocaleLowerCase();
-  const {title,body,source,label,extra} = fields(record);
+  const {title,body,source,label,participants} = fields(record);
   const heading = ref.summary ? label || "Conversation" :
     record.kind === "message" ? [title || "Unknown sender",label].filter(Boolean).join(" · ") :
     title || (record.kind === "post" ? "Saved post" : "Account data record");
   // A metadata match should explain why the result was found without quoting unrelated messages.
-  const candidates = ref.summary ? [extra,source] : [body,label,extra,source];
+  const extra = participants.join(", ");
+  const candidates = ref.summary ? [extra] : record.kind === "message" ? [body] : [body,label,source];
   // find() stops at the first hit, so `folded` is that field's fold; reuse it for the excerpt.
   let folded = "";
   const found = candidates.find(field=>(folded = field.toLocaleLowerCase()).includes(needle));

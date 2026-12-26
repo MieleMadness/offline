@@ -135,6 +135,25 @@ The excerpt mapping and emoji/flag boundary fixes are implemented in `src/search
 
 The ignored `out/first-open-control.ps1` remains the one-sample reference. The new mode replaces its single age with a schedule, adds a second fingerprint path and stops on the first failure.
 
+## Connected history timing
+
+On December 25, 2026, a 649,124,676-byte synthetic ZIP took 11,003 ms to open on D: and same-length filler took 2.7 ms. Both sets of fingerprints matched. The Windows component causing the initial delay remains unidentified.
+
+v0.80.0 reuses the profile’s existing read-only connection with an independent logical cursor and weak ownership. Each history session verifies the full SHA-256 digest and checks the expected profile fingerprint. Only the active history session holds its directory. Close, cancellation and EOF retire that session. A profile without a connection uses the picker. Never retain a history lease while paused.
+
+Run `cargo test --locked --manifest-path src-tauri/Cargo.toml compare_connected_history_open -- --ignored --nocapture` on Windows with space for a temporary synthetic ZIP. One local debug run used a 638,578,017-byte ZIP with 200,001 entries. Preparation included the full hash, ZIP parsing and document ordering. The first page was read and checked separately.
+
+| Order | Access | Preparation |
+| --- | --- | ---: |
+| 1 | Connected | 1,726 ms |
+| 2 | Reopen | 12,365 ms |
+| 3 | Reopen | 12,642 ms |
+| 4 | Connected | 1,524 ms |
+
+The mean difference was 10.88 seconds on one PC. Both paths used the same hashing code. These numbers exclude initial connection, file selection and saving batches. Repeat on other hardware before extrapolating.
+
+The field differences listed above were resolved in v0.80.0. Per-test timings identified the aggregate reference budget fixture at 1,299 ms before and 51 ms after counting serialized bytes incrementally. The two previous timeout names remain unknown. Production verification settings are unchanged.
+
 ## Return to integration
 
 Report the tested revision, command, fixture, pass count, per-stage timings, integrity results, competing explanations and a falsifiable next step. Identify which observations were measured directly. Use [the roadmap](ROADMAP.md) for remaining work and [release discipline](RELEASE.md) for code changes. Run `npm test`, `npm run build` and `cargo test --locked --manifest-path src-tauri/Cargo.toml` for implementation changes. Report Windows installer results separately.

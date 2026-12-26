@@ -26,7 +26,7 @@ function excerpt(value: string, needle: string): string {
   // Map the lowercased match back to original offsets (İ lowercases to two units).
   const position = findMatchRange(text, needle)?.start ?? -1;
   const start = safeStart(text, position < 0 ? 0 : Math.max(0, position - 65));
-  const end = safeEnd(text, Math.min(text.length, start + 230));
+  const end = safeEnd(text, Math.min(text.length, start + Math.max(230, Math.min(needle.length + 130, 650))));
   return (start ? "…" : "") + text.slice(start, end) + (end < text.length ? "…" : "");
 }
 
@@ -40,17 +40,17 @@ export function searchPreview(
   year = "all",
   limit = 50,
 ): PreviewSearchPage {
-  const needle = query.trim().slice(0, 200).toLocaleLowerCase();
+  const needle = query.trim().toLocaleLowerCase();
   if (!needle) return { hits: [], total: 0 };
   const matches: PreviewSearchHit[] = [];
-  const accepts = (candidateKind: MatchKind, timestamp: number | null, text: string): boolean =>
+  const accepts = (candidateKind: MatchKind, timestamp: number | null, fields: readonly (string | null)[]): boolean =>
     (kind === "all" || kind === candidateKind) &&
     (year === "all" || yearOf(timestamp) === year) &&
-    text.toLocaleLowerCase().includes(needle);
+    fields.some(field => field?.toLocaleLowerCase().includes(needle));
 
   if (kind === "all" || kind === "post") {
     for (const post of archive.posts) {
-      if (accepts("post", post.timestamp, [post.author, post.text, post.sourcePath].join(" "))) {
+      if (accepts("post", post.timestamp, [post.author, post.text, post.sourcePath])) {
         matches.push({
           id: "post:" + post.id, kind: "post",
           title: post.author || "Archived post", excerpt: excerpt(post.text, needle),
@@ -65,7 +65,7 @@ export function searchPreview(
       for (let index = 0; index < chat.messages.length; index++) {
         const message = chat.messages[index]!;
         // Searching a thread title must not turn all of its messages into matches.
-        if (accepts("message", message.timestamp, [message.sender, message.text].join(" "))) {
+        if (accepts("message", message.timestamp, [message.sender, message.text])) {
           foundMessage = true;
           matches.push({
             id: "message:" + chat.id + ":" + message.id + ":" + index, kind: "message",
@@ -77,7 +77,7 @@ export function searchPreview(
       }
       // Keep thread names searchable, but return one summary when the message text did not match.
       if (!foundMessage && accepts("message", chat.lastTimestamp,
-        [chat.title, chat.participants.join(" ")].join(" "))) {
+        [chat.title, ...chat.participants])) {
         matches.push({
           id: "conversation:" + chat.id, kind: "message",
           title: chat.title,
@@ -94,7 +94,7 @@ export function searchPreview(
       for (let index = 0; index < category.records.length; index++) {
         const record = category.records[index]!;
         if (accepts("data", record.timestamp,
-          [category.label, record.title, record.detail, record.sourcePath].join(" "))) {
+          [category.label, record.title, record.detail, record.sourcePath])) {
           matches.push({
             id: "data:" + category.id + ":" + record.sourcePath + ":" + index,
             kind: "data", categoryId: category.id, title: record.title, excerpt: excerpt(record.detail, needle),

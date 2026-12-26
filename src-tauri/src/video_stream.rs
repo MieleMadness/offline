@@ -246,7 +246,7 @@ impl Read for Slice {
             .source
             .upgrade()
             .ok_or_else(|| io::Error::other(CLOSED))?;
-        let got = source.read_video_at(self.member.base + self.pos, &mut buf[..n])?;
+        let got = source.read_at(self.member.base + self.pos, &mut buf[..n])?;
         if got == 0 {
             return Err(io::Error::other(INVALID));
         }

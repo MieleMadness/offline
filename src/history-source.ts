@@ -9,7 +9,8 @@ export type HistorySourceInvoke = (command: string, args: Record<string, unknown
 const nativeInvoke: HistorySourceInvoke = (command, args) => invoke(command, args);
 
 /** One ephemeral source per reader. Tokens/paths never enter the history store. */
-export function createNativeHistoryReader(signal: AbortSignal, call: HistorySourceInvoke = nativeInvoke): NativeHistoryReader {
+export function createNativeHistoryReader(signal: AbortSignal, call: HistorySourceInvoke = nativeInvoke,
+  mediaToken?: string): NativeHistoryReader {
   let scope: {owner: string; epoch: string; expected: string} | undefined;
   let path: string | undefined, token: string | undefined;
   let reservation: Promise<unknown> | undefined;
@@ -43,6 +44,7 @@ export function createNativeHistoryReader(signal: AbortSignal, call: HistorySour
   signal.addEventListener("abort", aborted, {once: true});
   const reader: NativeHistoryReader = async request => {
     stopped();
+    if (mediaToken && request.path) throw new Error("Choose only one history source.");
     if (pending) throw new Error("This source reader already has a request in progress.");
     if (scope && (scope.owner !== request.owner || scope.epoch !== request.epoch || scope.expected !== request.expected || path !== request.path)) {
       throw new Error("Open a new source reader to reconnect a different workspace or ZIP.");
@@ -58,7 +60,10 @@ export function createNativeHistoryReader(signal: AbortSignal, call: HistorySour
         token = reserved; reservation = undefined;
       }
       stopped();
-      if (!ready) { await call("open_history_source", {token, path, ...scope}); ready = true; }
+      if (!ready) {
+        await call("open_history_source", {token, path, ...scope, ...(mediaToken ? {mediaToken} : {})});
+        ready = true;
+      }
       stopped();
       const result = await call("read_history_source", {token, ...scope, cursor: request.cursor});
       stopped();

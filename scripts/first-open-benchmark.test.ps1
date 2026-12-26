@@ -212,7 +212,7 @@ try {
         $b=New-FirstOpenWorkspace $root.FullName
         if ($a.FullName -eq $b.FullName) { throw 'Workspace reused' }
         if ($a.Name -notmatch '^first-open-scratch-[a-f0-9-]{36}$') { throw "Unexpected name $($a.Name)" }
-        Assert-Equal $root.FullName $a.Parent.FullName 'parent'
+        if ($root.FullName -ine $a.Parent.FullName) { throw 'Unexpected workspace parent' }
         Assert-Throws { New-FirstOpenWorkspace (Join-Path $temp 'absent') } 'existing folder'
         Assert-Throws { New-FirstOpenWorkspace $file } 'existing folder'
         foreach ($d in $a,$b) { Assert-Equal 'True' (Remove-FirstOpenWorkspace $d @()) 'empty removal' }

@@ -16,6 +16,17 @@ function mock(hook?: HistorySourceInvoke) {
   return {calls, call, token};
 }
 describe("native history source transport", () => {
+  it("uses a connected ZIP only during verification and never passes its token to page reads", async () => {
+    const {call, calls} = mock();
+    const reader = createNativeHistoryReader(new AbortController().signal, call, "fictional-media");
+    await expect(reader(request)).rejects.toThrow(/one history source/);
+    expect(calls).toHaveLength(0);
+    await reader({...request, path:""});
+    await reader.close!();
+    expect(calls[1]!.args).toMatchObject({mediaToken:"fictional-media",path:"",expected:request.expected});
+    expect(calls.filter(c => "mediaToken" in c.args).map(c=>c.command)).toEqual(["open_history_source"]);
+    expect(calls.at(-1)!.command).toBe("cancel_history_source");
+  });
   it("verifies once and reuses the token for later windows", async () => {
     const {call, calls, token} = mock();
     const reader = createNativeHistoryReader(new AbortController().signal, call);

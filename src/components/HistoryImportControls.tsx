@@ -9,6 +9,7 @@ import type {WorkspaceOperation} from "../workspace-operations";
 
 export interface ImportProps extends HistoryWorkspace {
   sourceSha256?: string;
+  mediaToken?: string;
   begin: () => WorkspaceOperation | null;
   finish: (operation: WorkspaceOperation) => void;
 }
@@ -37,7 +38,7 @@ function filesDone(manifest: HistoryManifest, owner: string, epoch: string) {
   catch { return; }
 }
 
-export default function HistoryImportControls({owner,snapshot,workspaceKey,sourceSha256,saved,ready,begin,finish,refresh,onReview,reviewRef}: Props) {
+export default function HistoryImportControls({owner,snapshot,workspaceKey,sourceSha256,mediaToken,saved,ready,begin,finish,refresh,onReview,reviewRef}: Props) {
   const pending = useRef<{stop: AbortController; pause: boolean; release: () => void} | null>(null);
   const [phase,setPhase] = useState<Phase>();
   const [live,setLive] = useState<HistoryManifest>();
@@ -60,22 +61,22 @@ export default function HistoryImportControls({owner,snapshot,workspaceKey,sourc
     pending.current = job;
     const signal = AbortSignal.any([lease.signal, job.stop.signal]);
     const active = () => pending.current === job && !lease.signal.aborted;
-    setPhase("choose"); setNotice(""); setError(""); setLive(saved);
+    setPhase(mediaToken ? "verify" : "choose"); setNotice(""); setError(""); setLive(saved);
     let started = false;
     try {
-      const path = await open({multiple:false, directory:false, title:"Choose the original export for saved history",
+      const path = mediaToken ? "" : await open({multiple:false, directory:false, title:"Choose the original export for saved history",
         filters:[{name:"Original ZIP archive",extensions:["zip"]}]});
       signal.throwIfAborted();
       if (typeof path !== "string") return;
       started = true;
       setPhase("verify");
-      const end = await importHistory({owner,snapshot,workspaceKey,path,signal,pause:()=>job.pause,
+      const end = await importHistory({owner,snapshot,workspaceKey,path,mediaToken,signal,pause:()=>job.pause,
         progress: manifest => {
           if (!active() || signal.aborted) return;
           setLive(manifest);
           if (!job.pause) setPhase("read");
         }});
-      if (active()) setNotice(end.completed ? "" : "Paused. Choose the original ZIP to continue.");
+      if (active()) setNotice(end.completed || mediaToken ? "" : "Paused. Choose the original ZIP to continue.");
     } catch (cause) {
       if (active()) {
         if (signal.aborted) setNotice("Import cancelled. Saved batches are still available.");
@@ -121,7 +122,8 @@ export default function HistoryImportControls({owner,snapshot,workspaceKey,sourc
     </div>}
     {!completed && !phase && ready && <p className="soc-history-scope">
       {!eligible ? "This preview or its saved batches use an older format. Keep a backup before importing a new verified preview." :
-        notice || (current ? "Choose the original ZIP to continue from your last saved batch." :
+        notice || (mediaToken ? "Offline will verify the connected ZIP and save history in encrypted batches. You can pause and resume later." :
+        current ? "Choose the original ZIP to continue from your last saved batch." :
           "Choose your original ZIP. Offline verifies it and saves supported records in encrypted batches. You can pause and return later.")}
     </p>}
     {phase && <p className="soc-history-scope">Pause finishes the current batch. Cancel keeps only batches already saved.</p>}
