@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.80.1 · Windows acceptance count (unreleased)
+
+- Count all ten native history checks, including the new connected ZIP and revocation test. The earlier run passed that test and then failed its outdated total.
+
 ## v0.80.0 · Connected history and consistent search (unreleased)
 
 - Reuse the connected ZIP for a history import or resume. Recheck the full file using the same SHA-256 provider as the initial import. Respect cancellation and disconnection even for buffered pages. A fresh import shows an opening stage before verification.

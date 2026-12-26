@@ -1,6 +1,6 @@
 # Windows rehearsal for the combined preview
 
-This is an unsigned engineering build. Version 0.80.0 runs the synthetic suite directly against a separate test WebView2 instance on its own runner. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
+This is an unsigned engineering build. Version 0.80.1 runs the synthetic suite directly against a separate test WebView2 instance on its own runner. WebView2 must already be installed. This workflow does not sign, upload binaries, submit to the Store or create a release.
 
 ## How to verify
 

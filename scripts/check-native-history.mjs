@@ -190,7 +190,7 @@ async function run() {
   for(const token of tokens)await invoke('cancel_history_source',{...scope,token});
   checks.push('Native reservations remain bounded and are reusable after cleanup');
   assert.equal(await fingerprint(),expected);checks.push('Original fictional ZIP bytes remain unchanged');
-  assert.equal(checks.length,9);
+  assert.equal(checks.length,10);
   const cancelled=await evaluate(`(async()=>{
     const {invoke,Channel}=OfflineNativeHistoryQA, jobId=await invoke("reserve_import");
     let cancellation;
